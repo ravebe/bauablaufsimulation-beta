@@ -11,7 +11,8 @@ import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
 import { pruefeZeitplanBereitschaft, berechneZeitplanUebernahme, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
 import { projektzeitraum } from "./avorHelpers";
-import { kraeneVorschlagen, kranText, KRANFUNDAMENT_TAGE } from "./kranVorschlag";
+import ReihenfolgeWahl from "./ReihenfolgeWahl";
+import { kraeneVorschlagen, kranText, kranVorFundament, KRANFUNDAMENT_TAGE } from "./kranVorschlag";
 import type { KranVariante } from "./kranVorschlag";
 import { optimiereAuslastung, terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
@@ -712,14 +713,8 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                   Die Termine stammen aus «Optimieren» — Übernehmen ersetzt die Optimierung.</div>
               ) : (<>
                 <div style={abschnitt}>REIHENFOLGE</div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}>
-                  {([["gruppen", "Nach Gruppen", "Zuerst nach den Gruppen des Gantts (z.B. Etappe, Geschoss) und der Bauteilart (z.B. Boden → Wände → Stützen → Decken) in der Reihenfolge aus Tab Ressourcen → Bauablauf, bei Gleichstand der kritische Pfad — weich: hat die vordere Gruppe gerade keine Arbeit, geht das Personal zur nächsten"],
-                    ["kritischerPfad", "Kritischer Pfad", "Wenn mehrere Arbeiten möglich sind, bekommen zuerst die Tasks mit der längsten Restkette (meiste Arbeit danach) das Personal — kürzestes Bauprogramm"],
-                    ["startdatum", "Startdatum", "Wenn mehrere Arbeiten möglich sind, bekommen die Tasks mit dem frühesten aktuellen Start zuerst das Personal (bei gleichem Datum die Gantt-Reihenfolge) — z.B. wenn das Gantt nach Etappen statt nach Datum aufgebaut ist"],
-                    ["gantt", "Gantt-Reihenfolge", "Wenn mehrere Arbeiten möglich sind, bekommen die Tasks in der Reihenfolge des Gantts das Personal — geordnetes Arbeiten, z.B. Achse für Achse"]] as const).map(([r, label, title]) => (
-                    <button key={r} title={title} onClick={() => auslastungVorschauOeffnen(r, luecken)} style={wahl(reihenfolge === r)}>{label}</button>
-                  ))}
-                </div>
+                <ReihenfolgeWahl sim={aktiveSim} gruppen={auslastungVorschau.gruppen} luecken={luecken} abBeginn={abBeginn} reihenfolge={reihenfolge} stil={wahl}
+                  onWahl={r => auslastungVorschauOeffnen(r, luecken)} />
                 {reihenfolge === "gruppen" && (
                   // bearbeitet wird die Reihenfolge an einem Ort: Tab Ressourcen → Bauablauf → 2. (gilt auch für «Gruppe darunter» der Ablaufregeln)
                   <div style={{ marginTop: 6, padding: "6px 10px", background: "#fff", border: "1px solid var(--tc-border-light)", fontSize: 11, display: "flex", alignItems: "flex-start", gap: 8 }}>
@@ -814,6 +809,11 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                   )}
                 </>)}
               </>)}
+              {!nurDauern && (() => {
+                const w = kranVorFundament(nachher, auslastungVorschau.variante?.kraene ?? aktiveSim.kraene ?? []);
+                return w && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
+                  Das letzte Kranfundament ist erst am {datum(w.fundament)} fertig, {w.kran} steht laut Tab Ressourcen aber schon ab {datum(w.ab)}.</div>;
+              })()}
               {umstellen && (
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Arbeiten wechseln innerhalb eines Tages: Mit der Zeiteinheit <strong>«{ZEITEINHEIT_LABEL[vorschlag.einheit]}»</strong> beginnen
