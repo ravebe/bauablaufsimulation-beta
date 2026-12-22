@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import type { SimProjekt } from "../types";
 import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
-import { gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe } from "./gruppieren";
-import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag } from "./vorbereiten";
+import { gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe, simGruppieren } from "./gruppieren";
+import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, fundamentRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag } from "./vorbereiten";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { fmtZahl } from "./zahlFormat";
 
@@ -56,6 +56,7 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
   const ohneAufwand = useMemo(() => tasksOhneAufwand(sim.tasks), [sim.tasks]);
   const [baubeginn, setBaubeginn] = useState(fruehester);
   const [regel, setRegel] = useState(true);
+  const [fundRegel, setFundRegel] = useState(true);
   const [altVorgaenger, setAltVorgaenger] = useState(true);
 
   const wahl = useMemo(() => gruppieren ? [ebene1, ebene2 === ebene1 ? "" : ebene2].filter(Boolean) : [], [gruppieren, ebene1, ebene2]);
@@ -63,9 +64,11 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
   const sammel = useMemo(() => gruppen.ebenen.length > 1 ? gruppen.ebenen[0].filter(istSammelgruppe) : [], [gruppen]);
   const ebenenDanach = wahl.length ? gruppen.ebenen.filter(e => e.length).length : ebenenJetzt;
   const regelNoetig = useMemo(() => !!geschossRegel(sim, sim.tasks, ebenenDanach), [sim, ebenenDanach]);
+  // Fundamente in mehreren Geschossen erst nach dem Gliedern sichtbar
+  const fundamentNoetig = useMemo(() => { const g = wahl.length ? simGruppieren(sim, gruppen, []) : sim; return !!fundamentRegel(g, g.tasks, ebenenDanach); }, [sim, wahl, gruppen, ebenenDanach]);
   const optionen = useMemo(() => ({ gruppen: wahl, sammel: sammel.filter(s => !sammelAus.includes(s)), festeDauer, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
     loeschen: leer.map(t => t.id).filter(id => !leerBehalten.includes(id)), kuerzelErsatz: ersatz, baubeginn: sim.baubeginn ? undefined : baubeginn || undefined,
-    geschossRegel: regel && regelNoetig, altVorgaenger }), [wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, altVorgaenger]);
+    geschossRegel: regel && regelNoetig, fundamentRegel: fundRegel && fundamentNoetig, altVorgaenger }), [wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, fundRegel, fundamentNoetig, altVorgaenger]);
   const ergebnis = useMemo(() => vorbereiten(sim, optionen), [sim, optionen]);
   const umschalten = (liste: string[], id: string) => liste.includes(id) ? liste.filter(x => x !== id) : [...liste, id];
   const quellenWahl = (wert: string, setzen: (s: string) => void, leerText: string) => (
@@ -136,6 +139,7 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
 
           <Abschnitt titel="5. Reihenfolge">
             {regelNoetig && <Haken an={regel} setAn={setRegel}>Regel «Geschoss nach Platte darunter» anlegen: Arbeiten beginnen erst, wenn Decke bzw. Bodenplatte darunter fertig ist</Haken>}
+            {fundamentNoetig && <Haken an={fundRegel} setAn={setFundRegel}>Regel «Fundamente nach Fundamenten darunter» anlegen: z.B. Frostriegel im UG erst nach den Fundamenten derselben Etappe</Haken>}
             <Haken an={altVorgaenger} setAn={setAltVorgaenger}>Automatische Vorgänger neu bestimmen und Vorgänger von Hand entfernen, die einer Regel widersprechen</Haken>
             {ergebnis.widersprueche.length > 0 && <details style={{ paddingLeft: 20, fontSize: 11 }}><summary>{n(ergebnis.widersprueche.length, "Vorgänger", "Vorgänger")} von Hand {ergebnis.widersprueche.length === 1 ? "entfällt" : "entfallen"}</summary>
               {ergebnis.widersprueche.map((w, i) => <div key={i}>«{w.task}» wartete auf «{w.vorgaenger}»</div>)}</details>}

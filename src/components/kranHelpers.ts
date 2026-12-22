@@ -130,7 +130,7 @@ export function kranPersonalAmTag(kran: Kran, iso: string): Map<string, number> 
 }
 
 /** Kalendertag + n (YYYY-MM-DD) */
-function isoPlus(iso: string, n: number): string {
+export function isoPlus(iso: string, n: number): string {
   const d = new Date(iso + "T00:00:00");
   d.setDate(d.getDate() + n);
   return toIso(d);
@@ -251,6 +251,11 @@ export function kranstundenProKranUndBucket(tasks: Task[], kraene: Kran[], stamm
     }
   }
   return { buckets, serien, ohneKran };
+}
+
+/** Zeiträume (Index), in denen mindestens ein Kran mehr Kranstunden braucht, als er hat (Rundungsreste zählen nicht) */
+export function zeitraeumeUeberKapazitaet(serien: KranstundenSerie[]): number[] {
+  return (serien[0]?.bedarf ?? []).map((_, i) => i).filter(i => serien.some(s => s.bedarf[i] > s.kapazitaet[i] + 0.05));
 }
 
 /** Kräne eines Tasks: die in Tab Kalkulation (Spalte Kräne) zugewiesenen — gibt es nur einen Kran, gelten Tasks ohne Zuweisung

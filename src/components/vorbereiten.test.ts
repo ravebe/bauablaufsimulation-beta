@@ -3,7 +3,7 @@ import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten, Rate } from "./stammdatenHelpers";
 import { berechneMenge, formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
-import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, vorbereiten } from "./vorbereiten";
+import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, fundamentRegel, vorbereiten } from "./vorbereiten";
 import { optimiereAuslastung, terminSignatur } from "./auslastungOptimieren";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { simRegelnAnwenden, ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
@@ -131,6 +131,28 @@ describe("Bauablauf vorbereiten", () => {
     const j = parseBauablaufJson(regelnAlsJson(e.sim.ablaufRegeln!, e.sim.gruppenReihenfolge));
     expect(j.gruppenReihenfolge!.stufen[0].sammel).toEqual(["Et. X", "X"]);
     expect(j.regeln[2].sonstAlle).toBe(true);
+  });
+
+  it("Frostriegel im UG: nach den Fundamenten derselben Etappe, ohne Zirkelbezug", () => {
+    const s = sim();
+    s.tasks = [...s.tasks, task("frost", "Frostriegel_99 _ UG_Et. 1", "FU", { beton: 5 })];
+    const o = { gruppen: ["name:3", "name:2"], mengen: [], kraene: false, unbenutzteKraene: false, loeschen: ["asd"], kuerzelErsatz: {}, geschossRegel: true, altVorgaenger: true };
+    const v = (e: ReturnType<typeof vorbereiten>, id: string) => vorgaengerListe(e.sim.tasks.find(t => t.id === id)!).map(x => x.id);
+    const ohne = vorbereiten(s, o);
+    expect(ohne.zirkel).toBe(1);
+    expect(ohne.ohneHalt).toEqual(["Frostriegel_99 _ UG_Et. 1"]);
+    const e = vorbereiten(s, { ...o, fundamentRegel: true });
+    expect(e.zirkel).toBe(0);
+    expect(e.ohneHalt).toEqual([]);
+    expect(v(e, "frost")).toEqual(["fEt. 1"]);
+    expect(v(e, "bEt. 1")).toEqual(["frost"]);
+    expect(v(e, "wUGEt. 1")).toEqual(["bEt. 1"]);
+    // auch bei einer Simulation, die «Geschoss nach Platte darunter» schon hat, und nur einmal
+    const nach = vorbereiten(ohne.sim, { ...o, gruppen: [], loeschen: [], fundamentRegel: true });
+    expect(nach.zirkel).toBe(0);
+    expect(v(nach, "frost")).toEqual(["fEt. 1"]);
+    expect(vorbereiten(nach.sim, { ...o, gruppen: [], loeschen: [], fundamentRegel: true }).sim.ablaufRegeln).toEqual(nach.sim.ablaufRegeln);
+    expect(fundamentRegel(sim(), vorbereiten(sim(), o).sim.tasks, 2)).toBeNull(); // nur ein Geschoss mit Fundamenten
   });
 
   it("Sammelgruppe über viele Etappen: alle Vorgänger bleiben, Regeln nach dem Optimieren unverändert", () => {
