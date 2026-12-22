@@ -80,7 +80,7 @@ const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 function laufAnhaengen(z: TaskZ, tag: number, l: TagesLauf) {
   const liste = z.laeufe.get(tag) ?? [];
   const letzter = [...liste].reverse().find(x => x.pos === l.pos);
-  if (letzter && Math.abs(letzter.bis - l.von) < 1e-9 && letzter.leute === l.leute && !!letzter.kran === !!l.kran) {
+  if (letzter && Math.abs(letzter.bis - l.von) < 1e-9 && letzter.leute === l.leute && !!letzter.kran === !!l.kran && letzter.pool === l.pool) {
     letzter.bis = l.bis;
     letzter.ph += l.ph;
   } else liste.push({ ...l });
@@ -381,7 +381,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
     const zs = new Zeitschritt<TaskZ>(iso, kraene, slotStd, true, unternehmer);
     for (const f of festJeTag.get(iso) ?? []) {
       const ueberlappung = Math.min((s + 1) * slotStd, f.lauf.bis) - Math.max(s * slotStd, f.lauf.von);
-      if (ueberlappung > EPS) zs.vorbelegen(f.phase, f.kranIds, f.lauf.leute, ueberlappung / slotStd);
+      if (ueberlappung > EPS) zs.vorbelegen(f.phase, f.kranIds, f.lauf.leute, ueberlappung / slotStd, f.lauf.pool);
     }
     const vergabe = vergebeZeitschritt(zs, [...laufend, ...bereit].map(aufgabe), fueller.map(aufgabe));
 
@@ -392,7 +392,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
       p.rest -= arbeit;
       p.letzteLeute = v.leute;
       const anteil = arbeit / (v.leute * slotStd);
-      laufAnhaengen(z, tag, { pos: p.position, von: s * slotStd, bis: (s + anteil) * slotStd, leute: v.leute, ph: arbeit, ...(v.kranBegrenzt ? { kran: true } : {}) });
+      laufAnhaengen(z, tag, { pos: p.position, von: s * slotStd, bis: (s + anteil) * slotStd, leute: v.leute, ph: arbeit, ...(v.kranBegrenzt ? { kran: true } : {}), ...(v.ausPool && v.kranId ? { pool: v.kranId } : {}) });
       if (z.erste === null) z.erste = t0;
       z.ressourcen.add(v.ressource);
       if (z.erste === t0) z.ersteRessourcen.add(v.ressource);
@@ -419,7 +419,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
             if (p.rest <= EPS) continue;
             const leute = p.letzteLeute || p.kolonne;
             const bis = ab + p.rest / leute;
-            laufAnhaengen(z, tag, { pos: p.position, von: ab, bis, leute, ph: p.rest });
+            laufAnhaengen(z, tag, { pos: p.position, von: ab, bis, leute, ph: p.rest, ...(p.kranPool ? { pool: p.kranPool } : {}) });
             p.rest = 0;
             ende = Math.max(ende, bis);
           }
