@@ -26,8 +26,8 @@ describe("mehrere Vorgänger", () => {
     expect(vorgaengerListe(c)).toEqual([{ id: "A", lagDays: 0 }, { id: "B", lagDays: 2 }]);
     expect(mitVorgaengern(c, []).predecessorId).toBeUndefined();
   });
-  it("höchstens 30 Vorgänger", () => {
-    const viele = Array.from({ length: 35 }, (_, i) => ({ id: `P${i}`, lagDays: 0 }));
+  it("höchstens MAX_VORGAENGER Vorgänger", () => {
+    const viele = Array.from({ length: MAX_VORGAENGER + 5 }, (_, i) => ({ id: `P${i}`, lagDays: 0 }));
     expect(vorgaengerListe(mitVorgaengern(task("X", "2026-11-09", "2026-11-09"), viele))).toHaveLength(MAX_VORGAENGER);
   });
   it("Start = spätester Folge-Start aller Vorgänger, Kaskade richtet danach aus", () => {

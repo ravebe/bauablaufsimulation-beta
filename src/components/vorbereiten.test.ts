@@ -4,9 +4,9 @@ import { vorgaengerListe } from "../types";
 import type { Stammdaten, Rate } from "./stammdatenHelpers";
 import { berechneMenge, formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
 import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, vorbereiten } from "./vorbereiten";
-import { optimiereAuslastung } from "./auslastungOptimieren";
+import { optimiereAuslastung, terminSignatur } from "./auslastungOptimieren";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
-import { ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
+import { simRegelnAnwenden, ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
 import { istSammelgruppe, werteSortieren } from "./gruppieren";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 
@@ -131,5 +131,24 @@ describe("Bauablauf vorbereiten", () => {
     const j = parseBauablaufJson(regelnAlsJson(e.sim.ablaufRegeln!, e.sim.gruppenReihenfolge));
     expect(j.gruppenReihenfolge!.stufen[0].sammel).toEqual(["Et. X", "X"]);
     expect(j.regeln[2].sonstAlle).toBe(true);
+  });
+
+  it("Sammelgruppe über viele Etappen: alle Vorgänger bleiben, Regeln nach dem Optimieren unverändert", () => {
+    // 12 Etappen × 3 Wände = 36 Vorgänger der Sammel-Stütze «X»; früher fielen ab 30 die übrigen still weg
+    const etappen = Array.from({ length: 12 }, (_, i) => `Et. ${i + 1}`);
+    const tasks = etappen.flatMap(e => [
+      task(`b${e}`, `Bodenplatte_97 _ FU_${e}`, "BPL", { beton: 50 }),
+      ...["UG", "EG"].flatMap(g => [
+        ...[1, 2, 3].map(w => task(`w${w}${g}${e}`, `Wand ${w}_0 _ ${g}_${e}`, "WB", { schalung: 90, beton: 12 })),
+        task(`d${g}${e}`, `Geschossdecke_0 _ ${g}_${e}`, "DB", { beton: 60 })]),
+    ]).concat([task("sX", "Stahlstütze_0 _ EG_X", "FU", { beton: 5 }),
+      task("dorn", "Dorn_0 _ EG_Et. 99", "BPL", { beton: 5 })]); // Etappe ohne Platte darunter → sonstAlle
+    const s = { ...sim(), tasks, ablaufRegeln: [regel("sw", ["WB"], ["FU"], 2), regel("ds", ["WB", "FU"], ["DB"], 2)] };
+    const v = vorbereiten(s, { gruppen: ["name:3", "name:2"], sammel: ["X"], mengen: [], kraene: false, unbenutzteKraene: false, loeschen: [], kuerzelErsatz: {}, geschossRegel: true, altVorgaenger: true }).sim;
+    expect(vorgaengerListe(v.tasks.find(t => t.id === "sX")!)).toHaveLength(36);
+    const opt = optimiereAuslastung(v.tasks, stammdaten, LEERER_KALENDER, "tage", kraene, "gruppen", true, { gruppen: bauablaufReihenfolge(v), abBeginn: true, baubeginn: "2026-01-05" });
+    expect(vorgaengerListe(opt.find(t => t.id === "dorn")!).length).toBeGreaterThan(0);
+    const danach = simRegelnAnwenden({ ...v, tasks: opt });
+    expect(terminSignatur(danach.tasks)).toBe(terminSignatur(opt));
   });
 });
