@@ -74,7 +74,8 @@ export default function Schwebend({ anker, menuRef, ausrichtung = "links", absta
               ? `min(${typeof style.maxHeight === "number" ? `${style.maxHeight}px` : style.maxHeight}, calc(100vh - ${2 * RAND}px))`
               : `calc(100vh - ${2 * RAND}px)`,
             overflowY: "auto", boxSizing: "border-box",
-            visibility: pos ? undefined : "hidden",
+            // nicht visibility: hidden — ein Eingabefeld mit autoFocus bekäme sonst den Cursor nicht
+            ...(pos ? {} : { opacity: 0 }),
           }}>
           {children}
         </div>,

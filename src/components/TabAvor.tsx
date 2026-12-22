@@ -18,6 +18,7 @@ import { personenstundenProKranUndBucket, personalRichtwertJeBucket } from "./ka
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
 import type { ApiInstance } from "../hooks/useApi";
 import { TimeSeriesChart, KranBalkenChart, StatTile, CockpitAbschnitt, useEingeklappt, useChartZoom, useChartHoehe, ChartResizeHandle, FARBEN } from "./cockpitCharts";
+import PlausiHinweis from "./PlausiHinweis";
 import type { Serie, KategorieSerie, DetailSpalte, DetailZeile } from "./cockpitCharts";
 import { fmtZahl } from "./zahlFormat";
 import PunkteMenu from "./PunkteMenu";
@@ -425,6 +426,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
           ]} />
         </div>
       </div>
+      <PlausiHinweis sim={sim} />
       {ausgewaehltesDatumIso && (!api || klickErgebnis) && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, marginTop: -8, fontSize: 11, color: "var(--tc-text-3)" }}>
           <span>{!api ? "Klick in ein Diagramm springt zu diesem Tag, aber es ist kein 3D-Modell verbunden" : klickErgebnis}</span>

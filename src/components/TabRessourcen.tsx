@@ -26,6 +26,7 @@ import { pruefeArbeitszeit, arbeitszeitStunden } from "./zeitHelpers";
 import type { ApiInstance } from "../hooks/useApi";
 import { ladeAttributListe, ladeObjektAttribute, attrItemsAusWerten, keyZuAttrItem, type AttrItem } from "./modelHelpers";
 import { parseFormel, FormelFehler } from "./formelHelpers";
+import { preisFraglich } from "./vorbereiten";
 import { berechneAlleMengen } from "./mengenBerechnung";
 import type { MeldungStufe } from "./mengenBerechnung";
 import Schwebend from "./Schwebend";
@@ -707,6 +708,7 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
               if (quelle === "fehler" || menge === undefined || menge === null) mengeProblem = true;
               else mengeSumme += menge;
             }
+            const preisWarnung = mengeSumme > 0 && preisFraglich(gewerk, r);
             return (
             <div key={ri} style={{ padding: "3px 0", borderBottom: "1px solid var(--tc-border-light)" }}>
               <div style={{ display: "grid", gridTemplateColumns: ratenGridTemplate, alignItems: "center", columnGap: 6 }}>
@@ -721,7 +723,10 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
                 <EntwurfInput disabled={readOnly} list={UNTERNEHMER_LISTE_ID} wert={r.unternehmer ?? ""} placeholder="—"
                   onCommit={v => rateAendern(gi, ri, { unternehmer: v.trim() ? v : undefined })}
                   style={{ width: "100%", minWidth: 0, fontSize: 12, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit" }} />
-                {numInput(r.chfProEinheit, v => rateAendern(gi, ri, { chfProEinheit: v }))}
+                <div title={preisWarnung ? "Kein brauchbarer Einheitspreis — Ertrag und Marge im Tab Kosten stimmen damit nicht" : undefined}
+                  style={preisWarnung ? { outline: "1.5px solid #d9622b", minWidth: 0 } : { minWidth: 0 }}>
+                  {numInput(r.chfProEinheit, v => rateAendern(gi, ri, { chfProEinheit: v }))}
+                </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-start" }}>
                   {(!readOnly || r.formel) && (
                     <button className="tc-btn-ghost" title={r.formel ? "Formel anzeigen/ausblenden" : "Formel hinterlegen"}

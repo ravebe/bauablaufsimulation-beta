@@ -609,7 +609,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
       })()}
 
       {vorbereitenOffen && aktiveSim && !readOnly && (
-        <VorbereitenDialog key={aktiveSim.id} sim={aktiveSim} onSchliessen={() => setVorbereitenOffen(false)}
+        <VorbereitenDialog key={aktiveSim.id} api={api} sim={aktiveSim} onSchliessen={() => setVorbereitenOffen(false)}
           onUebernehmen={(neu, optimieren) => { updateSim(neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
       )}
 

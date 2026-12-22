@@ -13,6 +13,7 @@ import { LEERE_STAMMDATEN, ertragUndLohnJeGewerk } from "./stammdatenHelpers";
 import { ertragsoptik } from "./avorHelpers";
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
 import { StatTile, CategoryBarChart, TimeSeriesChart, CockpitAbschnitt, useEingeklappt, FARBEN } from "./cockpitCharts";
+import PlausiHinweis from "./PlausiHinweis";
 
 interface Props { sim: SimProjekt | null; projectId?: string | null; api?: ApiInstance | null; sharedNadelTag?: React.MutableRefObject<number>; }
 
@@ -133,6 +134,7 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
         <StatTile label="Stand heute" title={"Marge der bis heute (laut Gantt) ausgeführten Arbeiten: kumulierter Ertrag minus kumulierte Lohnkosten bis zum heutigen Tag."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
           sub={`${heute.toLocaleDateString("de-CH")} · Ertrag ${fmtChf(ertragHeute)} − Lohn ${fmtChf(lohnHeute)}`} />
       </div>
+      <PlausiHinweis sim={sim} preise />
 
       {ausgewaehltesDatumIso && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, fontSize: 11, color: "var(--tc-text-3)" }}>

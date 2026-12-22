@@ -1,14 +1,17 @@
 // VorbereitenDialog.tsx — Werkzeuge → «Bauablauf vorbereiten»: zeigt, was einem sauberen Bauablauf im Weg steht, und behebt die gewählten
 // Punkte in einem Schritt (vorbereiten.ts, gruppieren.ts). Danach öffnet sich auf Wunsch gleich «Auslastung optimieren».
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SimProjekt } from "../types";
+import type { ApiInstance } from "../hooks/useApi";
 import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
-import { gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe, simGruppieren } from "./gruppieren";
-import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, fundamentRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag } from "./vorbereiten";
-import { bauablaufReihenfolge } from "./gruppenReihenfolge";
+import { gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe, simGruppieren, werteSortieren } from "./gruppieren";
+import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, fundamentRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, plattenKuerzel } from "./vorbereiten";
+import type { Grundriss } from "./sammelAufteilen";
+import { aufteilbareGruppen, etappeNachLage, etappeUnbekannt, ladeBoxen } from "./sammelAufteilen";
+import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
 import { fmtZahl } from "./zahlFormat";
 
-interface Props { sim: SimProjekt; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void }
+interface Props { api: ApiInstance | null; sim: SimProjekt; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void }
 
 const feld: React.CSSProperties = { fontSize: 11, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff", maxWidth: "100%" };
 const n = (anzahl: number, einzahl: string, mehrzahl: string) => `${anzahl} ${anzahl === 1 ? einzahl : mehrzahl}`;
@@ -31,7 +34,7 @@ function Haken({ an, setAn, children }: { an: boolean; setAn: (b: boolean) => vo
   );
 }
 
-export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: Props) {
+export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehmen }: Props) {
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN;
   const quellen = useMemo(() => gruppenQuellen(sim.tasks), [sim.tasks]);
   const vorschlag = useMemo(() => quellenVorschlag(sim.tasks), [sim.tasks]);
@@ -66,9 +69,35 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
   const regelNoetig = useMemo(() => !!geschossRegel(sim, sim.tasks, ebenenDanach), [sim, ebenenDanach]);
   // Fundamente in mehreren Geschossen erst nach dem Gliedern sichtbar
   const fundamentNoetig = useMemo(() => { const g = wahl.length ? simGruppieren(sim, gruppen, []) : sim; return !!fundamentRegel(g, g.tasks, ebenenDanach); }, [sim, wahl, gruppen, ebenenDanach]);
-  const optionen = useMemo(() => ({ gruppen: wahl, sammel: sammel.filter(s => !sammelAus.includes(s)), festeDauer, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
+  // Bauteile ohne Etappe: Lage aus dem Modell laden, sobald es solche gibt
+  const gegliedert = wahl.length ? gruppen.tasks : sim.tasks;
+  const aufteilbar = useMemo(() => aufteilbareGruppen(gegliedert), [gegliedert]);
+  const [lageUm, setLageUm] = useState<string[]>([]); // von der Vorgabe (etappeUnbekannt) abweichend angeklickt
+  const [boxen, setBoxen] = useState<Map<string, Grundriss> | null>(null);
+  const [boxFehler, setBoxFehler] = useState("");
+  const lageNoetig = aufteilbar.length > 0;
+  useEffect(() => {
+    if (!api || !lageNoetig) return;
+    let aktiv = true;
+    ladeBoxen(api, sim.tasks.flatMap(t => t.objektGuids)).then(b => { if (aktiv) { setBoxen(b); setBoxFehler(""); } },
+      e => { if (aktiv) setBoxFehler(e instanceof Error ? e.message : String(e)); });
+    return () => { aktiv = false; };
+  }, [api, lageNoetig, sim.tasks]);
+  const zuteilung = useMemo(() => boxen && lageNoetig ? etappeNachLage(gegliedert, aufteilbar, plattenKuerzel(gegliedert, stammdaten), boxen) : null, [boxen, lageNoetig, gegliedert, aufteilbar, stammdaten]);
+  const verteilt = useMemo(() => {
+    const lage = gruppenJeTask(gegliedert);
+    return new Map(aufteilbar.map(s => {
+      const guids = gegliedert.filter(t => !t.isGroup && lage.get(t.id)?.get(1) === s && lage.get(t.id)?.get(2)).flatMap(t => t.objektGuids), je = new Map<string, number>();
+      for (const g of guids) { const e = zuteilung?.get(g); if (e) je.set(e, (je.get(e) ?? 0) + 1); }
+      return [s, { total: guids.length, treffer: [...je.values()].reduce((a, b) => a + b, 0), je: werteSortieren([...je.keys()]).map(e => `${e}: ${je.get(e)}`) }];
+    }));
+  }, [gegliedert, aufteilbar, zuteilung]);
+  const aufteilenAn = (s: string) => !!verteilt.get(s)?.treffer && etappeUnbekannt(s) !== lageUm.includes(s);
+  const aufteilenListe = aufteilbar.filter(aufteilenAn).join("|");
+  const aufteilen = useMemo(() => boxen && aufteilenListe ? { gruppen: aufteilenListe.split("|"), boxen } : undefined, [boxen, aufteilenListe]);
+  const optionen = useMemo(() => ({ aufteilen, gruppen: wahl, sammel: sammel.filter(s => !sammelAus.includes(s)), festeDauer, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
     loeschen: leer.map(t => t.id).filter(id => !leerBehalten.includes(id)), kuerzelErsatz: ersatz, baubeginn: sim.baubeginn ? undefined : baubeginn || undefined,
-    geschossRegel: regel && regelNoetig, fundamentRegel: fundRegel && fundamentNoetig, altVorgaenger }), [wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, fundRegel, fundamentNoetig, altVorgaenger]);
+    geschossRegel: regel && regelNoetig, fundamentRegel: fundRegel && fundamentNoetig, altVorgaenger }), [aufteilen, wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, fundRegel, fundamentNoetig, altVorgaenger]);
   const ergebnis = useMemo(() => vorbereiten(sim, optionen), [sim, optionen]);
   const umschalten = (liste: string[], id: string) => liste.includes(id) ? liste.filter(x => x !== id) : [...liste, id];
   const quellenWahl = (wert: string, setzen: (s: string) => void, leerText: string) => (
@@ -98,11 +127,18 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
                 {gruppen.ebenen.map((e, i) => <div key={i} style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>Ebene {i + 1}: {e.join(" → ") || "keine Werte"}</div>)}
                 {wahl.length > 0 && gruppen.ohne.length > 0 && <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>
                   {n(gruppen.ohne.length, "Task", "Tasks")} ohne Gruppe, zuoberst: {gruppen.ohne.slice(0, 5).map(t => t.name).join(", ")}{gruppen.ohne.length > 5 ? " …" : ""}</div>}
-                {sammel.map(s => <div key={s} style={{ gridColumn: "1 / -1" }}><Haken an={!sammelAus.includes(s)} setAn={() => setSammelAus(l => umschalten(l, s))}>
+                {sammel.filter(s => !aufteilenAn(s) || verteilt.get(s)!.treffer < verteilt.get(s)!.total).map(s => <div key={s} style={{ gridColumn: "1 / -1" }}><Haken an={!sammelAus.includes(s)} setAn={() => setSammelAus(l => umschalten(l, s))}>
                   «{s}» gehört zu allen Etappen: verbindet z.B. die Stützen mit den Decken aller Etappen</Haken></div>)}
                 {gruppen.vorgaengerWeg > 0 && <div style={{ gridColumn: "1 / -1", color: "#d9622b" }}>{n(gruppen.vorgaengerWeg, "Vorgänger", "Vorgänger")} von/zu aufgelösten Gruppen {gruppen.vorgaengerWeg === 1 ? "entfällt" : "entfallen"}.</div>}
               </div>}
             </>}
+            {aufteilbar.map(s => { const v = verteilt.get(s)!; return (
+              <div key={s}>
+                {v.treffer > 0 ? <Haken an={aufteilenAn(s)} setAn={() => setLageUm(l => umschalten(l, s))}>
+                  Bauteile in «{s}» nach ihrer Lage im Modell auf die Etappen verteilen — sonst wartet in jedem Geschoss der ganze Bau auf sie
+                  <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{v.treffer} von {n(v.total, "Bauteil", "Bauteilen")} ({v.je.join(", ")})</div></Haken>
+                  : <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>«{s}» ({n(v.total, "Bauteil", "Bauteile")}): {boxFehler ? `Lage im Modell nicht lesbar (${boxFehler})` : !api || boxen ? "Lage im Modell nicht bekannt — ist das Modell im Viewer geladen?" : "Lage im Modell wird geladen …"}</div>}
+              </div>); })}
           </Abschnitt>
 
           <Abschnitt titel="2. Mengen" erledigt={befunde.length ? undefined : "keine Auffälligkeiten"}>
