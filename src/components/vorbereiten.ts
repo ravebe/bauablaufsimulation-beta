@@ -1,0 +1,230 @@
+// vorbereiten.ts — Werkzeuge → «Bauablauf vorbereiten»: prüft, was einem sauberen Bauablauf im Weg steht (keine Gruppen, unmögliche oder
+// fehlende Mengen, Tasks ohne Kran, leere Tasks, fehlende Regel zum Geschoss darunter), und behebt die gewählten Punkte in einem Schritt.
+// Reine Funktionen — Dialog in VorbereitenDialog.tsx. Danach «Auslastung optimieren».
+import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";
+import { istGruppe, vorgaengerListe, mitVorgaengern } from "../types";
+import type { Stammdaten, Rate } from "./stammdatenHelpers";
+import { LEERE_STAMMDATEN, alleKuerzel, istMengeKranpflichtig, rateFuerKuerzel } from "./stammdatenHelpers";
+import { LEERER_KALENDER } from "./kalenderHelpers";
+import { formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
+import { gruppiere, simGruppieren } from "./gruppieren";
+import { regelnAnwenden } from "./ablaufRegeln";
+import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
+
+const echteTasks = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
+
+// === Mengen ===
+
+/** Auffällige Menge einer Leistungsposition mit Korrektur je Task */
+export interface MengenBefund {
+  id: string; // gewerkKey|kuerzel|art
+  art: "einheit" | "formel";
+  gewerkKey: string; kuerzel: string; bezeichnung: string; einheit: string;
+  alt: number; neu: number; // Summe über alle Tasks der Position
+  grund: string;
+  korrektur: Map<string, number>; // Task-ID → neue Menge
+  /** so viele der korrigierten Mengen sind von Hand gesetzt oder importiert */
+  manuell: number;
+}
+
+/** Findet (1) Mengen in der falschen Einheit (mm² statt m² …) und (2) Mengen, die kleiner sind, als ihre eigene Formel ergibt: rechnen
+ *  zwei Positionen eines Bauteils mit demselben Attribut (z.B. Beton = Volumen, Bewehrung = Volumen × 158), folgt die eine aus der andern. */
+export function mengenBefunde(tasks: Task[], stammdaten: Stammdaten): MengenBefund[] {
+  const jeKuerzel = new Map<string, Task[]>();
+  for (const t of echteTasks(tasks)) if (t.bauteilKuerzel) jeKuerzel.set(t.bauteilKuerzel, [...(jeKuerzel.get(t.bauteilKuerzel) ?? []), t]);
+  const befunde: MengenBefund[] = [];
+  for (const [kuerzel, liste] of jeKuerzel) {
+    const raten = stammdaten.gewerke.map(g => ({ g, rate: rateFuerKuerzel(g, kuerzel) })).filter((x): x is { g: typeof x.g; rate: Rate } => !!x.rate);
+    const menge = new Map<string, number>(); // `${gewerk}|${task}` → Menge nach Korrektur der Einheit
+    const befund = (g: { key: string; einheit: string }, rate: Rate, art: MengenBefund["art"], grund: string, korrektur: Map<string, number>) => {
+      const summe = (k: (t: Task) => number) => liste.reduce((s, t) => s + k(t), 0);
+      befunde.push({ id: `${g.key}|${kuerzel}|${art}`, art, gewerkKey: g.key, kuerzel, bezeichnung: rate.bezeichnung || kuerzel, einheit: g.einheit, grund, korrektur,
+        alt: summe(t => t.mengen?.[g.key] ?? 0), neu: summe(t => korrektur.get(t.id) ?? menge.get(`${g.key}|${t.id}`) ?? 0),
+        manuell: liste.filter(t => korrektur.has(t.id) && t.mengenQuelle?.[g.key] === "manuell").length });
+    };
+    for (const { g, rate } of raten) {
+      const korrektur = new Map<string, number>();
+      let quelle = "";
+      for (const t of liste) {
+        const m = t.mengen?.[g.key] ?? 0;
+        const e = einheitFaktor(g.einheit, [m / Math.max(1, t.objektGuids.length)]);
+        menge.set(`${g.key}|${t.id}`, m * e.faktor);
+        if (e.faktor !== 1) { korrektur.set(t.id, m * e.faktor); quelle = e.von; }
+      }
+      if (korrektur.size) befund(g, rate, "einheit", `Werte stehen in ${quelle} statt ${g.einheit}`, korrektur);
+    }
+    const formeln = raten.map(x => ({ ...x, f: x.rate.formel ? formelAlsAttributMalFaktor(x.rate.formel) : null }));
+    for (const x of formeln) {
+      if (!x.f) continue;
+      // Grundlage: andere Position mit demselben Attribut, die (umgerechnet) die grössere Menge hat — fehlende Werte machen nur kleiner
+      const total = (y: typeof x) => liste.reduce((s, t) => s + menge.get(`${y.g.key}|${t.id}`)!, 0) / y.f!.faktor;
+      const basis = formeln.filter(y => y !== x && y.f && y.f.attribut === x.f!.attribut).sort((a, b) => total(b) - total(a))[0];
+      if (!basis || !(total(basis) > total(x) * 1.1)) continue;
+      const korrektur = new Map<string, number>();
+      for (const t of liste) {
+        const ist = menge.get(`${x.g.key}|${t.id}`)!, soll = menge.get(`${basis.g.key}|${t.id}`)! / basis.f!.faktor * x.f.faktor;
+        if (soll > ist * 1.01) korrektur.set(t.id, Math.round(soll * 1000) / 1000);
+      }
+      if (korrektur.size) befund(x.g, x.rate, "formel", `Bauteile ohne Wert: aus ${basis.g.label} und der Formel (× ${x.f.faktor}) ergibt sich mehr`, korrektur);
+    }
+  }
+  return befunde;
+}
+
+/** Korrekturen übernehmen. Aus der Formel ergänzte Mengen gelten als von Hand gesetzt — die Bauteile haben ja keinen Wert, ein neuer
+ *  Lauf «Mengen aus Bauteilen berechnen» würde sie sonst wieder verkleinern. */
+export function mengenKorrigieren(tasks: Task[], befunde: MengenBefund[]): Task[] {
+  return tasks.map(t => {
+    let neu = t;
+    for (const b of befunde) {
+      const wert = b.korrektur.get(t.id);
+      if (wert === undefined) continue;
+      const mengenObjekte = { ...(neu.mengenObjekte ?? {}) }, mengenInfo = { ...(neu.mengenInfo ?? {}) }, mengenQuelle = { ...(neu.mengenQuelle ?? {}) };
+      if (b.art === "formel") { delete mengenObjekte[b.gewerkKey]; delete mengenInfo[b.gewerkKey]; mengenQuelle[b.gewerkKey] = "manuell"; }
+      neu = { ...neu, mengen: { ...neu.mengen, [b.gewerkKey]: wert }, mengenQuelle, mengenInfo, mengenObjekte };
+    }
+    return neu;
+  });
+}
+
+// === Kräne ===
+
+const brauchtKran = (t: Task, s: Stammdaten) => Object.entries(t.mengen ?? {}).some(([k, m]) => m > 0 && istMengeKranpflichtig(s, k, t.bauteilKuerzel));
+
+/** Tasks mit kranpflichtiger Arbeit ohne Kran und Kräne, denen kein Task zugewiesen ist (bei nur einem Kran gelten alle als seine) */
+export function kranBefund(tasks: Task[], kraene: Kran[], stammdaten: Stammdaten): { ohne: Task[]; unbenutzt: Kran[] } {
+  if (kraene.length < 2) return { ohne: [], unbenutzt: [] };
+  const ids = new Set(kraene.map(k => k.id));
+  const pflichtig = echteTasks(tasks).filter(t => brauchtKran(t, stammdaten));
+  return { ohne: pflichtig.filter(t => !t.kraene?.some(id => ids.has(id))),
+    unbenutzt: pflichtig.length ? kraene.filter(k => !tasks.some(t => t.kraene?.includes(k.id))) : [] };
+}
+
+/** Kräne zuteilen: Tasks ohne Kran erhalten die häufigste Zuteilung ihrer Gruppe (Ebene 1, z.B. Etappe), sonst des ganzen Projekts, sonst
+ *  alle Kräne. unbenutzte: bisher nicht zugewiesene Kräne zusätzlich allen kranpflichtigen Tasks — das Optimieren nimmt je Tag die
+ *  verfügbaren. */
+export function kraeneZuteilen(tasks: Task[], kraene: Kran[], stammdaten: Stammdaten, unbenutzte: boolean): Task[] {
+  const { ohne, unbenutzt } = kranBefund(tasks, kraene, stammdaten);
+  if (!ohne.length && !(unbenutzte && unbenutzt.length)) return tasks;
+  const gruppen = gruppenJeTask(tasks), gueltig = new Set(kraene.map(k => k.id));
+  const zaehler = new Map<string, Map<string, number>>();
+  for (const t of echteTasks(tasks)) {
+    const satz = kraene.map(k => k.id).filter(id => t.kraene?.includes(id));
+    if (!satz.length) continue;
+    for (const g of [gruppen.get(t.id)?.get(1), ""]) {
+      if (g === undefined) continue;
+      const m = zaehler.get(g) ?? new Map<string, number>();
+      m.set(satz.join("|"), (m.get(satz.join("|")) ?? 0) + 1);
+      zaehler.set(g, m);
+    }
+  }
+  const haeufigste = (g: string | undefined) => { const m = g === undefined ? undefined : zaehler.get(g); return m && [...m].sort((a, b) => b[1] - a[1])[0][0].split("|"); };
+  const fehlt = new Set(ohne.map(t => t.id)), echte = new Set(echteTasks(tasks).map(t => t.id));
+  return tasks.map(t => {
+    if (!echte.has(t.id) || !brauchtKran(t, stammdaten)) return t;
+    let k = (t.kraene ?? []).filter(id => gueltig.has(id));
+    if (fehlt.has(t.id)) k = haeufigste(gruppen.get(t.id)?.get(1)) ?? haeufigste("") ?? kraene.map(x => x.id);
+    if (unbenutzte) k = [...k, ...unbenutzt.map(x => x.id)];
+    return { ...t, kraene: [...new Set(k)] };
+  });
+}
+
+// === Bereinigen ===
+
+/** Tasks ohne jeden Inhalt: keine Bauteile, Leistungsposition, Mengen, Dauer oder Verknüpfung — z.B. Reste aus Versuchen */
+export function leereTasks(tasks: Task[]): Task[] {
+  const vorgaenger = new Set(tasks.flatMap(t => vorgaengerListe(t).map(v => v.id)));
+  return echteTasks(tasks).filter(t => !t.objektGuids.length && !t.bauteilKuerzel && !t.meilenstein && t.berechneteDauerManuell == null
+    && !Object.values(t.mengen ?? {}).some(m => m > 0) && !vorgaengerListe(t).length && !vorgaenger.has(t.id));
+}
+
+/** Leistungspositionen, die Tasks verwenden, die es in Tab Ressourcen aber nicht gibt → Anzahl Tasks */
+export function fehlendeKuerzel(tasks: Task[], stammdaten: Stammdaten): Map<string, number> {
+  const vorhanden = new Set(alleKuerzel(stammdaten)), erg = new Map<string, number>();
+  for (const t of echteTasks(tasks)) if (t.bauteilKuerzel && !vorhanden.has(t.bauteilKuerzel)) erg.set(t.bauteilKuerzel, (erg.get(t.bauteilKuerzel) ?? 0) + 1);
+  return erg;
+}
+
+/** Verwendete Positionen ohne brauchbaren Einheitspreis (leer oder höchstens 2 CHF, ausser Bewehrung in kg) — nur Hinweis */
+export function fragwuerdigePreise(tasks: Task[], stammdaten: Stammdaten): { kuerzel: string; bezeichnung: string; preis: number | null }[] {
+  const erg: { kuerzel: string; bezeichnung: string; preis: number | null }[] = [];
+  for (const g of stammdaten.gewerke) for (const r of g.raten) {
+    if (/^kg$/i.test(g.einheit.trim()) || (r.chfProEinheit ?? 0) > 2) continue;
+    if (tasks.some(t => t.bauteilKuerzel === r.kuerzel && (t.mengen?.[g.key] ?? 0) > 0)) erg.push({ kuerzel: r.kuerzel, bezeichnung: r.bezeichnung, preis: r.chfProEinheit });
+  }
+  return erg;
+}
+
+/** Bauteilarten mit Decken bzw. Bodenplatten laut Bezeichnung in Tab Ressourcen */
+export function plattenKuerzel(tasks: Task[], stammdaten: Stammdaten): string[] {
+  const verwendet = new Set(tasks.map(t => t.bauteilKuerzel));
+  return [...new Set(stammdaten.gewerke.flatMap(g => g.raten).filter(r => /decke|bodenplatte/i.test(r.bezeichnung) && verwendet.has(r.kuerzel)).map(r => r.kuerzel))];
+}
+
+/** Regel «alles im Geschoss erst nach Decke/Bodenplatte darunter» — null, wenn eine Regel das schon für alle Tasks sichert */
+export function geschossRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
+  const platten = plattenKuerzel(tasks, sim.stammdaten ?? LEERE_STAMMDATEN);
+  if (!platten.length || ebene < 1) return null;
+  const vorhanden = (sim.ablaufRegeln ?? []).some(r => r.aktiv && r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0
+    && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p)));
+  return vorhanden ? null : { id: `regel-${crypto.randomUUID()}`, name: "Geschoss nach Platte darunter", aktiv: true,
+    vor: [{ feld: "kuerzel", werte: platten }], nach: [], bezug: "darunter", ebene, wartetage: 0 };
+}
+
+// === Alles zusammen ===
+
+export interface VorbereitenOptionen {
+  /** Quellen der Gruppenebenen (gruppieren.ts), [] = Gliederung lassen */
+  gruppen: string[];
+  mengen: string[];            // IDs der Befunde
+  kraene: boolean;
+  unbenutzteKraene: boolean;
+  loeschen: string[];          // Task-IDs
+  kuerzelErsatz: Record<string, string>; // fehlendes Kürzel → vorhandenes
+  baubeginn?: string;
+  geschossRegel: boolean;
+  /** automatische Vorgänger (Auto-Vorgänger, Optimieren) verwerfen und Vorgänger von Hand entfernen, die einer Regel widersprechen */
+  altVorgaenger: boolean;
+}
+export interface VorbereitenErgebnis { sim: SimProjekt; widersprueche: { task: string; vorgaenger: string }[]; zirkel: number; vorgaenger: number }
+
+const ohneAutomatische = (t: Task): Task => {
+  const auto = new Set([...(t.autoVorgaenger ?? []), ...(t.optimierung?.vorgaenger ?? [])]);
+  if (!auto.size && !t.autoVorgaenger) return t;
+  return { ...mitVorgaengern(t, vorgaengerListe(t).filter(v => !auto.has(v.id))), autoVorgaenger: undefined,
+    optimierung: t.optimierung ? { ...t.optimierung, vorgaenger: [] } : undefined };
+};
+
+export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): VorbereitenErgebnis {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kraene = sim.kraene ?? [];
+  const weg = new Set(o.loeschen);
+  let tasks = sim.tasks.filter(t => !weg.has(t.id));
+  if (weg.size) tasks = tasks.map(t => vorgaengerListe(t).some(v => weg.has(v.id)) ? mitVorgaengern(t, vorgaengerListe(t).filter(v => !weg.has(v.id))) : t);
+  tasks = tasks.map(t => t.bauteilKuerzel && o.kuerzelErsatz[t.bauteilKuerzel] ? { ...t, bauteilKuerzel: o.kuerzelErsatz[t.bauteilKuerzel] } : t);
+  tasks = mengenKorrigieren(tasks, mengenBefunde(tasks, stammdaten).filter(b => o.mengen.includes(b.id)));
+  let neu: SimProjekt = { ...sim, tasks, ...(o.baubeginn ? { baubeginn: o.baubeginn } : {}) };
+  let ebenen = bauablaufReihenfolge(neu).stufen.filter(s => s.quelle === "gruppe").length;
+  if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen); neu = simGruppieren(neu, g); ebenen = g.ebenen.filter(e => e.length).length; }
+  if (o.kraene) neu = { ...neu, tasks: kraeneZuteilen(neu.tasks, kraene, stammdaten, o.unbenutzteKraene) };
+  if (o.geschossRegel) { const r = geschossRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
+  if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };
+  const rechnen = () => regelnAnwenden(neu.tasks, neu.ablaufRegeln ?? [], stammdaten, bauablaufReihenfolge(neu), neu.kalender ?? LEERER_KALENDER);
+  let r = rechnen();
+  const widersprueche: VorbereitenErgebnis["widersprueche"] = [];
+  const name = new Map(neu.tasks.map(t => [t.id, t.name]));
+  // Regel will A vor B, von Hand steht aber B als Vorgänger von A: Vorgänger entfernen und neu rechnen (weitere können dadurch sichtbar werden)
+  for (let runde = 0; o.altVorgaenger && r.zirkelStellen.length && runde < 5; runde++) {
+    const byId = new Map(neu.tasks.map(t => [t.id, t]));
+    const loesen = new Map<string, Set<string>>();
+    for (const z of r.zirkelStellen) {
+      const a = byId.get(z.a)!;
+      if (!vorgaengerListe(a).some(v => v.id === z.b) || a.regelVorgaenger?.includes(z.b)) continue;
+      loesen.set(a.id, (loesen.get(a.id) ?? new Set()).add(z.b));
+    }
+    if (!loesen.size) break;
+    for (const [a, bs] of loesen) for (const b of bs) widersprueche.push({ task: name.get(a)!, vorgaenger: name.get(b)! });
+    neu = { ...neu, tasks: neu.tasks.map(t => loesen.has(t.id) ? mitVorgaengern(t, vorgaengerListe(t).filter(v => !loesen.get(t.id)!.has(v.id))) : t) };
+    r = rechnen();
+  }
+  return { sim: { ...neu, tasks: r.tasks }, widersprueche, zirkel: r.zirkel, vorgaenger: [...r.anzahl.values()].reduce((s, n) => s + n, 0) };
+}

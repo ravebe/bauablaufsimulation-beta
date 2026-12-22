@@ -137,6 +137,12 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                   onClick={() => { if (confirm(`Regel «${r.name || `Regel ${i + 1}`}» löschen?`)) { if (istOffen) setEntwurf(null); speichern(regeln.filter(x => x.id !== r.id)); } }}>✕</button>
               </>}
             </div>
+            {gespeichert.aktiv && !(istOffen && ungespeichert) && (wirkung.ohneGruppe.get(r.id) ?? 0) > 0 && (
+              <div style={{ margin: "0 8px 6px 28px", padding: "4px 6px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
+                Gilt für {wirkung.ohneGruppe.get(r.id)} Task{wirkung.ohneGruppe.get(r.id) === 1 ? "" : "s"} nicht: Sie stecken in keiner Gruppe auf Ebene {r.ebene ?? 1}.
+                Gliedern: Tab Bauteile → Werkzeuge → «Bauablauf vorbereiten».
+              </div>
+            )}
             {fest.length > 0 && (
               <div className="alert err" style={{ margin: "0 8px 6px 28px", display: "flex", alignItems: "flex-start", gap: 8 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>

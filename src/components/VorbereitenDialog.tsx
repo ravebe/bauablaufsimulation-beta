@@ -1,0 +1,145 @@
+// VorbereitenDialog.tsx — Werkzeuge → «Bauablauf vorbereiten»: zeigt, was einem sauberen Bauablauf im Weg steht, und behebt die gewählten
+// Punkte in einem Schritt (vorbereiten.ts, gruppieren.ts). Danach öffnet sich auf Wunsch gleich «Auslastung optimieren».
+import { useMemo, useState } from "react";
+import type { SimProjekt } from "../types";
+import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
+import { gruppenQuellen, quellenVorschlag, gruppiere } from "./gruppieren";
+import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel } from "./vorbereiten";
+import { bauablaufReihenfolge } from "./gruppenReihenfolge";
+import { fmtZahl } from "./zahlFormat";
+
+interface Props { sim: SimProjekt; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void }
+
+const feld: React.CSSProperties = { fontSize: 11, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff", maxWidth: "100%" };
+const n = (anzahl: number, einzahl: string, mehrzahl: string) => `${anzahl} ${anzahl === 1 ? einzahl : mehrzahl}`;
+
+function Abschnitt({ titel, erledigt, children }: { titel: string; erledigt?: string; children?: React.ReactNode }) {
+  return (
+    <div style={{ padding: "8px 0", borderTop: "1px solid var(--tc-border-light)" }}>
+      <div style={{ fontWeight: 600, color: "var(--tc-text)", marginBottom: erledigt ? 0 : 4 }}>{titel}
+        {erledigt && <span style={{ fontWeight: 400, color: "#2e8b57" }}> — ✓ {erledigt}</span>}</div>
+      {!erledigt && <div style={{ display: "grid", gap: 4 }}>{children}</div>}
+    </div>
+  );
+}
+function Haken({ an, setAn, children }: { an: boolean; setAn: (b: boolean) => void; children: React.ReactNode }) {
+  return (
+    <label style={{ display: "flex", gap: 6, alignItems: "flex-start", cursor: "pointer" }}>
+      <input type="checkbox" checked={an} style={{ margin: "2px 0 0" }} onChange={e => setAn(e.target.checked)} />
+      <span style={{ minWidth: 0 }}>{children}</span>
+    </label>
+  );
+}
+
+export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: Props) {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN;
+  const quellen = useMemo(() => gruppenQuellen(sim.tasks), [sim.tasks]);
+  const vorschlag = useMemo(() => quellenVorschlag(sim.tasks), [sim.tasks]);
+  const ebenenJetzt = useMemo(() => bauablaufReihenfolge(sim).stufen.filter(s => s.quelle === "gruppe").length, [sim]);
+  const kran = useMemo(() => kranBefund(sim.tasks, sim.kraene ?? [], stammdaten), [sim.tasks, sim.kraene, stammdaten]);
+  const leer = useMemo(() => leereTasks(sim.tasks), [sim.tasks]);
+  const fehlend = useMemo(() => fehlendeKuerzel(sim.tasks, stammdaten), [sim.tasks, stammdaten]);
+  const befunde = useMemo(() => mengenBefunde(sim.tasks, stammdaten), [sim.tasks, stammdaten]);
+  const preise = useMemo(() => fragwuerdigePreise(sim.tasks, stammdaten), [sim.tasks, stammdaten]);
+  const fruehester = useMemo(() => sim.tasks.filter(t => !t.isGroup && t.start && !leer.includes(t)).map(t => t.start).sort()[0] ?? "", [sim.tasks, leer]);
+
+  const [gruppieren, setGruppieren] = useState(ebenenJetzt === 0 && !!vorschlag[0]);
+  const [ebene1, setEbene1] = useState(vorschlag[0]);
+  const [ebene2, setEbene2] = useState(vorschlag[1]);
+  const [mengenAus, setMengenAus] = useState<string[]>([]); // abgewählte Befunde
+  const [kraene, setKraene] = useState(true);
+  const [unbenutzte, setUnbenutzte] = useState(true);
+  const [leerBehalten, setLeerBehalten] = useState<string[]>([]);
+  const [ersatz, setErsatz] = useState<Record<string, string>>({});
+  const [baubeginn, setBaubeginn] = useState(fruehester);
+  const [regel, setRegel] = useState(true);
+  const [altVorgaenger, setAltVorgaenger] = useState(true);
+
+  const wahl = useMemo(() => gruppieren ? [ebene1, ebene2 === ebene1 ? "" : ebene2].filter(Boolean) : [], [gruppieren, ebene1, ebene2]);
+  const gruppen = useMemo(() => gruppiere(sim.tasks, wahl), [sim.tasks, wahl]);
+  const ebenenDanach = wahl.length ? gruppen.ebenen.filter(e => e.length).length : ebenenJetzt;
+  const regelNoetig = useMemo(() => !!geschossRegel(sim, sim.tasks, ebenenDanach), [sim, ebenenDanach]);
+  const optionen = useMemo(() => ({ gruppen: wahl, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
+    loeschen: leer.map(t => t.id).filter(id => !leerBehalten.includes(id)), kuerzelErsatz: ersatz, baubeginn: sim.baubeginn ? undefined : baubeginn || undefined,
+    geschossRegel: regel && regelNoetig, altVorgaenger }), [wahl, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, altVorgaenger]);
+  const ergebnis = useMemo(() => vorbereiten(sim, optionen), [sim, optionen]);
+  const umschalten = (liste: string[], id: string) => liste.includes(id) ? liste.filter(x => x !== id) : [...liste, id];
+  const quellenWahl = (wert: string, setzen: (s: string) => void, leerText: string) => (
+    <select value={wert} style={feld} onChange={e => setzen(e.target.value)}>
+      <option value="">{leerText}</option>
+      {quellen.map(q => <option key={q.id} value={q.id}>{q.label} (z.B. {q.beispiele.join(", ")})</option>)}
+    </select>
+  );
+  const kraeneOk = !kran.ohne.length && !kran.unbenutzt.length;
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }} onClick={onSchliessen}>
+      <div role="dialog" aria-label="Bauablauf vorbereiten" onClick={e => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: 8, overflow: "hidden", width: "min(640px, 100%)", maxHeight: "100%", display: "flex", flexDirection: "column", boxShadow: "0 8px 30px rgba(0,0,0,.25)", fontFamily: "var(--tc-font)" }}>
+        <div style={{ padding: "12px 16px 8px", display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <div style={{ flex: 1, fontSize: 16, fontWeight: 700, color: "var(--tc-text)" }}>Bauablauf vorbereiten</div>
+          <button className="tc-btn-ghost" style={{ fontSize: 14, padding: "2px 8px" }} onClick={onSchliessen} title="Schliessen">✕</button>
+        </div>
+        <div style={{ padding: "0 16px 8px", fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5, overflowY: "auto" }}>
+          <Abschnitt titel="1. Gliederung">
+            {ebenenJetzt > 0 && <div>Das Gantt hat schon {n(ebenenJetzt, "Gruppenebene", "Gruppenebenen")}.</div>}
+            {quellen.length === 0 ? <div>Die Task-Namen enthalten keine Teile mit «_» und keine Spalten oder Attribute, nach denen gegliedert werden kann.</div> : <>
+              <Haken an={gruppieren} setAn={setGruppieren}>{ebenenJetzt > 0 ? "Neu gliedern (ersetzt die bisherigen Gruppen)" : "Tasks in Gruppen gliedern — ohne Gruppen wirken Regeln wie «in derselben Gruppe» nicht"}</Haken>
+              {gruppieren && <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 8px", paddingLeft: 20, alignItems: "center" }}>
+                <span>Ebene 1</span>{quellenWahl(ebene1, setEbene1, "wählen …")}
+                <span>Ebene 2</span>{quellenWahl(ebene2, setEbene2, "keine")}
+                {gruppen.ebenen.map((e, i) => <div key={i} style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>Ebene {i + 1}: {e.join(" → ") || "keine Werte"}</div>)}
+                {wahl.length > 0 && gruppen.ohne.length > 0 && <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>
+                  {n(gruppen.ohne.length, "Task", "Tasks")} ohne Gruppe, zuoberst: {gruppen.ohne.slice(0, 5).map(t => t.name).join(", ")}{gruppen.ohne.length > 5 ? " …" : ""}</div>}
+                {gruppen.vorgaengerWeg > 0 && <div style={{ gridColumn: "1 / -1", color: "#d9622b" }}>{n(gruppen.vorgaengerWeg, "Vorgänger", "Vorgänger")} von/zu aufgelösten Gruppen {gruppen.vorgaengerWeg === 1 ? "entfällt" : "entfallen"}.</div>}
+              </div>}
+            </>}
+          </Abschnitt>
+
+          <Abschnitt titel="2. Mengen" erledigt={befunde.length ? undefined : "keine Auffälligkeiten"}>
+            {befunde.map(b => (
+              <Haken key={b.id} an={!mengenAus.includes(b.id)} setAn={() => setMengenAus(l => umschalten(l, b.id))}>
+                <b>{b.bezeichnung}</b>: {fmtZahl(b.alt)} → <b>{fmtZahl(b.neu)} {b.einheit}</b>
+                <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{b.grund} ({n(b.korrektur.size, "Task", "Tasks")}{b.manuell ? `, davon ${b.manuell} von Hand gesetzt` : ""})</div>
+              </Haken>
+            ))}
+          </Abschnitt>
+
+          <Abschnitt titel="3. Kräne" erledigt={kraeneOk ? (sim.kraene?.length ?? 0) > 0 ? "alle Tasks zugeteilt" : "keine Kräne erfasst" : undefined}>
+            {kran.ohne.length > 0 && <Haken an={kraene} setAn={setKraene}>{n(kran.ohne.length, "Task", "Tasks")} mit Kranarbeit ohne Kran: gleiche Kräne wie die übrigen Tasks der Gruppe zuteilen</Haken>}
+            {kran.unbenutzt.length > 0 && <Haken an={unbenutzte} setAn={b => { setUnbenutzte(b); if (b) setKraene(true); }}>
+              {kran.unbenutzt.map(k => k.name).join(", ")} {kran.unbenutzt.length === 1 ? "hat" : "haben"} noch keinen Task: für alle Tasks mit Kranarbeit freigeben (gilt nur in {kran.unbenutzt.length === 1 ? "seinem" : "ihrem"} Zeitraum)</Haken>}
+          </Abschnitt>
+
+          <Abschnitt titel="4. Bereinigen" erledigt={!leer.length && !fehlend.size && !preise.length && sim.baubeginn ? "nichts zu tun" : undefined}>
+            {leer.map(t => <Haken key={t.id} an={!leerBehalten.includes(t.id)} setAn={() => setLeerBehalten(l => umschalten(l, t.id))}>Leeren Task «{t.name}» löschen</Haken>)}
+            {[...fehlend].map(([k, anzahl]) => (
+              <div key={k}>{k} fehlt in Tab Ressourcen ({n(anzahl, "Task", "Tasks")}), rechnen wie{" "}
+                <select style={feld} value={ersatz[k] ?? ""} onChange={e => setErsatz(x => ({ ...x, [k]: e.target.value }))}>
+                  <option value="">nichts ändern</option>{alleKuerzel(stammdaten).map(x => <option key={x} value={x}>{x}</option>)}
+                </select></div>
+            ))}
+            {!sim.baubeginn && <label>Baubeginn <input type="date" value={baubeginn} style={feld} onChange={e => setBaubeginn(e.target.value)} /></label>}
+            {preise.length > 0 && <div style={{ color: "#d9622b" }}>Einheitspreis prüfen (Tab Ressourcen): {preise.map(p => `${p.bezeichnung || p.kuerzel} ${p.preis === null ? "leer" : `${p.preis} CHF`}`).join(", ")}</div>}
+          </Abschnitt>
+
+          <Abschnitt titel="5. Reihenfolge">
+            {regelNoetig && <Haken an={regel} setAn={setRegel}>Regel «Geschoss nach Platte darunter» anlegen: Arbeiten beginnen erst, wenn Decke bzw. Bodenplatte darunter fertig ist</Haken>}
+            <Haken an={altVorgaenger} setAn={setAltVorgaenger}>Automatische Vorgänger neu bestimmen und Vorgänger von Hand entfernen, die einer Regel widersprechen</Haken>
+            {ergebnis.widersprueche.length > 0 && <details style={{ paddingLeft: 20, fontSize: 11 }}><summary>{n(ergebnis.widersprueche.length, "Vorgänger", "Vorgänger")} von Hand {ergebnis.widersprueche.length === 1 ? "entfällt" : "entfallen"}</summary>
+              {ergebnis.widersprueche.map((w, i) => <div key={i}>«{w.task}» wartete auf «{w.vorgaenger}»</div>)}</details>}
+            <div>Die Ablaufregeln setzen danach <b>{ergebnis.vorgaenger}</b> Vorgänger{ergebnis.zirkel > 0 && <span style={{ color: "#d9622b" }}>, {n(ergebnis.zirkel, "Verknüpfung bleibt", "Verknüpfungen bleiben")} wegen Zirkelbezug weg</span>}.</div>
+          </Abschnitt>
+        </div>
+        <div style={{ borderTop: "1px solid var(--tc-border-light)", padding: "10px 16px 12px", background: "#f5f9ff" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <button className="tc-btn-primary" style={{ flex: "1 1 220px" }} onClick={() => onUebernehmen(ergebnis.sim, true)}>Übernehmen und optimieren …</button>
+            <button className="tc-btn-secondary" onClick={() => onUebernehmen(ergebnis.sim, false)}>Nur übernehmen</button>
+            <button className="tc-btn-secondary" onClick={onSchliessen}>Abbrechen</button>
+          </div>
+          <div style={{ marginTop: 6, fontSize: 10, color: "var(--tc-text-3)" }}>Rückgängig oben in der Kopfzeile (letzte 15 Schritte).</div>
+        </div>
+      </div>
+    </div>
+  );
+}

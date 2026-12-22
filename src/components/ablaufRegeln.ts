@@ -70,6 +70,8 @@ export interface RegelErgebnis {
   herkunft: Map<string, string>;
   /** Tasks mit mehr als MAX_VORGAENGER Vorgängern — die überzähligen Regel-Vorgänger fehlen */
   zuViele: string[];
+  /** je Regel-ID mit Gruppenbezug: so viele «dann beginnt»-Tasks stecken auf dieser Ebene in keiner Gruppe — für sie gilt die Regel nicht */
+  ohneGruppe: Map<string, number>;
 }
 
 /** Tasks (ids), die vor dem Ende ihrer Vorgänger (+ Wartetage) beginnen, auf den frühestmöglichen Start schieben — samt allen
@@ -124,6 +126,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
   const zirkelStellen: RegelErgebnis["zirkelStellen"] = [];
   const herkunft = new Map<string, string>();
   const zuViele: string[] = [];
+  const ohneGruppe = new Map<string, number>();
 
   // 1. bisherige Regel-Vorgänger entfernen — sie werden neu bestimmt
   let erg = tasks.map(t => {
@@ -177,6 +180,9 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
       }
       for (const b of echte) {
         if (bleibtStehen(b) || !passt(regel.nach, b)) continue;
+        // ohne Gruppe auf dieser Ebene gibt es kein «dieselbe Gruppe» — sonst gälten alle Tasks ohne Gruppen als eine einzige, und die
+        // Regel verknüpfte quer durch das ganze Gebäude
+        if (regel.bezug !== "ueberall" && !gruppen.get(b.id)?.get(ebene)) { ohneGruppe.set(regel.id, (ohneGruppe.get(regel.id) ?? 0) + 1); continue; }
         let liste: Task[];
         if (regel.bezug === "ueberall") liste = as;
         else if (regel.bezug === "gleich") liste = index.get(pfad(b, ebene)) ?? [];
@@ -289,7 +295,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     sortiert(t.regelVorgaenger), sortiert(t.autoVorgaenger), sortiert(t.optimierung?.vorgaenger)]);
   let geaendert = false;
   erg = erg.map((t, i) => { if (schluessel(t) === schluessel(tasks[i])) return tasks[i]; geaendert = true; return t; });
-  return { tasks: geaendert ? erg : tasks, anzahl, zirkel, zirkelStellen, herkunft, zuViele };
+  return { tasks: geaendert ? erg : tasks, anzahl, zirkel, zirkelStellen, herkunft, zuViele, ohneGruppe };
 }
 
 /** Prüfung nach dem Optimieren: Tasks der untersten Gruppenebene (z.B. EG), die vor dem Ende der Gruppe darunter (UG, gleiche

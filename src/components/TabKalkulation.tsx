@@ -1012,12 +1012,12 @@ function GewerkObjektListe({ t, gewerk, rate, api, stammdaten, readOnly, taskAen
   }, [attrMap, t.objektGuids, rate, stammdaten]);
 
   const overrides = t.mengenObjekte?.[gewerk.key];
-  const erg = useMemo(() => berechneMenge(rate.formel ?? "", eintraege, overrides), [eintraege, rate.formel, overrides]);
+  const erg = useMemo(() => berechneMenge(rate.formel ?? "", eintraege, overrides, gewerk.einheit), [eintraege, rate.formel, overrides, gewerk.einheit]);
 
   function overrideAendern(guid: string, wert: number | null) {
     const neueOverrides = { ...(overrides ?? {}) };
     if (wert === null) delete neueOverrides[guid]; else neueOverrides[guid] = wert;
-    const neuErg = berechneMenge(rate.formel ?? "", eintraege, neueOverrides);
+    const neuErg = berechneMenge(rate.formel ?? "", eintraege, neueOverrides, gewerk.einheit);
 
     const mengen = { ...(t.mengen ?? {}) };
     const mengenQuelle = { ...(t.mengenQuelle ?? {}) };
