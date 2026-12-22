@@ -52,7 +52,7 @@ export async function berechneAlleMengen(api: ApiInstance, sim: SimProjekt, stam
         .map(guid => ({ guid, werte: objektWerteMap.get(guid) ?? {} }))
         .filter(e => aktiveIds.length === 0 || !objektAusgeschlossen(e.werte, alleFilter, aktiveIds));
       const overrides = t.mengenObjekte?.[g.key];
-      const erg = berechneMenge(rate.formel!, eintraege, overrides);
+      const erg = berechneMenge(rate.formel!, eintraege, overrides, g.einheit);
       if (erg.wert !== null) mengen[g.key] = erg.wert; else delete mengen[g.key];
 
       const status = mengeStatus(erg, !!overrides && Object.keys(overrides).length > 0);

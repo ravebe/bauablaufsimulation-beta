@@ -36,6 +36,28 @@ export function fuehreZusammen(lokal: SimProjekt[], cloud: SimProjekt[], bekannt
 }
 
 /**
+ * Speicher-Konflikt (jemand anderes hat inzwischen gespeichert) je Simulation zusammenführen: basis = letzter
+ * gemeinsamer Stand, eigene = jetzt hier, cloud = jetzt auf dem Server. Wurde eine Simulation nur auf einer Seite
+ * geändert, angelegt oder gelöscht, gilt diese Seite. null = dieselbe Simulation wurde auf beiden Seiten
+ * verschieden geändert → der Nutzer muss entscheiden.
+ */
+export function fuehreKonfliktZusammen(basis: SimProjekt[], eigene: SimProjekt[], cloud: SimProjekt[]): SimProjekt[] | null {
+  const jeId = (l: SimProjekt[]) => new Map(l.map(s => [s.id, s]));
+  const b = jeId(basis), e = jeId(eigene), c = jeId(cloud);
+  const gleich = (x?: SimProjekt, y?: SimProjekt) => x === y || (!!x && !!y && JSON.stringify(x) === JSON.stringify(y));
+  const sims: SimProjekt[] = [];
+  for (const id of new Set([...c.keys(), ...e.keys(), ...b.keys()])) {
+    const vorher = b.get(id), hier = e.get(id), dort = c.get(id);
+    let gilt: SimProjekt | undefined;
+    if (gleich(hier, vorher)) gilt = dort;
+    else if (gleich(dort, vorher) || gleich(hier, dort)) gilt = hier;
+    else return null;
+    if (gilt) sims.push(gilt);
+  }
+  return sims;
+}
+
+/**
  * Simulation aus einem früheren Stand (Versionsgeschichte) zurückholen — betrifft nur diese eine Sim,
  * nie das ganze Projekt. "kopie": als neue Sim daneben (Name mit Zeitstempel, Ersteller = wer
  * wiederherstellt), "ersetzen": die heutige Sim gleicher ID durch den früheren Stand ersetzen (fehlt sie

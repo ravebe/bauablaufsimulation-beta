@@ -31,6 +31,7 @@ import { regelWirkt, ohneVerbindungDarunter } from "./ablaufRegeln";
 import type { AutoVorgaengerModus } from "./autoVorgaenger";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
+import VorbereitenDialog from "./VorbereitenDialog";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
@@ -85,6 +86,15 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
   const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[] } | null>(null);
   // «Automatisch nachführen» im Dialog (SimProjekt.autoNachfuehren, siehe nachfuehren.ts) — gilt beim Übernehmen
   const [autoNachfuehren, setAutoNachfuehren] = useState(false);
+  // «Bauablauf vorbereiten» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
+  const [vorbereitenOffen, setVorbereitenOffen] = useState(false);
+  const [optimierenDanach, setOptimierenDanach] = useState(false);
+  useEffect(() => {
+    if (!optimierenDanach) return;
+    setOptimierenDanach(false);
+    if (zeitplanStatus?.bereit) auslastungVorschauOeffnen("gruppen");
+    else { setWerkzeugOffen(true); setZeitplanHinweisOffen(true); }
+  }, [optimierenDanach]); // eslint-disable-line react-hooks/exhaustive-deps
   const [neuInputOffen, setNeuInputOffen] = useState(false);
   const [neuTaskInput, setNeuTaskInput] = useState("");
   const [neuTyp, setNeuTyp] = useState<"task" | "gruppe">("task");
@@ -418,6 +428,18 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
               {werkzeugOffen && (
                 <Schwebend style={{ background: "#fff", border: "0.5px solid var(--tc-border)", borderRadius: 5, boxShadow: "0 2px 8px rgba(0,0,0,.12)", minWidth: 230 }}>
                   {aktiveSim.tasks.length > 1 && (
+                    <button
+                      style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer", borderBottom: "0.5px solid #eef1f4" }}
+                      onClick={() => { setVorbereitenOffen(true); setWerkzeugOffen(false); }}>
+                      <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Bauablauf vorbereiten …</div>}>
+                        <div style={{ maxWidth: 300 }}>
+                        Gliedert die Tasks nach Etappe und Geschoss, korrigiert unmögliche oder fehlende Mengen, teilt Kräne zu, räumt leere Tasks auf und
+                        sichert die Reihenfolge der Geschosse. Alles mit Vorschau, danach optimieren.
+                        </div>
+                      </Hinweis>
+                    </button>
+                  )}
+                  {aktiveSim.tasks.length > 1 && (
                     <div style={{ borderBottom: "0.5px solid #eef1f4" }}>
                       <button
                         style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer" }}
@@ -566,6 +588,11 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
           </div>
         );
       })()}
+
+      {vorbereitenOffen && aktiveSim && !readOnly && (
+        <VorbereitenDialog key={aktiveSim.id} sim={aktiveSim} onSchliessen={() => setVorbereitenOffen(false)}
+          onUebernehmen={(neu, optimieren) => { updateSim(neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
+      )}
 
       {auslastungVorschau && aktiveSim && (() => {
         const ende = (ts: Task[]) => ts.reduce((m, t) => (!t.isGroup && t.end && t.end > m ? t.end : m), "");

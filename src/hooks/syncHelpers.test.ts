@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { SimProjekt } from "../types";
-import { fuehreZusammen, waehleAktivId, stelleSimWiederHer } from "./syncHelpers";
+import { fuehreZusammen, fuehreKonfliktZusammen, waehleAktivId, stelleSimWiederHer } from "./syncHelpers";
 
 const sim = (id: string, name = id) => ({ id, name, tasks: [], modelle: [] }) as unknown as SimProjekt;
 
@@ -29,6 +29,36 @@ describe("fuehreZusammen", () => {
 
   it("leere Cloud + leere lokale Kopie → leer", () => {
     expect(fuehreZusammen([], [], null).sims).toEqual([]);
+  });
+});
+
+describe("fuehreKonfliktZusammen", () => {
+  const basis = [sim("a"), sim("b")];
+  const namen = (l: SimProjekt[] | null) => l?.map(s => s.name) ?? null;
+
+  it("verschiedene Simulationen geändert → beide Änderungen bleiben", () => {
+    expect(namen(fuehreKonfliktZusammen(basis, [sim("a", "A hier"), sim("b")], [sim("a"), sim("b", "B dort")]))).toEqual(["A hier", "B dort"]);
+  });
+
+  it("dieselbe Simulation verschieden geändert → Nutzer entscheidet", () => {
+    expect(fuehreKonfliktZusammen(basis, [sim("a", "hier"), sim("b")], [sim("a", "dort"), sim("b")])).toBeNull();
+  });
+
+  it("dieselbe Änderung auf beiden Seiten ist kein Konflikt", () => {
+    expect(namen(fuehreKonfliktZusammen(basis, [sim("a", "neu"), sim("b")], [sim("a", "neu"), sim("b")]))).toEqual(["neu", "b"]);
+  });
+
+  it("neue Simulationen beider Seiten bleiben", () => {
+    expect(namen(fuehreKonfliktZusammen(basis, [...basis, sim("hier")], [...basis, sim("dort")]))).toEqual(["a", "b", "dort", "hier"]);
+  });
+
+  it("gelöscht auf einer Seite, unverändert auf der anderen → gelöscht", () => {
+    expect(namen(fuehreKonfliktZusammen(basis, [sim("b")], basis))).toEqual(["b"]);
+    expect(namen(fuehreKonfliktZusammen(basis, basis, [sim("a")]))).toEqual(["a"]);
+  });
+
+  it("gelöscht auf einer Seite, geändert auf der anderen → Nutzer entscheidet", () => {
+    expect(fuehreKonfliktZusammen(basis, [sim("b")], [sim("a", "dort"), sim("b")])).toBeNull();
   });
 });
 

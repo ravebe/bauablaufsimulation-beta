@@ -180,6 +180,26 @@ export function referenzierteAttribute(ast: Node): string[] {
   return [...set];
 }
 
+/** Formel der Form {Attribut}, {Attribut}*Zahl oder Zahl*{Attribut} — sonst null */
+export function formelAlsAttributMalFaktor(formula: string): { attribut: string; faktor: number } | null {
+  let n: Node;
+  try { n = parseFormel(formula); } catch { return null; }
+  if (n.t === "attr") return { attribut: n.v, faktor: 1 };
+  if (n.t !== "bin" || n.op !== "*") return null;
+  const [a, z] = n.l.t === "attr" ? [n.l, n.r] : [n.r, n.l];
+  return a.t === "attr" && z.t === "num" && z.v > 0 ? { attribut: a.v, faktor: z.v } : null;
+}
+
+/** IFC-Attribute stehen je nach Modell in mm, mm² oder mm³. Kein Bauteil hat über 10'000 m², m³ oder m — liegt der Median der
+ *  Bauteil-Werte darüber, wird umgerechnet. Einheiten ohne Mass (kg, Stk.) bleiben. */
+export function einheitFaktor(einheit: string | undefined, werte: number[]): { faktor: number; von: string } {
+  const e = (einheit ?? "").trim().toLowerCase().replace("²", "2").replace("³", "3");
+  const mm = ({ m: [1e-3, "mm"], m1: [1e-3, "mm"], lfm: [1e-3, "mm"], m2: [1e-6, "mm²"], m3: [1e-9, "mm³"] } as Record<string, [number, string]>)[e];
+  const sortiert = werte.filter(w => w > 0).sort((a, b) => a - b);
+  if (!mm || !sortiert.length || sortiert[Math.floor(sortiert.length / 2)] <= 1e4) return { faktor: 1, von: "" };
+  return { faktor: mm[0], von: mm[1] };
+}
+
 export interface AuswertungsErgebnis { wert: number | null; fehlendeAttribute: string[]; }
 
 /** Wertet eine geparste Formel für EIN Bauteil aus. `werte` sind dessen flache Pset||Property-Attribute. */
@@ -249,7 +269,8 @@ export interface MengeErgebnis {
 export function berechneMenge(
   formula: string,
   eintraege: { guid: string; werte: Record<string, string> }[],
-  overrides?: Record<string, number>
+  overrides?: Record<string, number>,
+  einheit?: string // Einheit der Kategorie: Werte in mm²/mm³ werden umgerechnet (einheitFaktor)
 ): MengeErgebnis {
   const ov = overrides ?? {};
   let ast: Node;
@@ -274,10 +295,12 @@ export function berechneMenge(
   let summe = 0, ok = 0, anzahlNull = 0;
   const fehlend = new Set<string>();
   const objekte: ObjektMengeEintrag[] = [];
+  const { faktor } = einheitFaktor(einheit, eintraege.filter(e => ov[e.guid] === undefined).map(e => auswerten(ast, e.werte).wert ?? 0));
   for (const { guid, werte } of eintraege) {
     const override = ov[guid];
     if (override !== undefined) { objekte.push({ guid, wert: override, quelle: "manuell" }); summe += override; ok++; continue; }
-    const { wert, fehlendeAttribute } = auswerten(ast, werte);
+    const { wert: roh, fehlendeAttribute } = auswerten(ast, werte);
+    const wert = roh === null ? null : roh * faktor;
     if (wert === null) {
       fehlendeAttribute.forEach(a => fehlend.add(a));
       objekte.push({ guid, wert: null, quelle: "fehler", grund: fehlendeAttribute.length > 0 ? `Attribut fehlt: ${fehlendeAttribute.join(", ")}` : "Kein auswertbarer Wert" });
