@@ -166,6 +166,8 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     const nachfolgerDazu = (a: string, b: string) => { let s = nachf.get(a); if (!s) { s = new Set(); nachf.set(a, s); } s.add(b); };
     for (const [b, m] of vorg) for (const a of m.keys()) nachfolgerDazu(a, b);
     const neu = new Map<string, Map<string, { lag: number; regel: string }>>(); // B → A → Regel
+    /** Vorgänger ausser den vom Optimieren ergänzten — sonst fiele die Verknüpfung aus sonstAlle nach dem Optimieren weg */
+    const hatEigene = (t: Task) => { const opt = new Set(t.optimierung?.vorgaenger ?? []); return [...vorg.get(t.id)!.keys()].some(v => !opt.has(v)); };
     /** alle Nachfolger von id über alle Stufen — A → B ergäbe einen Zirkel, wenn A darunter ist */
     const nachkommen = (id: string): Set<string> => {
       const besucht = new Set<string>(), stapel = [id];
@@ -210,7 +212,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
           if (rb < 0) continue;
           const tiefer = (l: Task[] | undefined) => (l ?? []).filter(a => { const r = rangAufEbene(ebene, a); return r >= 0 && r < rb; });
           let kandidaten = tiefer(index.get(pfad(b, ebene - 1)));
-          if (ebene > 1 && (inSammel(b) || (regel.sonstAlle && !kandidaten.length && !neu.get(b.id)?.size && !vorg.get(b.id)!.size)))
+          if (ebene > 1 && (inSammel(b) || (regel.sonstAlle && !kandidaten.length && !neu.get(b.id)?.size && !hatEigene(b))))
             kandidaten = tiefer(indexAlle.get(pfadAlle(b, ebene - 1)));
           const naechste = kandidaten.reduce((m, a) => Math.max(m, rangAufEbene(ebene, a)), -1);
           liste = kandidaten.filter(a => rangAufEbene(ebene, a) === naechste);

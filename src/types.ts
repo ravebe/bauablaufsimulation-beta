@@ -635,9 +635,9 @@ export interface TagesLauf { pos: string; von: number; bis: number; leute: numbe
 /** Termine eines Tasks als Text — Task.tagesArbeit gilt nur, solange er gleich bleibt */
 export const terminSchluessel = (t: Pick<Task, "start" | "end" | "startZeit" | "endZeit">) => `${t.start} ${t.startZeit ?? ""}|${t.end} ${t.endZeit ?? ""}`;
 
-// === Mehrere Vorgänger (bis 30, je mit eigenen Wartetagen — wie MS Project) ===
+// === Mehrere Vorgänger (bis MAX_VORGAENGER, je mit eigenen Wartetagen — wie MS Project) ===
 export interface VorgaengerLink { id: string; lagDays: number }
-export const MAX_VORGAENGER = 30;
+export const MAX_VORGAENGER = 200;
 
 /** Alle Vorgänger eines Tasks: der erste steht (kompatibel zu älteren Daten) in predecessorId/lagDays, die übrigen in weitereVorgaenger. */
 export function vorgaengerListe(t: Task): VorgaengerLink[] {

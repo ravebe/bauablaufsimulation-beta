@@ -1,6 +1,7 @@
 // AblaufRegelnEditor.tsx — Tab Ressourcen → Bauablauf → 3. Ablaufregeln: «erst A fertig, dann B» je Simulation (SimProjekt.ablaufRegeln);
 // Export/Import im Kopf des Bauablaufs (TabRessourcen.tsx). Daraus setzt ablaufRegeln.ts nach jeder Änderung automatische Vorgänger (blau).
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MAX_VORGAENGER } from "../types";
 import type { AblaufRegel, RegelBedingung, RegelFeld, SimProjekt } from "../types";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
@@ -242,7 +243,7 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                 onClick={zeigen}>{stellen.length > 1 && zeigeNr !== null ? `Zeigen ${zeigeNr % stellen.length + 1}/${stellen.length} ›` : "Zeigen ›"}</button>
             </div>
           )}
-          {wirkung.zuViele.length > 0 && <div>Mehr als 30 Vorgänger bei: {wirkung.zuViele.slice(0, 5).join(", ")}{wirkung.zuViele.length > 5 ? ` … und ${wirkung.zuViele.length - 5} weitere` : ""} — Auswahl der Regel enger fassen.</div>}
+          {wirkung.zuViele.length > 0 && <div>Mehr als {MAX_VORGAENGER} Vorgänger bei: {wirkung.zuViele.slice(0, 5).join(", ")}{wirkung.zuViele.length > 5 ? ` … und ${wirkung.zuViele.length - 5} weitere` : ""} — Auswahl der Regel enger fassen.</div>}
           </div>
           <button type="button" title="Hinweise ausblenden — erscheinen wieder beim nächsten «↻ Aktualisieren»"
             style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "#8a5a00", padding: "2px 0 0", lineHeight: 1, flexShrink: 0 }}
