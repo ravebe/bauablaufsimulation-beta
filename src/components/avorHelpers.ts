@@ -1,7 +1,7 @@
 // avorHelpers.ts — Tagesreihen für den Tab AVOR (Personal-/Kranauslastung, Mengen-Filter,
 // Ertragsoptik), berechnet aus Tasks + Stammdaten + Arbeitstage-Kalender. Reine Funktionen, kein UI.
 import type { Task, TagesLauf } from "../types";
-import { parseDateUniversal, terminSchluessel } from "../types";
+import { istGruppe, parseDateUniversal, terminSchluessel } from "../types";
 import type { Kalender } from "./kalenderHelpers";
 import { istArbeitstag } from "./kalenderHelpers";
 import { arbeitsAnteilAmTag, dauerTage } from "./zeitHelpers";
@@ -14,11 +14,13 @@ function toIso(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Gesamtzeitraum aller Tasks (min Start / max Ende) — Grundlage für alle Tagesreihen dieses Moduls
+/** Gesamtzeitraum aller Tasks (min Start / max Ende) — ohne Gruppen, deren eigene Termine beim Erstellen eingefroren sind
+ *  (gruppenDaten rechnet sie aus den Tasks darunter). Grundlage für alle Tagesreihen dieses Moduls
  *  sowie für die Zeitraster-Buckets (Monat/Woche) in kranHelpers.ts. */
 export function projektzeitraum(tasks: Task[]): { start: Date; end: Date } | null {
   let minT = Infinity, maxT = -Infinity;
-  for (const t of tasks) {
+  for (const [i, t] of tasks.entries()) {
+    if (t.isGroup || istGruppe(tasks, i)) continue;
     const s = parseDateUniversal(t.start), e = parseDateUniversal(t.end);
     if (s) minT = Math.min(minT, s.getTime());
     if (e) maxT = Math.max(maxT, e.getTime());

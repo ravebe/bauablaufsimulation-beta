@@ -3,6 +3,7 @@ import { lsSet } from "../hooks/lokalSpeicher";
 import { createPortal } from "react-dom";
 import type { SimProjekt, Task } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
+import { projektzeitraum } from "./avorHelpers";
 import { formatDatum, parseDateUniversal, getOutlineLevel, istGruppe, gruppenDaten, berechneNummern, nsKey, sucheSortiereTasks, TASK_TYP_FARBE, TASK_TYP_LABEL, vorgaengerListe, vorgaengerTitel, automatischeVorgaenger, VORGAENGER_FARBE, massgebenderVorgaenger } from "../types";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { dauerTage, fmtDauer, startPos, endPos, datumZeitBeiPos, schrittTage } from "./zeitHelpers";
@@ -91,14 +92,9 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
 
   const { minDate, maxDate, totalTage } = useMemo(() => {
     if (tasks.length === 0) return { minDate: null, maxDate: null, totalTage: 0 };
-    const allDates: Date[] = [];
-    for (const t of tasks) {
-      const s = parseDateUniversal(t.start); if (s) allDates.push(s);
-      const e = parseDateUniversal(t.end); if (e) allDates.push(e);
-    }
-    if (allDates.length === 0) return { minDate: null, maxDate: null, totalTage: 0 };
-    const min = new Date(Math.min(...allDates.map(d => d.getTime())));
-    const max = new Date(Math.max(...allDates.map(d => d.getTime())));
+    const zeitraum = projektzeitraum(tasks);
+    if (!zeitraum) return { minDate: null, maxDate: null, totalTage: 0 };
+    const { start: min, end: max } = zeitraum;
     // bis zum Arbeitsende des letzten Tages (Tasks sind aktiv für startPos <= Tag < endPos, siehe zeitHelpers.ts)
     return { minDate: min, maxDate: max, totalTage: Math.max(1, Math.round((max.getTime() - min.getTime()) / 86400000)) + 1 };
   }, [tasks]);

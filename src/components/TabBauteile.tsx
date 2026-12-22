@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { lsSet } from "../hooks/lokalSpeicher";
 import type { SimProjekt, Task , VorgaengerLink, GruppenReihenfolge } from "../types";
-import { parseDateUniversal, istGruppe, getKinder, getOutlineLevel, kaskadiereNachfolger, richteKettenNeuAus, vorgaengerZiele, setzeVorgaenger,
+import { istGruppe, getKinder, getOutlineLevel, kaskadiereNachfolger, richteKettenNeuAus, vorgaengerZiele, setzeVorgaenger,
   taskVerschieben as verschiebeTaskBlock, nsKey, vorgaengerListe, mitVorgaengern } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import { getEchteBauteile, clearEchteBauteileCache } from "./modelHelpers";
@@ -10,6 +10,7 @@ import { useClickOutside } from "../hooks/useClickOutside";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
 import { pruefeZeitplanBereitschaft, berechneZeitplanUebernahme, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
+import { projektzeitraum } from "./avorHelpers";
 import { optimiereAuslastung, terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { ZEITLIMIT_MS } from "./auslastungOptimierenKran";
@@ -126,10 +127,9 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
   } : null;
 
   // Shared Nadel: minDate hier berechnen (vor early return)
-  const allStarts = (aktiveSim?.tasks ?? []).map(t => parseDateUniversal(t.start)).filter(Boolean) as Date[];
-  const allEnds = (aktiveSim?.tasks ?? []).map(t => parseDateUniversal(t.end)).filter(Boolean) as Date[];
-  const minDate = allStarts.length ? new Date(Math.min(...allStarts.map(d => d.getTime()))) : null;
-  const maxDate = allEnds.length ? new Date(Math.max(...allEnds.map(d => d.getTime()))) : null;
+  const zeitraum = projektzeitraum(aktiveSim?.tasks ?? []);
+  const minDate = zeitraum?.start ?? null;
+  const maxDate = zeitraum?.end ?? null;
   const totalTage = minDate && maxDate ? Math.max(1, Math.round((maxDate.getTime() - minDate.getTime()) / 86400000)) : 0;
 
   // Shared Nadel lesen wenn Tab sichtbar wird

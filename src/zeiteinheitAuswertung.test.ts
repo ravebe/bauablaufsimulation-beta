@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { Task } from "./types";
 import type { Kalender } from "./components/kalenderHelpers";
 import { arbeitsAnteilAmTag, startPos, endPos, datumZeitBeiPos } from "./components/zeitHelpers";
-import { personalauslastung, mengenProTag, ertragsoptik } from "./components/avorHelpers";
+import { projektzeitraum, personalauslastung, mengenProTag, ertragsoptik } from "./components/avorHelpers";
 import type { Stammdaten } from "./components/stammdatenHelpers";
 import { LEERE_STAMMDATEN } from "./components/stammdatenHelpers";
 import { erzeuge4dIfc, fuegeIfcEin } from "./components/ifcExport";
@@ -149,5 +149,13 @@ describe("IFC mit Uhrzeiten", () => {
     let n = 0;
     const r = leseBauablaufAusIfc(fuegeIfcEin(text, erg), () => `id${++n}`);
     expect(r.tasks[0]).toMatchObject({ start: "2026-11-09", end: "2026-11-10", startZeit: "13:00", endZeit: "12:00" });
+  });
+});
+
+describe("Projektzeitraum", () => {
+  it("eingefrorene Termine der Gruppenzeilen zählen nicht", () => {
+    const ts = [task("G", "2025-01-01", "2029-10-16", { isGroup: true, outlineLevel: 1 }), task("A", "2026-11-09", "2026-11-13", { outlineLevel: 2 })];
+    const z = projektzeitraum(ts)!;
+    expect([z.start.getFullYear(), z.end.getFullYear()]).toEqual([2026, 2026]);
   });
 });
