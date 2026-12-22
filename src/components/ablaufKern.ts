@@ -2,7 +2,7 @@
 // (tagesplan.ts): wer in einem Zeitschritt welche Arbeit bekommt. Beide rechnen mit genau diesen Regeln, demselben Zeitschritt
 // (slotsProTag) und derselben Arbeit je Zeitschritt — so gibt es zwischen den Tabs keine Unterschiede.
 //  - Personal unter dem Kran (Tab Ressourcen → Kräne & Personal): je Kran ein Pool je Unternehmer, Allrounder für alle seine
-//    kranpflichtigen Leistungspositionen an Tasks dieses Krans. Eine Arbeit bekommt mindestens ihre Min. Personen (bzw. den ganzen
+//    kranpflichtigen Leistungspositionen an Tasks dieses Krans (Task mit mehreren Kränen: der Pool mit den meisten freien Leuten). Eine Arbeit bekommt mindestens ihre Min. Personen (bzw. den ganzen
 //    Pool, wenn er kleiner ist), freie Leute verstärken bis auf MAX_VERSTAERKUNG × Min. Personen. Je Kran höchstens sein Personal
 //    (MAX_UEBERZUG mehr nur, wenn sonst Leute untätig wären).
 //  - Ohne Pool (nicht kranpflichtig, Task ohne Kran, Unternehmer ohne Personal unter dem Kran): je Gewerk + Unternehmer eine
@@ -45,7 +45,8 @@ export function kranSchluessel(kraene: Kran[], unternehmer: UnternehmerPersonal[
 }
 
 /** Eine Arbeit im Kern: rest in Personenstunden */
-export interface KernPhase { position: string; gewerkKey: string; unternehmer: string; kranpflichtig: boolean; kolonne: number; kranAnteil: number; rest: number }
+export interface KernPhase { position: string; gewerkKey: string; unternehmer: string; kranpflichtig: boolean; kolonne: number; kranAnteil: number; rest: number;
+  kranPool?: string } // Kran, dessen Personal zuletzt daran arbeitete — bleibt dabei, solange es reicht
 /** Arbeiten eines Tasks, die jetzt laufen dürfen (aktueller Schritt), mit den Kränen des Tasks (kraeneDesTasks) */
 export interface KernAufgabe<T> { ref: T; phasen: KernPhase[]; kranIds: string[] }
 export interface KernVergabe<T> {
@@ -100,14 +101,15 @@ export class Zeitschritt<T> {
 
   /** Heute verfügbare Kräne einer Arbeit */
   kraeneHeute(p: KernPhase, kranIds: string[]): string[] { return p.kranpflichtig ? kranIds.filter(id => this.kranFrei.has(id)) : []; }
-  /** Pool, aus dem die Arbeit besetzt wird (null = Kolonne ohne Pool) */
-  poolDer(p: KernPhase, kranIds: string[]): { key: string; kid: string } | null {
-    if (!p.unternehmer || this.unbegrenzt.has(p.unternehmer)) return null;
-    for (const kid of this.kraeneHeute(p, kranIds)) {
-      const key = `${kid}|${p.unternehmer}`;
-      if (this.poolGroesse.has(key)) return { key, kid };
-    }
-    return null;
+  /** Alle Pools, aus denen die Arbeit besetzt werden kann: Personal ihres Unternehmers unter den Kränen des Tasks */
+  poolsDer(p: KernPhase, kranIds: string[]): { key: string; kid: string }[] {
+    if (!p.unternehmer || this.unbegrenzt.has(p.unternehmer)) return [];
+    return this.kraeneHeute(p, kranIds).map(kid => ({ key: `${kid}|${p.unternehmer}`, kid })).filter(x => this.poolGroesse.has(x.key));
+  }
+  /** Pool eines schon geplanten Ablaufs: unter dem gemerkten Kran (TagesLauf.pool), sonst der erste (null = Kolonne ohne Pool) */
+  poolDer(p: KernPhase, kranIds: string[], kran?: string): { key: string; kid: string } | null {
+    const pools = this.poolsDer(p, kranIds);
+    return pools.find(x => x.kid === kran) ?? pools[0] ?? null;
   }
 
   /** Personal eines Pools an diesem Tag (0 = kein Pool) */
@@ -145,11 +147,15 @@ export class Zeitschritt<T> {
     if (this.kranWarten && kranIds.length > 0 && heute.length === 0
       && kranIds.some(id => { const b = this.kranById.get(id)?.verfuegbarBis; return !b || b > this.iso; })) return;
     // 1) Pool desselben Unternehmers unter einem Kran des Tasks
-    const pool = this.poolDer(p, a.kranIds);
-    if (pool) {
-      const mindest = Math.min(p.kolonne, braucht, this.poolGroesse.get(pool.key)!, this.grenzeVon(p.unternehmer));
-      const frei = Math.min(this.pool.get(pool.key) ?? 0, this.kranFrei.get(pool.kid) ?? 0);
-      if (!this.reicht(frei, mindest, pool.kid, mitUeberzug)) return;
+    //    — hat der Task mehrere Kräne, zuerst das Personal, das schon daran arbeitet, sonst das mit den meisten freien Leuten
+    const pools = this.poolsDer(p, a.kranIds);
+    if (pools.length > 0) {
+      const freiIn = (x: { key: string; kid: string }) => Math.min(this.pool.get(x.key) ?? 0, this.kranFrei.get(x.kid) ?? 0);
+      const mindestIn = (x: { key: string }) => Math.min(p.kolonne, braucht, this.poolGroesse.get(x.key)!, this.grenzeVon(p.unternehmer));
+      const pool = pools.filter(x => this.reicht(freiIn(x), mindestIn(x), x.kid, mitUeberzug))
+        .sort((x, y) => Number(y.kid === p.kranPool) - Number(x.kid === p.kranPool) || mindestIn(y) - mindestIn(x) || freiIn(y) - freiIn(x))[0];
+      if (!pool) return;
+      const mindest = mindestIn(pool);
       if (this.grenzeFreiVon(p.unternehmer) < mindest) return; // Grenze des Unternehmers ist hart (auch kein Überzug)
       if (!this.kranZeitReicht(heute, p, mindest)) { this.kranWartend.add(p); return; }
       this.pool.set(pool.key, this.pool.get(pool.key)! - mindest);
@@ -157,6 +163,7 @@ export class Zeitschritt<T> {
       this.grenzeAbziehen(p.unternehmer, mindest);
       this.kranZeitAbziehen(heute, p, mindest);
       this.vergabe.push({ ref: a.ref, p, leute: mindest, ressource: pool.key, ausPool: true, kranId: pool.kid, kranIds: heute, kranBegrenzt: false });
+      p.kranPool = pool.kid;
       this.besetzt.add(p);
       return; // Unternehmer hat Personal unter diesem Kran → nur aus dem Pool
     }
@@ -203,9 +210,9 @@ export class Zeitschritt<T> {
   }
 
   /** Schon feststehende Arbeit (gespeicherter Ablauf eines Tasks) belegt Personal, Kolonne und Kranzeit dieses Zeitschritts. */
-  vorbelegen(p: KernPhase, kranIds: string[], leute: number, anteil = 1) {
+  vorbelegen(p: KernPhase, kranIds: string[], leute: number, anteil = 1, kran?: string) {
     const heute = this.kraeneHeute(p, kranIds);
-    const pool = this.poolDer(p, kranIds);
+    const pool = this.poolDer(p, kranIds, kran);
     this.grenzeAbziehen(p.unternehmer, leute);
     if (pool) {
       this.pool.set(pool.key, (this.pool.get(pool.key) ?? 0) - leute);

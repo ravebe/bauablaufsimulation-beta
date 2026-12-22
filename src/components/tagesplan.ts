@@ -113,9 +113,9 @@ export function tagesplan(iso: string, tasks: Task[], stammdaten: Stammdaten, ka
 
   const belegung: Belegung = { kran: new Map(), pool: new Map(), kolonne: new Map(), unternehmer: new Map() };
   /** Arbeit [von, bis) mit leute in die Belegung je Zeitschritt des Arbeitstags buchen */
-  const belegungBuchen = (p: KernPhase, kranIds: string[], von: number, bis: number, leute: number) => {
+  const belegungBuchen = (p: KernPhase, kranIds: string[], von: number, bis: number, leute: number, kran?: string) => {
     const heute = pruefung.kraeneHeute(p, kranIds);
-    const pool = pruefung.poolDer(p, kranIds);
+    const pool = pruefung.poolDer(p, kranIds, kran);
     for (let s = Math.max(0, Math.floor(von / slotStd + EPS)); s < N && s * slotStd < bis - EPS; s++) {
       const anteil = (Math.min(bis, (s + 1) * slotStd) - Math.max(von, s * slotStd)) / slotStd;
       if (anteil <= EPS) continue;
@@ -182,7 +182,7 @@ export function tagesplan(iso: string, tasks: Task[], stammdaten: Stammdaten, ka
           fest.push({ phase: kern, kranIds, lauf: l });
           stuecke.push({ von: l.von, bis: l.bis, leute: l.leute, gewerk: kern.gewerkKey });
           ueberstundenBuchen(kern, pruefung.kraeneHeute(kern, kranIds), l.von, l.bis, l.leute);
-          belegungBuchen(kern, kranIds, l.von, l.bis, l.leute);
+          belegungBuchen(kern, kranIds, l.von, l.bis, l.leute, l.pool);
         }
       } else {
         jeSchritt.set(a.schritt, [...(jeSchritt.get(a.schritt) ?? []), { ...kern, tp: p }]);
@@ -197,7 +197,7 @@ export function tagesplan(iso: string, tasks: Task[], stammdaten: Stammdaten, ka
     const zs = new Zeitschritt<SimTask>(iso, kraene, slotStd, false, unternehmer);
     for (const f of fest) {
       const ueberlappung = Math.min(bis, f.lauf.bis) - Math.max(von, f.lauf.von);
-      if (ueberlappung > EPS) zs.vorbelegen(f.phase, f.kranIds, f.lauf.leute, ueberlappung / slotStd);
+      if (ueberlappung > EPS) zs.vorbelegen(f.phase, f.kranIds, f.lauf.leute, ueberlappung / slotStd, f.lauf.pool);
     }
     const offen = sim.filter(x => x.schritt < x.schritte.length);
     const vergabe = vergebeZeitschritt(zs, offen.map(x => ({ ref: x, phasen: x.schritte[x.schritt], kranIds: x.kranIds })));
@@ -213,7 +213,7 @@ export function tagesplan(iso: string, tasks: Task[], stammdaten: Stammdaten, ka
       stueckAnhaengen(p.tp, von, ende, v.leute, v.kranBegrenzt);
       if (v.kranBegrenzt) p.tp.kranBegrenzt = true;
       ueberstundenBuchen(p, v.kranIds, von, ende, v.leute);
-      belegungBuchen(p, v.ref.kranIds, von, ende, v.leute);
+      belegungBuchen(p, v.ref.kranIds, von, ende, v.leute, p.kranPool);
       const letztes = letztesStueck.get(p);
       if (letztes && letztes.leute === v.leute && Math.abs(letztes.bis - von) < EPS) letztes.bis = ende;
       else { const neu = { von, bis: ende, leute: v.leute, gewerk: p.gewerkKey }; stuecke.push(neu); letztesStueck.set(p, neu); }
@@ -264,14 +264,15 @@ function grundPruefer(iso: string, plan: Tagesplan, stammdaten: Stammdaten, krae
         const p: KernPhase = { position: ph.position, gewerkKey: ph.gewerkKey, unternehmer: ph.unternehmer, kranpflichtig: ph.kranpflichtig,
           kolonne: Math.max(1, ph.kolonne), kranAnteil: ph.kranAnteil, rest: ph.personenstunden };
         const heute = pruefung.kraeneHeute(p, kranIds);
-        const pool = pruefung.poolDer(p, kranIds);
+        const pools = pruefung.poolsDer(p, kranIds);
         const unbegrenzt = pruefung.istUnbegrenzt(p.unternehmer);
         const grenze = pruefung.grenzeVon(p.unternehmer);
-        const leute = Math.min(pool ? Math.min(p.kolonne, pruefung.poolGroesseVon(pool.key)) : p.kolonne, unbegrenzt ? Infinity : grenze);
+        const groesste = Math.max(0, ...pools.map(x => pruefung.poolGroesseVon(x.key)));
+        const leute = Math.min(pools.length ? Math.min(p.kolonne, groesste) : p.kolonne, unbegrenzt ? Infinity : grenze);
         if (heute.some(id => (plan.belegung.kran.get(id)?.[s] ?? 0) + leute / p.kolonne * p.kranAnteil / heute.length > 1 + 1e-6)) kranOk = false;
-        if (pool && (plan.belegung.pool.get(pool.key)?.[s] ?? 0) + leute > pruefung.poolGroesseVon(pool.key) + 1e-6) personalOk = false;
+        if (pools.length && !pools.some(x => (plan.belegung.pool.get(x.key)?.[s] ?? 0) + Math.min(leute, pruefung.poolGroesseVon(x.key)) <= pruefung.poolGroesseVon(x.key) + 1e-6)) personalOk = false;
         if (isFinite(grenze) && (plan.belegung.unternehmer.get(p.unternehmer)?.[s] ?? 0) + leute > grenze + 1e-6) personalOk = false;
-        if (!pool && !unbegrenzt && plan.belegung.kolonne.get(kolonnenSchluessel(p.gewerkKey, p.unternehmer))?.[s]) kolonneOk = false;
+        if (!pools.length && !unbegrenzt && plan.belegung.kolonne.get(kolonnenSchluessel(p.gewerkKey, p.unternehmer))?.[s]) kolonneOk = false;
       }
       if (kranOk && personalOk && kolonneOk) return "frei";
       if (kranOk) kranFehlt = false;

@@ -41,6 +41,17 @@ describe("Auslastung optimieren mit Kranpersonal", () => {
       .toEqual(["A 2026-11-09–2026-11-10"]);
   });
 
+  it("Task mit zwei Kränen: das Personal beider Kräne arbeitet, auch im Tagesablauf", () => {
+    // je Kran 4 Leute der Bau AG; beide Wände dürfen an beide Kräne → parallel statt nacheinander nur mit Kran 1
+    const kraene = ["k1", "k2"].map(id => ({ id, name: id, personal: [{ id: "p", unternehmer: "Bau AG", personen: 4 }] })) as Kran[];
+    const ts = ["A", "B"].map(id => task(id, { mengen: { sch: 32 }, kraene: ["k1", "k2"] }));
+    const neu = optimiereAuslastung(ts, stammdaten, KAL, "tage", kraene);
+    expect(termine(neu)).toEqual(["A 2026-11-09–2026-11-09", "B 2026-11-09–2026-11-09"]);
+    expect(neu.map(t => t.tagesArbeit!.tage["2026-11-09"][0].pool)).toEqual(["k1", "k2"]);
+    const pool = tagesplan("2026-11-09", neu, stammdaten, KAL, kraene).belegung.pool;
+    expect([pool.get("k1|Bau AG")![0], pool.get("k2|Bau AG")![0]]).toEqual([4, 4]);
+  });
+
   it("Personal unter dem Kran ist die Höchstzahl: 4 Leute → nur eine Schalung (Min. 4) gleichzeitig", () => {
     const ts = [task("A", { mengen: { sch: 32 } }), task("B", { mengen: { sch: 32 } })];
     expect(termine(optimiereAuslastung(ts, stammdaten, KAL, "tage", kran([{ unternehmer: "Bau AG", personen: 4 }])))).toEqual([

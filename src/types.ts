@@ -629,8 +629,9 @@ export interface PrioStufe { quelle: "gruppe" | "kuerzel"; ebene?: number; werte
 export interface GruppenReihenfolge { stufen: PrioStufe[] }
 
 /** Ein Stück Arbeit eines Tages (Task.tagesArbeit): Leistungsposition pos, von/bis in Stunden ab Arbeitsbeginn (bis über Std./Tag
- *  = Überstunden), leute = Besetzung, ph = geleistete Personenstunden, kran = Verstärkung durch die Kranzeit begrenzt. */
-export interface TagesLauf { pos: string; von: number; bis: number; leute: number; ph: number; kran?: boolean }
+ *  = Überstunden), leute = Besetzung, ph = geleistete Personenstunden, kran = Verstärkung durch die Kranzeit begrenzt,
+ *  pool = Kran, dessen Personal arbeitet (nur bei mehreren Kränen; fehlt es, der erste Kran des Tasks). */
+export interface TagesLauf { pos: string; von: number; bis: number; leute: number; ph: number; kran?: boolean; pool?: string }
 
 /** Termine eines Tasks als Text — Task.tagesArbeit gilt nur, solange er gleich bleibt */
 export const terminSchluessel = (t: Pick<Task, "start" | "end" | "startZeit" | "endZeit">) => `${t.start} ${t.startZeit ?? ""}|${t.end} ${t.endZeit ?? ""}`;
