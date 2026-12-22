@@ -3,10 +3,11 @@ import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten, Rate } from "./stammdatenHelpers";
 import { berechneMenge, formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
-import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, vorbereiten } from "./vorbereiten";
+import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, vorbereiten } from "./vorbereiten";
 import { optimiereAuslastung } from "./auslastungOptimieren";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
-import { ohneVerbindungDarunter } from "./ablaufRegeln";
+import { ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
+import { istSammelgruppe, werteSortieren } from "./gruppieren";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 
 const rate = (kuerzel: string, bezeichnung: string, lw: number, formel?: string, p: Partial<Rate> = {}): Rate =>
@@ -89,5 +90,46 @@ describe("Bauablauf vorbereiten", () => {
     }
     expect(ohneVerbindungDarunter(opt, bauablaufReihenfolge(e.sim))).toEqual([]);
     expect(vorgaengerListe(t.get("wUGEt. 1")!).map(v => v.id)).toContain("bEt. 1");
+  });
+
+  it("Mengen: Anzahl Bauteile × Faktor wird in beide Richtungen ersetzt und ist nie Grundlage", () => {
+    const g = (n: number) => Array.from({ length: n }, (_, i) => `g${i}`);
+    const ts = [task("1", "D_1", "DB", { bewehrung: 43 * 158, beton: 249.14 }, { objektGuids: g(43) }), task("2", "D_2", "DB", { bewehrung: 158, beton: 57.15 }, { objektGuids: g(1) }),
+      task("3", "D_3", "DB", { bewehrung: 10 * 158, beton: 2.2 }, { objektGuids: g(10) })];
+    const b = mengenBefunde(ts, stammdaten);
+    expect(b.map(x => x.id)).toEqual(["bewehrung|DB|formel"]);
+    expect(b[0].grund).toContain("Anzahl Bauteile");
+    expect(mengenKorrigieren(ts, b).map(t => t.mengen!.bewehrung)).toEqual([39364.12, 9029.7, 347.6]);
+    expect(mengenBefunde(mengenKorrigieren(ts, b), stammdaten)).toEqual([]);
+  });
+
+  it("leere Tasks: überholte und Versuche werden erkannt, andere bleiben", () => {
+    const l = [task("a", "Dorn_02 _ 2. OG_Et. X"), task("b", "Dorn_02 _ 2. OG_X", undefined, undefined, { objektGuids: ["d"] }), task("c", "Dorn_03 _ 3. OG_Et. X"), task("d", "ASD")];
+    expect([...ueberholteTasks(l)]).toEqual(["a", "d"]);
+    expect(tasksOhneAufwand(l).map(t => t.id)).toEqual(["b"]);
+    expect(ersatzVorschlag([task("1", "Wand_1 _ UG_Et. 1", "WB"), task("2", "Wand_1 _ FU_Et. 6", "WBE")], stammdaten, "WBE")).toBe("WB");
+  });
+
+  it("Sammelgruppen und Etappen ohne eigenes Geschoss darunter", () => {
+    expect(["X", "Et. X", "Et. 1- 14", "Et. 1", "Et. Rampe", "EG"].map(istSammelgruppe)).toEqual([true, true, true, false, false, false]);
+    expect(werteSortieren(["Et. 2", "Et. Rampe", "Et. 1", "Kranfund. 1"])).toEqual(["Kranfund. 1", "Et. 1", "Et. 2", "Et. Rampe"]);
+    const s = sim();
+    s.tasks = [...s.tasks, task("stX", "Stahlstütze_00 _ EG_Et. X", "EM", { beton: 5 }), task("bX", "Bodenplatte_97 _ FU_Et. X", "BPL", { beton: 5 }),
+      task("dK", "Geschossdecke_99 _ UG_Et. Kranaussparung", "DB", { beton: 5 }), task("dorn", "Dorn_00 _ EG_X", undefined, undefined, { objektGuids: ["z"] })];
+    s.ablaufRegeln = [regel("fu", ["FU"], ["BPL"], 1), regel("wd", ["WB", "EM"], ["DB"], 2)];
+    const o = { gruppen: ["name:3", "name:2"], sammel: ["X", "Et. X"], festeDauer: true, mengen: [], kraene: false, unbenutzteKraene: false, loeschen: ["asd"], kuerzelErsatz: {}, geschossRegel: true, altVorgaenger: true };
+    const e = vorbereiten(s, o);
+    const v = (id: string) => vorgaengerListe(e.sim.tasks.find(t => t.id === id)!).map(x => x.id).sort();
+    expect(e.zirkel).toBe(0);
+    expect(e.ohneHalt).toEqual([]);
+    expect(v("stX")).toEqual(["dK", "dUGEt. 1", "dUGEt. 2"]);  // Stützen für alle Etappen: nach allen Decken darunter
+    expect(v("dorn")).toEqual(v("stX"));
+    expect(v("dEGEt. 1")).toContain("stX");                       // … und vor allen Decken darüber
+    expect(v("dK")).toEqual(["bEt. 1", "bEt. 2", "bX"]);          // keine eigene Bodenplatte: alle
+    expect(v("wUGEt. 1")).toEqual(["bEt. 1"]);                    // Et. X hat eigene Bodenplatte, hält Etappe 1 nicht auf
+    expect(vorbereiten(s, { ...o, sammel: [] }).sim.tasks.find(t => t.id === "dEGEt. 1")!.regelVorgaenger).not.toContain("stX");
+    const j = parseBauablaufJson(regelnAlsJson(e.sim.ablaufRegeln!, e.sim.gruppenReihenfolge));
+    expect(j.gruppenReihenfolge!.stufen[0].sammel).toEqual(["Et. X", "X"]);
+    expect(j.regeln[2].sonstAlle).toBe(true);
   });
 });

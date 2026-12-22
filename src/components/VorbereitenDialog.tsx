@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import type { SimProjekt } from "../types";
 import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
-import { gruppenQuellen, quellenVorschlag, gruppiere } from "./gruppieren";
-import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel } from "./vorbereiten";
+import { gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe } from "./gruppieren";
+import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag } from "./vorbereiten";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { fmtZahl } from "./zahlFormat";
 
@@ -49,19 +49,23 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
   const [mengenAus, setMengenAus] = useState<string[]>([]); // abgewählte Befunde
   const [kraene, setKraene] = useState(true);
   const [unbenutzte, setUnbenutzte] = useState(true);
-  const [leerBehalten, setLeerBehalten] = useState<string[]>([]);
-  const [ersatz, setErsatz] = useState<Record<string, string>>({});
+  const [leerBehalten, setLeerBehalten] = useState<string[]>(() => { const weg = ueberholteTasks(sim.tasks); return leer.filter(t => !weg.has(t.id)).map(t => t.id); });
+  const [ersatz, setErsatz] = useState<Record<string, string>>(() => Object.fromEntries([...fehlend.keys()].map(k => [k, ersatzVorschlag(sim.tasks, stammdaten, k)])));
+  const [sammelAus, setSammelAus] = useState<string[]>([]); // abgewählte Sammelgruppen
+  const [festeDauer, setFesteDauer] = useState(true);
+  const ohneAufwand = useMemo(() => tasksOhneAufwand(sim.tasks), [sim.tasks]);
   const [baubeginn, setBaubeginn] = useState(fruehester);
   const [regel, setRegel] = useState(true);
   const [altVorgaenger, setAltVorgaenger] = useState(true);
 
   const wahl = useMemo(() => gruppieren ? [ebene1, ebene2 === ebene1 ? "" : ebene2].filter(Boolean) : [], [gruppieren, ebene1, ebene2]);
   const gruppen = useMemo(() => gruppiere(sim.tasks, wahl), [sim.tasks, wahl]);
+  const sammel = useMemo(() => gruppen.ebenen.length > 1 ? gruppen.ebenen[0].filter(istSammelgruppe) : [], [gruppen]);
   const ebenenDanach = wahl.length ? gruppen.ebenen.filter(e => e.length).length : ebenenJetzt;
   const regelNoetig = useMemo(() => !!geschossRegel(sim, sim.tasks, ebenenDanach), [sim, ebenenDanach]);
-  const optionen = useMemo(() => ({ gruppen: wahl, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
+  const optionen = useMemo(() => ({ gruppen: wahl, sammel: sammel.filter(s => !sammelAus.includes(s)), festeDauer, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
     loeschen: leer.map(t => t.id).filter(id => !leerBehalten.includes(id)), kuerzelErsatz: ersatz, baubeginn: sim.baubeginn ? undefined : baubeginn || undefined,
-    geschossRegel: regel && regelNoetig, altVorgaenger }), [wahl, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, altVorgaenger]);
+    geschossRegel: regel && regelNoetig, altVorgaenger }), [wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, altVorgaenger]);
   const ergebnis = useMemo(() => vorbereiten(sim, optionen), [sim, optionen]);
   const umschalten = (liste: string[], id: string) => liste.includes(id) ? liste.filter(x => x !== id) : [...liste, id];
   const quellenWahl = (wert: string, setzen: (s: string) => void, leerText: string) => (
@@ -91,6 +95,8 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
                 {gruppen.ebenen.map((e, i) => <div key={i} style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>Ebene {i + 1}: {e.join(" → ") || "keine Werte"}</div>)}
                 {wahl.length > 0 && gruppen.ohne.length > 0 && <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>
                   {n(gruppen.ohne.length, "Task", "Tasks")} ohne Gruppe, zuoberst: {gruppen.ohne.slice(0, 5).map(t => t.name).join(", ")}{gruppen.ohne.length > 5 ? " …" : ""}</div>}
+                {sammel.map(s => <div key={s} style={{ gridColumn: "1 / -1" }}><Haken an={!sammelAus.includes(s)} setAn={() => setSammelAus(l => umschalten(l, s))}>
+                  «{s}» gehört zu allen Etappen: verbindet z.B. die Stützen mit den Decken aller Etappen</Haken></div>)}
                 {gruppen.vorgaengerWeg > 0 && <div style={{ gridColumn: "1 / -1", color: "#d9622b" }}>{n(gruppen.vorgaengerWeg, "Vorgänger", "Vorgänger")} von/zu aufgelösten Gruppen {gruppen.vorgaengerWeg === 1 ? "entfällt" : "entfallen"}.</div>}
               </div>}
             </>}
@@ -111,8 +117,13 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
               {kran.unbenutzt.map(k => k.name).join(", ")} {kran.unbenutzt.length === 1 ? "hat" : "haben"} noch keinen Task: für alle Tasks mit Kranarbeit freigeben (gilt nur in {kran.unbenutzt.length === 1 ? "seinem" : "ihrem"} Zeitraum)</Haken>}
           </Abschnitt>
 
-          <Abschnitt titel="4. Bereinigen" erledigt={!leer.length && !fehlend.size && !preise.length && sim.baubeginn ? "nichts zu tun" : undefined}>
-            {leer.map(t => <Haken key={t.id} an={!leerBehalten.includes(t.id)} setAn={() => setLeerBehalten(l => umschalten(l, t.id))}>Leeren Task «{t.name}» löschen</Haken>)}
+          <Abschnitt titel="4. Bereinigen" erledigt={!leer.length && !ohneAufwand.length && !fehlend.size && !preise.length && sim.baubeginn ? "nichts zu tun" : undefined}>
+            {leer.length > 0 && <Haken an={leerBehalten.length < leer.length} setAn={b => setLeerBehalten(b ? [] : leer.map(t => t.id))}>
+              {leer.length - leerBehalten.length} von {n(leer.length, "leeren Task", "leeren Tasks")} löschen (ohne Bauteile, Leistungsposition und Verknüpfung)</Haken>}
+            {leer.length > 0 && <details style={{ paddingLeft: 20, fontSize: 11 }}><summary>Einzeln wählen — nicht angehakt sind Tasks, die noch gebraucht werden könnten</summary>
+              {leer.map(t => <Haken key={t.id} an={!leerBehalten.includes(t.id)} setAn={() => setLeerBehalten(l => umschalten(l, t.id))}>{t.name}</Haken>)}</details>}
+            {ohneAufwand.length > 0 && <Haken an={festeDauer} setAn={setFesteDauer}>{n(ohneAufwand.length, "Task", "Tasks")} mit Bauteilen, aber ohne Leistungsposition: bisherige Dauer fest
+              eintragen — sonst bleiben sie beim Optimieren stehen und erscheinen im Modell zu früh ({[...new Set(ohneAufwand.map(t => t.name.split("_")[0].trim()))].slice(0, 5).join(", ")})</Haken>}
             {[...fehlend].map(([k, anzahl]) => (
               <div key={k}>{k} fehlt in Tab Ressourcen ({n(anzahl, "Task", "Tasks")}), rechnen wie{" "}
                 <select style={feld} value={ersatz[k] ?? ""} onChange={e => setErsatz(x => ({ ...x, [k]: e.target.value }))}>
@@ -129,6 +140,8 @@ export default function VorbereitenDialog({ sim, onSchliessen, onUebernehmen }: 
             {ergebnis.widersprueche.length > 0 && <details style={{ paddingLeft: 20, fontSize: 11 }}><summary>{n(ergebnis.widersprueche.length, "Vorgänger", "Vorgänger")} von Hand {ergebnis.widersprueche.length === 1 ? "entfällt" : "entfallen"}</summary>
               {ergebnis.widersprueche.map((w, i) => <div key={i}>«{w.task}» wartete auf «{w.vorgaenger}»</div>)}</details>}
             <div>Die Ablaufregeln setzen danach <b>{ergebnis.vorgaenger}</b> Vorgänger{ergebnis.zirkel > 0 && <span style={{ color: "#d9622b" }}>, {n(ergebnis.zirkel, "Verknüpfung bleibt", "Verknüpfungen bleiben")} wegen Zirkelbezug weg</span>}.</div>
+            {ergebnis.ohneHalt.length > 0 && <details style={{ color: "#d9622b" }}><summary>{n(ergebnis.ohneHalt.length, "Task", "Tasks")} über dem untersten Geschoss {ergebnis.ohneHalt.length === 1 ? "wartet" : "warten"} auf nichts</summary>
+              <div style={{ fontSize: 11 }}>{ergebnis.ohneHalt.join(", ")}</div></details>}
           </Abschnitt>
         </div>
         <div style={{ borderTop: "1px solid var(--tc-border-light)", padding: "10px 16px 12px", background: "#f5f9ff" }}>

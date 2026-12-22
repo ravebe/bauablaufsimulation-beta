@@ -155,6 +155,11 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     // Gruppen eines Tasks auf den Ebenen 1 … bis als Schlüssel (gleicher Schlüssel = dieselben Gruppen, wie gleicheGruppen)
     const pfad = (t: Task, bis: number) => { const g = gruppen.get(t.id); let k = ""; for (let e = 1; e <= bis; e++) k += (g?.get(e) ?? "") + "\u0001"; return k; };
 
+    // dasselbe ohne Ebene 1 — für Sammelgruppen und sonstAlle, die über alle Gruppen der Ebene 1 schauen
+    const pfadAlle = (t: Task, bis: number) => { const g = gruppen.get(t.id); let k = ""; for (let e = 2; e <= bis; e++) k += (g?.get(e) ?? "") + "\u0001"; return k; };
+    const sammel = new Set(ordnung.stufen.find(s => s.quelle === "gruppe" && (s.ebene ?? 1) === 1)?.sammel ?? []);
+    const inSammel = (t: Task) => sammel.size > 0 && sammel.has(gruppen.get(t.id)?.get(1) ?? "");
+
     // Graph: Task → Vorgänger und Task → Nachfolger (bestehende + neue aus Regeln)
     const vorg = new Map<string, Map<string, number>>(erg.map(t => [t.id, new Map(vorgaengerListe(t).map(v => [v.id, v.lagDays]))]));
     const nachf = new Map<string, Set<string>>();
@@ -178,6 +183,12 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         const k = pfad(a, regel.bezug === "gleich" ? ebene : ebene - 1);
         index.set(k, [...(index.get(k) ?? []), a]);
       }
+      const indexAlle = new Map<string, Task[]>(); // dieselben ohne Ebene 1
+      const mitGegenstueck = new Set<string>();    // «gleich»: Gruppen, in denen es B gibt
+      if (regel.bezug !== "ueberall" && (sammel.size > 0 || regel.sonstAlle)) {
+        for (const a of as) { const k = pfadAlle(a, regel.bezug === "gleich" ? ebene : ebene - 1); indexAlle.set(k, [...(indexAlle.get(k) ?? []), a]); }
+        if (regel.bezug === "gleich") for (const b of echte) if (!bleibtStehen(b) && passt(regel.nach, b)) mitGegenstueck.add(pfad(b, ebene));
+      }
       for (const b of echte) {
         if (bleibtStehen(b) || !passt(regel.nach, b)) continue;
         // ohne Gruppe auf dieser Ebene gibt es kein «dieselbe Gruppe» — sonst gälten alle Tasks ohne Gruppen als eine einzige, und die
@@ -185,12 +196,22 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         if (regel.bezug !== "ueberall" && !gruppen.get(b.id)?.get(ebene)) { ohneGruppe.set(regel.id, (ohneGruppe.get(regel.id) ?? 0) + 1); continue; }
         let liste: Task[];
         if (regel.bezug === "ueberall") liste = as;
-        else if (regel.bezug === "gleich") liste = index.get(pfad(b, ebene)) ?? [];
+        else if (regel.bezug === "gleich") {
+          liste = index.get(pfad(b, ebene)) ?? [];
+          if (sammel.size > 0) {
+            const alle = indexAlle.get(pfadAlle(b, ebene)) ?? [];
+            if (inSammel(b)) { if (!liste.length) liste = alle; }
+            else liste = [...liste, ...alle.filter(a => inSammel(a) && !mitGegenstueck.has(pfad(a, ebene)))];
+          }
+        }
         else {
           // nächste Gruppe davor auf dieser Ebene (fehlt eine, z.B. kein 1.OG, die nächstuntere), gleiche Gruppen darüber
           const rb = rangAufEbene(ebene, b);
           if (rb < 0) continue;
-          const kandidaten = (index.get(pfad(b, ebene - 1)) ?? []).filter(a => { const r = rangAufEbene(ebene, a); return r >= 0 && r < rb; });
+          const tiefer = (l: Task[] | undefined) => (l ?? []).filter(a => { const r = rangAufEbene(ebene, a); return r >= 0 && r < rb; });
+          let kandidaten = tiefer(index.get(pfad(b, ebene - 1)));
+          if (ebene > 1 && (inSammel(b) || (regel.sonstAlle && !kandidaten.length && !neu.get(b.id)?.size && !vorg.get(b.id)!.size)))
+            kandidaten = tiefer(indexAlle.get(pfadAlle(b, ebene - 1)));
           const naechste = kandidaten.reduce((m, a) => Math.max(m, rangAufEbene(ebene, a)), -1);
           liste = kandidaten.filter(a => rangAufEbene(ebene, a) === naechste);
         }
@@ -407,7 +428,7 @@ export function parseBauablaufJson(text: string): { regeln: AblaufRegel[]; grupp
     .filter((s): s is Record<string, unknown> => !!s && typeof s === "object" && (s as { quelle?: unknown }).quelle !== undefined)
     .filter(s => (s.quelle === "gruppe" || s.quelle === "kuerzel") && Array.isArray(s.werte))
     .map(s => ({ quelle: s.quelle as "gruppe" | "kuerzel", ...(s.quelle === "gruppe" ? { ebene: Number(s.ebene) || 1 } : {}),
-      werte: (s.werte as unknown[]).map(String), aktiv: s.aktiv !== false })) } : undefined;
+      werte: (s.werte as unknown[]).map(String), aktiv: s.aktiv !== false, ...(Array.isArray(s.sammel) ? { sammel: s.sammel.map(String) } : {}) })) } : undefined;
   return { regeln: parseRegelnJson(text), ...(gruppenReihenfolge ? { gruppenReihenfolge } : {}) };
 }
 
@@ -428,5 +449,6 @@ export function parseRegelnJson(text: string): AblaufRegel[] {
     bezug: r.bezug === "gleich" || r.bezug === "darunter" ? r.bezug : "ueberall",
     ebene: r.bezug === "gleich" || r.bezug === "darunter" ? Number(r.ebene) || 1 : undefined,
     wartetage: Number.isFinite(Number(r.wartetage)) ? Math.max(0, Math.round(Number(r.wartetage))) : 0,
+    ...(r.bezug === "darunter" && r.sonstAlle ? { sonstAlle: true } : {}),
   }));
 }

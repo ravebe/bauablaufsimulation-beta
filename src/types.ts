@@ -189,6 +189,9 @@ export interface AblaufRegel {
   bezug: "ueberall" | "gleich" | "darunter";
   ebene?: number;
   wartetage: number;
+  /** nur "darunter": wartet B sonst auf nichts und hat seine Gruppe darüber (z.B. Etappe «Rampe») auf keinem tieferen Geschoss ein A,
+   *  gelten die A des nächsttieferen Geschosses aus allen Gruppen — sonst begänne B am ersten Tag */
+  sonstAlle?: boolean;
 }
 
 // TC API Typen
@@ -619,7 +622,10 @@ export function istZirkular(tasks: Task[], taskId: string, predId: string): bool
 /*  streng = «fest»: ein Wert beginnt erst, wenn alle geplanten Tasks der vorderen Werte fertig sind (Gruppenebene: innerhalb derselben
  *  Gruppen darüber, z.B. EG erst nach dem ganzen UG derselben Etappe; Bauteilart: innerhalb derselben Gruppen) — sonst weich (Vorrang
  *  beim Personal). Siehe auslastungOptimierenKran.ts. */
-export interface PrioStufe { quelle: "gruppe" | "kuerzel"; ebene?: number; werte: string[]; aktiv: boolean; streng?: boolean }
+export interface PrioStufe { quelle: "gruppe" | "kuerzel"; ebene?: number; werte: string[]; aktiv: boolean; streng?: boolean;
+  /** Sammelgruppen der Ebene 1 (z.B. Etappe «X» oder «Et. 1-14»): ihre Tasks gehören zu allen Etappen. Ablaufregeln verbinden sie
+   *  deshalb mit allen Gruppen, sofern sie in der eigenen kein Gegenstück haben (ablaufRegeln.ts). */
+  sammel?: string[] }
 export interface GruppenReihenfolge { stufen: PrioStufe[] }
 
 /** Ein Stück Arbeit eines Tages (Task.tagesArbeit): Leistungsposition pos, von/bis in Stunden ab Arbeitsbeginn (bis über Std./Tag
