@@ -280,7 +280,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
     if (z.laeufe.size > 0) {
       const tage: Record<string, TagesLauf[]> = {};
       for (const [tag, liste] of [...z.laeufe].sort((a, b) => a[0] - b[0])) {
-        tage[tagIso(tag)] = liste.map(l => ({ pos: l.pos, von: r4(l.von), bis: r4(l.bis), leute: l.leute, ph: r4(l.ph), ...(l.kran ? { kran: true } : {}) }));
+        tage[tagIso(tag)] = liste.map(l => ({ pos: l.pos, von: r4(l.von), bis: r4(l.bis), leute: l.leute, ph: r4(l.ph), ...(l.kran ? { kran: true } : {}), ...(l.pool && (z.t.kraene?.length ?? 0) > 1 ? { pool: l.pool } : {}) }));
       }
       ablauf.set(z.t.id, tage);
     }
