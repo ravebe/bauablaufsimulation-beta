@@ -20,12 +20,16 @@ export interface TcModelVersionIdentifier {
   versionId?: string;
 }
 
+export interface TcPunkt { x: number; y: number; z: number }
+
 export interface ApiInstance {
   viewer: {
     getModels: () => Promise<TcModelSpec[]>;
     getLoadedModel: () => Promise<TcModel[]>;
     getObjects: (modelId: string) => Promise<unknown>;
     getObjectProperties: (modelId: string, ids: number[]) => Promise<TcObjectWithProps[]>;
+    /** Umhüllende Quader in Metern (Bauteile ohne Geometrie fehlen) */
+    getObjectBoundingBoxes: (modelId: string, ids: number[]) => Promise<{ id: number; boundingBox: { min: TcPunkt; max: TcPunkt } }[]>;
     getLayers: (modelId: string) => Promise<{ name: string; visible: boolean }[]>;
     getHierarchyParents: (modelId: string, entityId: number) => Promise<number[]>;
     convertToObjectIds: (modelId: string, ids: number[]) => Promise<string[]>;

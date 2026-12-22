@@ -11,6 +11,8 @@ import { formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
 import { gruppiere, simGruppieren, nameTeile } from "./gruppieren";
 import { regelnAnwenden, bleibtStehen } from "./ablaufRegeln";
 import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
+import type { Grundriss } from "./sammelAufteilen";
+import { etappeNachLage, sammelAufteilen } from "./sammelAufteilen";
 
 const echteTasks = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
 
@@ -178,11 +180,14 @@ export function fehlendeKuerzel(tasks: Task[], stammdaten: Stammdaten): Map<stri
   return erg;
 }
 
+/** Leer oder Platzhalter bis 2 CHF; Bewehrung in kg kostet wirklich so wenig */
+export const preisFraglich = (g: { einheit: string }, r: Rate): boolean => !/^kg$/i.test(g.einheit.trim()) && (r.chfProEinheit ?? 0) <= 2;
+
 /** Verwendete Positionen ohne brauchbaren Einheitspreis (leer oder höchstens 2 CHF, ausser Bewehrung in kg) — nur Hinweis */
 export function fragwuerdigePreise(tasks: Task[], stammdaten: Stammdaten): { kuerzel: string; bezeichnung: string; preis: number | null }[] {
   const erg: { kuerzel: string; bezeichnung: string; preis: number | null }[] = [];
   for (const g of stammdaten.gewerke) for (const r of g.raten) {
-    if (/^kg$/i.test(g.einheit.trim()) || (r.chfProEinheit ?? 0) > 2) continue;
+    if (!preisFraglich(g, r)) continue;
     if (tasks.some(t => t.bauteilKuerzel === r.kuerzel && (t.mengen?.[g.key] ?? 0) > 0)) erg.push({ kuerzel: r.kuerzel, bezeichnung: r.bezeichnung, preis: r.chfProEinheit });
   }
   return erg;
@@ -238,6 +243,8 @@ export interface VorbereitenOptionen {
   gruppen: string[];
   /** Gruppen der Ebene 1, die zu allen Etappen gehören (PrioStufe.sammel) */
   sammel?: string[];
+  /** Sammelgruppen, deren Bauteile nach ihrer Lage im Modell auf die Etappen verteilt werden (sammelAufteilen.ts) */
+  aufteilen?: { gruppen: string[]; boxen: Map<string, Grundriss> };
   /** Tasks ohne Leistungsposition: bisherige Dauer fest eintragen, damit die Ablaufregeln auch für sie gelten */
   festeDauer?: boolean;
   mengen: string[];            // IDs der Befunde
@@ -276,6 +283,10 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
   let neu: SimProjekt = { ...sim, tasks, ...(o.baubeginn ? { baubeginn: o.baubeginn } : {}) };
   let ebenen = bauablaufReihenfolge(neu).stufen.filter(s => s.quelle === "gruppe").length;
   if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen); neu = simGruppieren(neu, g, o.sammel); ebenen = g.ebenen.filter(e => e.length).length; }
+  if (o.aufteilen?.gruppen.length && ebenen > 1) {
+    const { gruppen, boxen } = o.aufteilen;
+    neu = { ...neu, tasks: sammelAufteilen(neu.tasks, gruppen, etappeNachLage(neu.tasks, gruppen, plattenKuerzel(neu.tasks, stammdaten), boxen)) };
+  }
   if (o.kraene) neu = { ...neu, tasks: kraeneZuteilen(neu.tasks, kraene, stammdaten, o.unbenutzteKraene) };
   if (o.geschossRegel) { const r = geschossRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.fundamentRegel) {
