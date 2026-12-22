@@ -5,7 +5,11 @@
 //  Speichern: 400 ms nach jeder Änderung, strikt nacheinander (Queue) — sich überschneidende Vorgänge
 //             blockierten sich sonst als "Konflikt". Ein Fehler darf die Queue nie abbrechen (sonst wird
 //             nie wieder gespeichert, siehe QuotaExceededError 2026-10-07). Beim Verlassen sofort speichern.
-//  Konflikt:  jemand anderes hat gespeichert → pausieren, Nutzer entscheidet ("Neu laden").
+//             Nur wenn sich die Simulationen geändert haben: Öffnen der Extension und Wechseln der aktiven
+//             Simulation (persönlich, nur lokal gemerkt) erhöhen die Cloud-Version nicht — sonst bekämen alle
+//             anderen offenen Fenster beim nächsten Speichern einen Konflikt.
+//  Konflikt:  jemand anderes hat gespeichert → je Simulation zusammenführen (fuehreKonfliktZusammen); nur wenn
+//             dieselbe Simulation auf beiden Seiten geändert wurde: pausieren, Nutzer entscheidet ("Neu laden").
 //  Vorschau:  sobald die Projekt-ID bekannt ist, sofort die lokale Kopie anzeigen — das Cloud-Laden wartet
 //             oft lange auf das Zugriffs-Token (Viewer lädt Modelle). Bis zur Cloud-Antwort wird nicht
 //             gespeichert. Änderungen in dieser Zeit bleiben nur erhalten, wenn die Cloud noch auf dem Stand
@@ -16,7 +20,7 @@ import { SIMS_KEY, AKTIV_KEY, nsKey } from "../types";
 import type { ApiInstance } from "./useApi";
 import { cloudSave, cloudLoad, cloudLaden } from "./useApi";
 import { lsGet, lsGetJson, lsSet, lsSetSimsCache } from "./lokalSpeicher";
-import { CLOUD_IDS_KEY, CLOUD_VERSION_KEY, fuehreZusammen, waehleAktivId } from "./syncHelpers";
+import { CLOUD_IDS_KEY, CLOUD_VERSION_KEY, fuehreZusammen, fuehreKonfliktZusammen, waehleAktivId } from "./syncHelpers";
 import { fehlerMelden } from "./fehlerMelden";
 
 export type SyncStatus = "idle" | "saving" | "saved" | "error";
@@ -63,6 +67,8 @@ export function useCloudSync({ api, ready, projectId, sims, setSims, aktivId, se
   const projektIdRef = useRef<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const eingereicht = useRef<SimProjekt[] | null>(null); // zuletzt geladener bzw. zum Speichern eingereichter Stand (null = speichern nötig)
+  const basis = useRef<SimProjekt[]>([]); // Stand in der Cloud zu cloudVersion — Grundlage fürs Zusammenführen bei Konflikt
 
   // --- Laden ---
   useEffect(() => {
@@ -98,11 +104,17 @@ export function useCloudSync({ api, ready, projectId, sims, setSims, aktivId, se
       const lokalVersion = Number(lsGet(nsKey(CLOUD_VERSION_KEY, pid)) ?? NaN);
       merkeVersion(pid, r.version);
       vorschauRef.current = null;
+      basis.current = cloudSims;
       if (vorschauGeaendert && lokalVersion === r.version) {
         // Cloud unverändert seit der lokalen Kopie → Änderungen aus der Vorschau behalten (werden gleich gespeichert)
         setLadeHinweis(null);
       } else {
         if (vorschauGeaendert) setLadeHinweis("Während des Ladens hat jemand anderes gespeichert — deine Änderungen aus dieser Zeit wurden durch den aktuellen Stand ersetzt.");
+        // Nichts Neues gegenüber der Cloud → nicht zurückspeichern, nur die lokale Kopie nachführen
+        if (erg.nurLokalBehalten.length === 0) {
+          eingereicht.current = erg.sims;
+          lsSetSimsCache(nsKey(SIMS_KEY, pid), JSON.stringify(erg.sims));
+        }
         setSims(erg.sims);
         onStandErsetztRef.current?.();
         setAktivId(waehleAktivId(lokalAid, r.status === "ok" ? (r.data.aktivId as string | null) ?? null : null, erg.sims));
@@ -122,6 +134,7 @@ export function useCloudSync({ api, ready, projectId, sims, setSims, aktivId, se
       const data = await cloudLoad(api);
       if (data) {
         if (Array.isArray(data.sims)) {
+          eingereicht.current = basis.current = data.sims as SimProjekt[];
           setSims(data.sims as SimProjekt[]);
           onStandErsetztRef.current?.();
           const pid = projektIdRef.current ?? projectId;
@@ -137,7 +150,11 @@ export function useCloudSync({ api, ready, projectId, sims, setSims, aktivId, se
 
   // --- Speichern ---
   const speichern = useCallback((simsData: SimProjekt[], aid: string | null) => {
+    eingereicht.current = simsData;
     saveQueue.current = saveQueue.current.then(async () => {
+      // Überholt: ein neuerer Stand ist eingereicht, oder ein Konflikt vor diesem Vorgang hat den Stand ersetzt —
+      // jetzt noch zu speichern würde die eben übernommenen Änderungen der anderen überschreiben
+      if (eingereicht.current !== simsData) return;
       // Lokale Kopie ist nur ein Cache — darf das Cloud-Speichern nie verhindern (localStorage voll)
       const pid = projektIdRef.current ?? projectId;
       lsSetSimsCache(nsKey(SIMS_KEY, pid), JSON.stringify(simsData));
@@ -158,20 +175,35 @@ export function useCloudSync({ api, ready, projectId, sims, setSims, aktivId, se
         const result = await cloudSave(api, { sims: simsData, aktivId: aid }, cloudVersion.current);
         if (result.ok) {
           merkeVersion(pid, result.version);
+          basis.current = simsData;
           lsSet(nsKey(CLOUD_IDS_KEY, pid), JSON.stringify(simsData.map(s => s.id))); // diese Sims sind jetzt in der Cloud
           setSyncFehler(null);
           setSyncStatus("saved");
           setTimeout(() => setSyncStatus("idle"), 2000);
         } else if (result.conflict) {
+          eingereicht.current = null;
+          const cloudSims = result.serverData?.sims, version = result.serverData?.version;
+          const zusammen = Array.isArray(cloudSims) && typeof version === "number"
+            ? fuehreKonfliktZusammen(basis.current, simsRef.current, cloudSims as SimProjekt[]) : null;
+          if (zusammen) {
+            // Andere Simulationen geändert: beides behalten — der neue Stand wird gleich nochmals gespeichert
+            console.log("[CloudSync] Gleichzeitige Änderungen zusammengeführt");
+            basis.current = cloudSims as SimProjekt[];
+            merkeVersion(pid, version as number);
+            setSims(zusammen);
+            onStandErsetztRef.current?.();
+            return;
+          }
           setKonflikt(true);
           setSyncFehler("Konflikt — jemand anderes hat inzwischen gespeichert");
           setSyncStatus("error");
         } else {
+          if (eingereicht.current === simsData) eingereicht.current = null; // bei der nächsten Änderung nochmals versuchen
           setSyncFehler(result.fehler);
           setSyncStatus("error");
           fehlerMelden("Cloud-Speichern", result.fehler);
         }
-      } catch (e) { setSyncFehler(e instanceof Error ? e.message : String(e)); setSyncStatus("error"); fehlerMelden("Cloud-Speichern", e); }
+      } catch (e) { if (eingereicht.current === simsData) eingereicht.current = null; setSyncFehler(e instanceof Error ? e.message : String(e)); setSyncStatus("error"); fehlerMelden("Cloud-Speichern", e); }
     }).catch(e => {
       // Eine abgelehnte Queue überspringt jeden weiteren .then() — danach würde nie wieder gespeichert
       console.error("[CloudSync] Speichern fehlgeschlagen:", e);
@@ -179,16 +211,18 @@ export function useCloudSync({ api, ready, projectId, sims, setSims, aktivId, se
       setSyncFehler(e instanceof Error ? e.message : String(e));
       setSyncStatus("error");
     });
-  }, [api, projectId]);
+  }, [api, projectId, setSims]);
 
   useEffect(() => {
     // Erst speichern, wenn das Laden abgeschlossen ist — sonst überschreibt der leere Startzustand echte
     // Cloud-Daten. Bei ungelöstem Konflikt pausieren, bis der Nutzer neu geladen hat.
     if (!ready || !geladen || konflikt) return;
+    if (aktivId) lsSet(nsKey(AKTIV_KEY, projektIdRef.current ?? projectId), aktivId);
+    if (sims === eingereicht.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => speichern(sims, aktivId), 400);
     return () => { if (saveTimer.current) clearTimeout(saveTimer.current); };
-  }, [sims, aktivId, speichern, ready, geladen, konflikt]);
+  }, [sims, aktivId, speichern, ready, geladen, konflikt, projectId]);
 
   // Beim Tab-Wechsel/Schliessen sofort speichern statt auf die Verzögerung zu warten
   useEffect(() => {
