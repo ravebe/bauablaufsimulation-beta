@@ -11,12 +11,14 @@ import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
 import { pruefeZeitplanBereitschaft, berechneZeitplanUebernahme, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
 import { projektzeitraum } from "./avorHelpers";
+import { kraeneVorschlagen, kranText, KRANFUNDAMENT_TAGE } from "./kranVorschlag";
+import type { KranVariante } from "./kranVorschlag";
 import { optimiereAuslastung, terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { ZEITLIMIT_MS } from "./auslastungOptimierenKran";
 import type { Zeiteinheit } from "./zeitHelpers";
 import { feinerAls, ZEITEINHEIT_LABEL } from "./zeitHelpers";
-import { hatKranPersonal, durchschnittlicheAuslastung } from "./kranHelpers";
+import { hatKranPersonal, RICHTWERT_PERSONEN_PRO_KRAN, durchschnittlicheAuslastung } from "./kranHelpers";
 import { fmtZahl } from "./zahlFormat";
 import TabTasks from "./TabTasks";
 import { UnbenutzteZeilen, UnbenutzteDetail } from "./UnbenutzteBauteile";
@@ -84,7 +86,10 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
   // je Zeiteinheit (aktuelle + feinere) ein Ergebnis — feinere erlauben Nachfolger am selben Tag, siehe auslastungVorschauOeffnen
   // modus "dauern" = nur berechnete Dauer übernehmen (früher eigener Menüpunkt "Berechnete Dauer übernehmen"): Reihenfolge und
   // Vorgänger bleiben, keine Personalplanung — siehe berechneZeitplanUebernahme
-  const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[] } | null>(null);
+  const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[];
+    /** gewählte Variante aus «Kräne vorschlagen» — wird mit den Terminen übernommen */ variante?: KranVariante } | null>(null);
+  // «Kräne vorschlagen» (kranVorschlag.ts): läuft (Zahl gerechneter Varianten) oder fertig; eine neue Vorschau verwirft beides
+  const [kranSuche, setKranSuche] = useState<{ laeuft: number; abbruch: AbortController } | { varianten: KranVariante[] } | null>(null);
   // «Automatisch nachführen» im Dialog (SimProjekt.autoNachfuehren, siehe nachfuehren.ts) — gilt beim Übernehmen
   const [autoNachfuehren, setAutoNachfuehren] = useState(false);
   // «Bauablauf vorbereiten» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
@@ -319,6 +324,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
   // abBeginn: Tasks ohne Vorgänger ab Projektbeginn statt frühestens am bisherigen Start (Standard ein; fehlt = wie bisher im Dialog)
   function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean) {
     if (!aktiveSim || !zeitplanStatus?.bereit) { setZeitplanHinweisOffen(o => !o); return; }
+    kranSucheVerwerfen();
     if (!auslastungVorschau) setAutoNachfuehren(!!aktiveSim.autoNachfuehren);
     const gruppen = bauablaufReihenfolge(aktiveSim);
     abBeginn ??= auslastungVorschau?.abBeginn ?? aktiveSim.autoNachfuehren?.abBeginn !== false;
@@ -335,6 +341,18 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
       tasks: optimiereAuslastung(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, einheit, aktiveSim.kraene ?? [],
         reihenfolge, luecken, { gruppen, abBeginn, baubeginn: aktiveSim.baubeginn, unternehmer: aktiveSim.unternehmerPersonal, status, ...(i === 0 ? { bericht } : {}) }) })), gelockert: bericht.gelockert, abgebrochen: status.abgebrochen });
   }
+  const vorschauSchliessen = () => { kranSucheVerwerfen(); setAuslastungVorschau(null); };
+  const kranSucheVerwerfen = () => { if (kranSuche && "laeuft" in kranSuche) kranSuche.abbruch.abort(); setKranSuche(null); };
+  async function kranVorschlagStarten() {
+    if (!aktiveSim || !auslastungVorschau) return;
+    const abbruch = new AbortController(), { reihenfolge, luecken, gruppen, abBeginn } = auslastungVorschau;
+    setKranSuche({ laeuft: 0, abbruch });
+    const varianten = await kraeneVorschlagen(aktiveSim, { reihenfolge, luecken, gruppen, abBeginn }, n => {
+      if (!abbruch.signal.aborted) setKranSuche({ laeuft: n + 1, abbruch });
+      return !abbruch.signal.aborted;
+    });
+    if (varianten && !abbruch.signal.aborted) setKranSuche({ varianten });
+  }
   function auslastungUebernehmen(einheit: Zeiteinheit, tasks: Task[], optimiert = true) {
     if (!aktiveSim || !auslastungVorschau) return;
     // nur Termine, Vorgänger, Optimierungs-Stand und Ablauf je Tag in den aktuellen Stand übernehmen — Bauteile (auch aus der
@@ -342,9 +360,10 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
     tasks = optimierungUebernehmen(aktiveSim.tasks, tasks);
     const auto = optimiert && autoNachfuehren ? { reihenfolge: auslastungVorschau.reihenfolge, luecken: auslastungVorschau.luecken,
       ...(auslastungVorschau.abBeginn ? {} : { abBeginn: false }) } : undefined;
-    updateSim({ ...aktiveSim, tasks, zeiteinheit: einheit === "tage" ? undefined : einheit, optimiertStand: optimiert ? terminSignatur(tasks) : undefined,
+    const v = auslastungVorschau.variante;
+    updateSim({ ...aktiveSim, ...(v ? { kraene: v.kraene, unternehmerPersonal: v.unternehmer } : {}), tasks, zeiteinheit: einheit === "tage" ? undefined : einheit, optimiertStand: optimiert ? terminSignatur(tasks) : undefined,
       autoNachfuehren: auto });
-    setAuslastungVorschau(null);
+    vorschauSchliessen();
   }
 
   // "Folge-Tasks neu ausrichten" — jeder Nachfolger beginnt am Arbeitstag NACH dem Ende seines Vorgängers (+ Wartetage),
@@ -616,12 +635,13 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
         // Ablauf je Tag (Task.tagesArbeit) neu, ohne dass sich Termine ändern — z.B. erstes Optimieren mit dem Rechenkern
         const ablaufNeu = nurDauern ? [] : nachher.filter((t, i) => !geaendert.includes(t) && JSON.stringify(t.tagesArbeit) !== JSON.stringify(vorher[i].tagesArbeit));
         const autoGeaendert = !nurDauern && autoNachfuehren !== !!aktiveSim.autoNachfuehren;
-        const nichtsZuTun = geaendert.length === 0 && ablaufNeu.length === 0 && !autoGeaendert;
+        const nichtsZuTun = geaendert.length === 0 && ablaufNeu.length === 0 && !autoGeaendert && !auslastungVorschau.variante;
         const endeVorher = ende(vorher), endeNachher = ende(nachher);
         const tageDiff = endeVorher && endeNachher ? Math.round((new Date(endeNachher).getTime() - new Date(endeVorher).getTime()) / 86400000) : 0;
         const sd = aktiveSim.stammdaten ?? LEERE_STAMMDATEN, kal = aktiveSim.kalender ?? LEERER_KALENDER, kr = aktiveSim.kraene ?? [];
         const up = aktiveSim.unternehmerPersonal;
-        const auslastungVorher = durchschnittlicheAuslastung(vorher, kr, sd, kal, up), auslastungNachher = durchschnittlicheAuslastung(nachher, kr, sd, kal, up);
+        const auslastungVorher = durchschnittlicheAuslastung(vorher, kr, sd, kal, up), auslastungNachher = auslastungVorschau.variante
+          ? auslastungVorschau.variante.auslastung : durchschnittlicheAuslastung(nachher, kr, sd, kal, up);
         const prozent = (v: number | null) => v == null ? "–" : `${fmtZahl(v * 100)} %`;
         const abschnitt: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: ".5px", color: "var(--tc-text-3)", margin: "14px 0 6px" };
         const wahl = (aktiv: boolean): React.CSSProperties => ({ fontSize: 12, fontWeight: 600, padding: "6px 8px", cursor: "pointer", minWidth: 0,
@@ -640,7 +660,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
         const keineHoehereAuslastung = !nurDauern && auslastungVorher != null && auslastungNachher != null && auslastungNachher <= auslastungVorher + 0.005 && endeNachher >= endeVorher;
         return (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}
-          onClick={() => setAuslastungVorschau(null)}>
+          onClick={() => vorschauSchliessen()}>
           <div style={{ background: "#fff", borderRadius: 8, overflow: "hidden", width: "min(560px, 100%)", maxHeight: "100%", display: "flex", flexDirection: "column",
             boxShadow: "0 8px 30px rgba(0,0,0,.25)", fontFamily: "var(--tc-font)" }}
             onClick={e => e.stopPropagation()}>
@@ -675,7 +695,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                   </>}
                 </div>
                 </Hinweis>
-                <button className="tc-btn-ghost" style={{ fontSize: 14, padding: "2px 8px" }} onClick={() => setAuslastungVorschau(null)} title="Schliessen">✕</button>
+                <button className="tc-btn-ghost" style={{ fontSize: 14, padding: "2px 8px" }} onClick={() => vorschauSchliessen()} title="Schliessen">✕</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
                 {([["optimieren", "Optimieren", "Personal und Kranzeit planen: Reihenfolge, parallele Arbeiten und Verstärkung so, dass das Personal möglichst voll arbeitet"],
@@ -715,7 +735,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                     {onZuBauablauf && (
                       <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 8px", flexShrink: 0 }}
                         title="Reihenfolge der Gruppen und Bauteilarten in Tab Ressourcen → Bauablauf bearbeiten (gilt auch für «Gruppe darunter» der Ablaufregeln)"
-                        onClick={() => { setAuslastungVorschau(null); onZuBauablauf(); }}>bearbeiten →</button>
+                        onClick={() => { vorschauSchliessen(); onZuBauablauf(); }}>bearbeiten →</button>
                     )}
                   </div>
                 )}
@@ -758,6 +778,41 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                     zurück.
                   </Hinweis>
                 </div>
+                {mitKranPersonal && (<>
+                  <div style={abschnitt}>KRÄNE</div>
+                  {!kranSuche || "laeuft" in kranSuche ? (
+                    <div style={optionZeile}>
+                      <button className="tc-btn-secondary" disabled={!!kranSuche} onClick={kranVorschlagStarten}>
+                        {kranSuche ? `Variante ${kranSuche.laeuft} wird gerechnet …` : "Kräne vorschlagen"}</button>
+                      {kranSuche && <button className="tc-btn-ghost" onClick={kranSucheVerwerfen}>Abbrechen</button>}
+                      <Hinweis inZeile>
+                        Rechnet diese Optimierung mit anderen Krandaten durch: Personal unter den Kränen (nie weniger als die Min. Personen
+                        einer Arbeit, höchstens {RICHTWERT_PERSONEN_PRO_KRAN} je Kran oder so viele wie heute), Beginn eines Krans, sobald alle
+                        Kranfundamente seit {KRANFUNDAMENT_TAGE} Tagen fertig sind (Tasks mit «Kranfund» im Namen), und Ende der Kräne mit dem Bauende.
+                        Es ändert sich nichts, bis du eine Variante wählst und übernimmst.
+                      </Hinweis>
+                    </div>
+                  ) : kranSuche.varianten.length < 2 ? (
+                    <div style={optionZeile}>Mit anderen Krandaten wird der Ablauf nicht besser. Die heutigen Kräne passen.</div>
+                  ) : (
+                    <div role="radiogroup" aria-label="Kranvarianten">
+                      {kranSuche.varianten.map(v => {
+                        const gewaehlt = v.art === "heute" ? !auslastungVorschau.variante : auslastungVorschau.variante === v;
+                        return (
+                          <label key={v.art} style={{ ...optionZeile, flexWrap: "nowrap", alignItems: "flex-start", cursor: "pointer", borderColor: gewaehlt ? "var(--tc-blue)" : "var(--tc-border-light)" }}>
+                            <input type="radio" name="kranvariante" checked={gewaehlt} style={{ marginTop: 3 }} onChange={() => setAuslastungVorschau({ ...auslastungVorschau,
+                              ergebnisse: [{ einheit: aktiveSim.zeiteinheit ?? "tage", tasks: v.tasks }], variante: v.art === "heute" ? undefined : v })} />
+                            <span style={{ minWidth: 0 }}>
+                              <b style={{ color: "var(--tc-text)" }}>{{ heute: "Heutige Kräne", ausgewogen: "Ausgewogen", schnell: "Schnellstes Bauende" }[v.art]}</b>
+                              {" "}Bauende {datum(v.ende)}, Auslastung {prozent(v.auslastung)}, {v.wochenUeber === 0 ? "nie" : `${v.wochenUeber} Woche${v.wochenUeber === 1 ? "" : "n"}`} über der Kran-Kapazität
+                              {v.art !== "heute" && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{kranText(aktiveSim.kraene ?? [], v.kraene)}</div>}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>)}
               </>)}
               {umstellen && (
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
@@ -836,7 +891,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                     Mit «{ZEITEINHEIT_LABEL[aktuellesErgebnis.einheit]}»
                   </button>
                 )}
-                <button className="tc-btn-secondary" onClick={() => setAuslastungVorschau(null)}>Abbrechen</button>
+                <button className="tc-btn-secondary" onClick={() => vorschauSchliessen()}>Abbrechen</button>
               </div>
               <div style={{ marginTop: 6, fontSize: 10, color: "var(--tc-text-3)" }}>Rückgängig oben in der Kopfzeile (letzte 15 Schritte).</div>
             </div>

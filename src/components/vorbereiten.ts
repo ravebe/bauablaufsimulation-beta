@@ -198,11 +198,38 @@ export function plattenKuerzel(tasks: Task[], stammdaten: Stammdaten): string[] 
 export function geschossRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
   const platten = plattenKuerzel(tasks, sim.stammdaten ?? LEERE_STAMMDATEN);
   if (!platten.length || ebene < 1) return null;
-  const vorhanden = (sim.ablaufRegeln ?? []).some(r => r.aktiv && r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0
+  const vorhanden = (sim.ablaufRegeln ?? []).some(r => r.aktiv && r.bezug === "darunter" && r.ebene === ebene && r.nach.every(b => b.nicht)
     && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p)));
   return vorhanden ? null : { id: `regel-${crypto.randomUUID()}`, name: "Geschoss nach Platte darunter", aktiv: true,
     vor: [{ feld: "kuerzel", werte: platten }], nach: [], bezug: "darunter", ebene, wartetage: 0, ...(ebene > 1 ? { sonstAlle: true } : {}) };
 }
+
+/** Regel «Fundamente im Geschoss darüber erst nach den Fundamenten darunter» (z.B. Frostriegel im UG nach den Einzelfundamenten
+ *  derselben Etappe) — null, wenn es sie schon gibt oder nur ein Geschoss Fundamente hat. Die Bodenplatte wartet laut eigenen Regeln
+ *  auf alle Fundamente der Etappe; «Geschoss nach Platte darunter» darf für sie darum nicht gelten (sonst Zirkelbezug). */
+export function fundamentRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
+  if (ebene < 2) return null;
+  const verwendet = new Set(tasks.map(t => t.bauteilKuerzel));
+  const fund = [...new Set((sim.stammdaten ?? LEERE_STAMMDATEN).gewerke.flatMap(g => g.raten).filter(r => /fundament/i.test(r.bezeichnung) && verwendet.has(r.kuerzel)).map(r => r.kuerzel))];
+  if (!fund.length) return null;
+  const lage = gruppenJeTask(tasks), jeEtappe = new Map<string, Set<string>>();
+  for (const t of echteTasks(tasks)) {
+    const g = lage.get(t.id);
+    if (!t.bauteilKuerzel || !fund.includes(t.bauteilKuerzel) || !g?.get(ebene)) continue;
+    const etappe = g.get(1) ?? "";
+    jeEtappe.set(etappe, (jeEtappe.get(etappe) ?? new Set()).add(g.get(ebene)!));
+  }
+  if (![...jeEtappe.values()].some(s => s.size > 1)) return null;
+  const nurFund = (b: AblaufRegel["vor"]) => b.length === 1 && b[0].feld === "kuerzel" && !b[0].nicht && fund.every(f => b[0].werte.includes(f));
+  if ((sim.ablaufRegeln ?? []).some(r => r.aktiv && r.bezug === "darunter" && r.ebene === ebene && nurFund(r.vor) && nurFund(r.nach))) return null;
+  return { id: `regel-${crypto.randomUUID()}`, name: "Fundamente nach Fundamenten darunter", aktiv: true,
+    vor: [{ feld: "kuerzel", werte: fund }], nach: [{ feld: "kuerzel", werte: fund }], bezug: "darunter", ebene, wartetage: 0 };
+}
+
+/** Fundamente von «Geschoss nach Platte darunter» ausnehmen (siehe fundamentRegel) */
+const ohneFundamente = (r: AblaufRegel, fund: string[], ebene: number, platten: string[]): AblaufRegel =>
+  r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0 && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p))
+    ? { ...r, nach: [{ feld: "kuerzel", werte: fund, nicht: true }] } : r;
 
 // === Alles zusammen ===
 
@@ -220,6 +247,7 @@ export interface VorbereitenOptionen {
   kuerzelErsatz: Record<string, string>; // fehlendes Kürzel → vorhandenes
   baubeginn?: string;
   geschossRegel: boolean;
+  fundamentRegel?: boolean;
   /** automatische Vorgänger (Auto-Vorgänger, Optimieren) verwerfen und Vorgänger von Hand entfernen, die einer Regel widersprechen */
   altVorgaenger: boolean;
 }
@@ -250,6 +278,10 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
   if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen); neu = simGruppieren(neu, g, o.sammel); ebenen = g.ebenen.filter(e => e.length).length; }
   if (o.kraene) neu = { ...neu, tasks: kraeneZuteilen(neu.tasks, kraene, stammdaten, o.unbenutzteKraene) };
   if (o.geschossRegel) { const r = geschossRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
+  if (o.fundamentRegel) {
+    const r = fundamentRegel(neu, neu.tasks, ebenen);
+    if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []).map(x => ohneFundamente(x, r.vor[0].werte, ebenen, plattenKuerzel(neu.tasks, stammdaten))), r] };
+  }
   if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };
   const rechnen = () => regelnAnwenden(neu.tasks, neu.ablaufRegeln ?? [], stammdaten, bauablaufReihenfolge(neu), neu.kalender ?? LEERER_KALENDER);
   let r = rechnen();

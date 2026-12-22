@@ -9,7 +9,7 @@ import { personalauslastung, kolonnenJeTag, mengenProTag, optimaleTagesleistung 
 import { tagesplan, aufwandCache, unternehmerLabel } from "./tagesplan";
 import type { Tagesplan } from "./tagesplan";
 import type { TagWert } from "./avorHelpers";
-import { kranstundenProKranUndBucket, kranPersonalMaxImBereich, RICHTWERT_PERSONEN_PRO_KRAN, eingeplantesPersonalJeTag, hatKranPersonal, durchschnittlicheAuslastung, kranLuecken, arbeitstageInBereich } from "./kranHelpers";
+import { kranstundenProKranUndBucket, zeitraeumeUeberKapazitaet, kranPersonalMaxImBereich, RICHTWERT_PERSONEN_PRO_KRAN, eingeplantesPersonalJeTag, hatKranPersonal, durchschnittlicheAuslastung, kranLuecken, arbeitstageInBereich } from "./kranHelpers";
 import { KranLueckenHinweis } from "./KranPersonalEditor";
 import Tagesablauf from "./Tagesablauf";
 import { optimiereAuslastung } from "./auslastungOptimieren";
@@ -213,7 +213,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
   let peakTag = "–", peakWert = 0;
   plaene.forEach((p, i) => { if (p.imEinsatz.anzahl > peakWert) { peakWert = p.imEinsatz.anzahl; peakTag = alleTage[i]; } });
   const peakTagLabel = peakTag !== "–" ? (parseDateUniversal(peakTag)?.toLocaleDateString("de-CH") ?? peakTag) : null;
-  const zeitraeumeUeberKapazitaet = kranBuckets.filter((_, bi) => kranstundenSerien.some(s => s.bedarf[bi] > s.kapazitaet[bi])).length;
+  const anzahlUeberKapazitaet = zeitraeumeUeberKapazitaet(kranstundenSerien).length;
 
   // Personen ↔ Personenstunden: 1 Person (Vollzeit) = Std./Tag aus Tab Ressourcen
   const std = stammdaten.arbeitszeitStdProTag;
@@ -404,7 +404,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
           <>{fmtZahl(peakWert)} Pers.{peakTagLabel && <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>{peakTagLabel}</span>}</>
         } />
         <StatTile label={`${raster === "monat" ? "Monate" : "Wochen"} über Kran-Kapazität`}
-          title={`Anzahl ${raster === "monat" ? "Monate" : "Wochen"}, in denen bei mindestens einem Kran der Kranstunden-Bedarf über der verfügbaren Kranzeit liegt (Umschalter Monat/Woche in der Kranoptik)`} wert={String(zeitraeumeUeberKapazitaet)} status={zeitraeumeUeberKapazitaet > 0 ? "warning" : "good"} />
+          title={`Anzahl ${raster === "monat" ? "Monate" : "Wochen"}, in denen bei mindestens einem Kran der Kranstunden-Bedarf über der verfügbaren Kranzeit liegt. Nach dem Optimieren kommt das nur aus Überstunden: Reste bis 5 % werden am selben Tag fertig (Umschalter Monat/Woche in der Kranoptik)`} wert={String(anzahlUeberKapazitaet)} status={anzahlUeberKapazitaet > 0 ? "warning" : "good"} />
         <StatTile label="Ø Auslastung Personal"
           title={"Gantt: Ø Auslastung des aktuellen Bauablaufs — Arbeit aller Tage ÷ (eingeplantes Personal × Std./Tag), eingeplant wie die Linie Eingeplant (Personal unter dem Kran + Personen ohne Kran).\nOptimiert: dieselbe Rechnung nach «Auslastung optimieren» mit den Einstellungen des Dialogs (Standard: Nach Gruppen, Lücken füllen, aktuelle Zeiteinheit).\n\nDie Optimierung ist hier nur eine Vorschau — übernehmen in Tab Bauteile → Werkzeuge → «Auslastung optimieren»."}
           wert={auslastungKennzahl ? (
