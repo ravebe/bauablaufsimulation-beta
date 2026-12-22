@@ -53,9 +53,13 @@ export function geschossRang(wert: string): number | null {
 
 /** Etappe 1, 2, … 10 — null = keine nummerierte Etappe */
 const etappenNr = (w: string): number | null => {
+  if (/^(et\.?|etappe)? ?kranfund/i.test(w)) return 0; // der Kran steht vor allem andern
   const m = w.match(/^(?:et|etappe|bauetappe|abschnitt|bauabschnitt|ba|los)\b\.? ?(\d+)/i);
   return m ? Number(m[1]) : null;
 };
+
+/** Etappe, die für alle steht: «X», «Et. X», «alle», «diverse» oder ein Bereich wie «Et. 1- 14» */
+export const istSammelgruppe = (w: string): boolean => /^((et|etappe|bauetappe|abschnitt|ba)\b\.? ?)?(x+|alle|divers\w*|übrige\w*|\d+ ?[-–] ?\d+)$/i.test(w.trim());
 
 /** Reihenfolge der Gruppen einer Ebene: Geschosse von unten nach oben, Etappen nach Nummer, übrige danach wie im Gantt */
 export function werteSortieren(werte: string[]): string[] {
@@ -151,10 +155,11 @@ export function gruppiere(tasks: Task[], quellen: string[]): GruppierErgebnis {
 
 /** Gruppierung in die Simulation übernehmen: Tasks und die Reihenfolge der Gruppen (Tab Ressourcen → Bauablauf → 2.). Die
  *  Einstellungen der Bauteilart bleiben, die Gruppenebenen beginnen neu — ihre bisherigen Werte passen nicht mehr. */
-export function simGruppieren(sim: SimProjekt, e: GruppierErgebnis): SimProjekt {
+export function simGruppieren(sim: SimProjekt, e: GruppierErgebnis, sammel: string[] = []): SimProjekt {
   const alt = gruppenReihenfolgeAbgleichen(sim.gruppenReihenfolge, e.tasks);
   const kuerzel = sim.gruppenReihenfolge?.stufen.filter(s => s.quelle === "kuerzel") ?? alt.stufen.filter(s => s.quelle === "kuerzel");
-  const gruppen: PrioStufe[] = e.ebenen.flatMap((werte, i) => werte.length ? [{ quelle: "gruppe" as const, ebene: i + 1, werte, aktiv: true }] : []);
+  const gruppen: PrioStufe[] = e.ebenen.flatMap((werte, i) => werte.length ? [{ quelle: "gruppe" as const, ebene: i + 1, werte, aktiv: true,
+    ...(i === 0 && sammel.length ? { sammel: werte.filter(w => sammel.includes(w)) } : {}) }] : []);
   const gruppenReihenfolge: GruppenReihenfolge = { stufen: [...gruppen, ...kuerzel] };
   return { ...sim, tasks: e.tasks, gruppenReihenfolge };
 }

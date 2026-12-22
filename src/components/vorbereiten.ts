@@ -6,9 +6,10 @@ import { istGruppe, vorgaengerListe, mitVorgaengern } from "../types";
 import type { Stammdaten, Rate } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN, alleKuerzel, istMengeKranpflichtig, rateFuerKuerzel } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
+import { dauerTage } from "./zeitHelpers";
 import { formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
-import { gruppiere, simGruppieren } from "./gruppieren";
-import { regelnAnwenden } from "./ablaufRegeln";
+import { gruppiere, simGruppieren, nameTeile } from "./gruppieren";
+import { regelnAnwenden, bleibtStehen } from "./ablaufRegeln";
 import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
 
 const echteTasks = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
@@ -28,7 +29,9 @@ export interface MengenBefund {
 }
 
 /** Findet (1) Mengen in der falschen Einheit (mm² statt m² …) und (2) Mengen, die kleiner sind, als ihre eigene Formel ergibt: rechnen
- *  zwei Positionen eines Bauteils mit demselben Attribut (z.B. Beton = Volumen, Bewehrung = Volumen × 158), folgt die eine aus der andern. */
+ *  zwei Positionen eines Bauteils mit demselben Attribut (z.B. Beton = Volumen, Bewehrung = Volumen × 158), folgt die eine aus der andern.
+ *  Ist die Menge einer Position nur die Anzahl Bauteile × Faktor (43 Bauteile → 6'794 kg), taugt sie nicht als Grundlage und wird in
+ *  beide Richtungen korrigiert. */
 export function mengenBefunde(tasks: Task[], stammdaten: Stammdaten): MengenBefund[] {
   const jeKuerzel = new Map<string, Task[]>();
   for (const t of echteTasks(tasks)) if (t.bauteilKuerzel) jeKuerzel.set(t.bauteilKuerzel, [...(jeKuerzel.get(t.bauteilKuerzel) ?? []), t]);
@@ -54,18 +57,26 @@ export function mengenBefunde(tasks: Task[], stammdaten: Stammdaten): MengenBefu
       if (korrektur.size) befund(g, rate, "einheit", `Werte stehen in ${quelle} statt ${g.einheit}`, korrektur);
     }
     const formeln = raten.map(x => ({ ...x, f: x.rate.formel ? formelAlsAttributMalFaktor(x.rate.formel) : null }));
-    for (const x of formeln) {
-      if (!x.f) continue;
+    // Menge = ganze Zahl × Faktor, höchstens Anzahl Bauteile: je Bauteil wurde 1 statt des Attributs gerechnet. Bei mindestens drei Tasks
+    // und vier Fünfteln davon kein Zufall
+    const nachStueck = (x: typeof formeln[number]) => {
+      const mit = liste.filter(t => menge.get(`${x.g.key}|${t.id}`)! > 0);
+      const stueck = mit.filter(t => { const n = menge.get(`${x.g.key}|${t.id}`)! / x.f!.faktor; return Math.abs(n - Math.round(n)) < 1e-6 && n <= t.objektGuids.length; });
+      return mit.length >= 3 && stueck.length >= mit.length * 0.8;
+    };
+    const mitFormel = formeln.filter((x): x is typeof x & { f: NonNullable<typeof x.f> } => !!x.f).map(x => ({ ...x, stueck: nachStueck(x) }));
+    for (const x of mitFormel) {
       // Grundlage: andere Position mit demselben Attribut, die (umgerechnet) die grössere Menge hat — fehlende Werte machen nur kleiner
-      const total = (y: typeof x) => liste.reduce((s, t) => s + menge.get(`${y.g.key}|${t.id}`)!, 0) / y.f!.faktor;
-      const basis = formeln.filter(y => y !== x && y.f && y.f.attribut === x.f!.attribut).sort((a, b) => total(b) - total(a))[0];
-      if (!basis || !(total(basis) > total(x) * 1.1)) continue;
+      const total = (y: typeof x) => liste.reduce((s, t) => s + menge.get(`${y.g.key}|${t.id}`)!, 0) / y.f.faktor;
+      const basis = mitFormel.filter(y => y !== x && !y.stueck && y.f.attribut === x.f.attribut).sort((a, b) => total(b) - total(a))[0];
+      if (!basis || !total(basis) || (!x.stueck && !(total(basis) > total(x) * 1.1))) continue;
       const korrektur = new Map<string, number>();
       for (const t of liste) {
-        const ist = menge.get(`${x.g.key}|${t.id}`)!, soll = menge.get(`${basis.g.key}|${t.id}`)! / basis.f!.faktor * x.f.faktor;
-        if (soll > ist * 1.01) korrektur.set(t.id, Math.round(soll * 1000) / 1000);
+        const ist = menge.get(`${x.g.key}|${t.id}`)!, soll = menge.get(`${basis.g.key}|${t.id}`)! / basis.f.faktor * x.f.faktor;
+        if (soll > ist * 1.01 || (x.stueck && soll > 0 && soll < ist * 0.99)) korrektur.set(t.id, Math.round(soll * 1000) / 1000);
       }
-      if (korrektur.size) befund(x.g, x.rate, "formel", `Bauteile ohne Wert: aus ${basis.g.label} und der Formel (× ${x.f.faktor}) ergibt sich mehr`, korrektur);
+      if (korrektur.size) befund(x.g, x.rate, "formel", x.stueck ? `Bisher Anzahl Bauteile × ${x.f.faktor}, richtig ist ${basis.g.label} × ${Math.round(x.f.faktor / basis.f.faktor * 1000) / 1000}`
+        : `Bauteile ohne Wert: aus ${basis.g.label} und der Formel (× ${x.f.faktor}) ergibt sich mehr`, korrektur);
     }
   }
   return befunde;
@@ -138,6 +149,28 @@ export function leereTasks(tasks: Task[]): Task[] {
     && !Object.values(t.mengen ?? {}).some(m => m > 0) && !vorgaengerListe(t).length && !vorgaenger.has(t.id));
 }
 
+/** Leere Tasks, die bedenkenlos weg können: ohne gegliederten Namen (Versuche wie «ASD»), oder ein Task gleichen Bauteils und Geschosses mit
+ *  anderer Etappe hat die Bauteile (nach einer Modelländerung neu erzeugt, z.B. «Dorn_02 _ 2. OG_Et. X» → «Dorn_02 _ 2. OG_X») */
+export function ueberholteTasks(tasks: Task[]): Set<string> {
+  const stamm = (t: Task) => nameTeile(t.name).slice(0, -1).join("_").toLowerCase();
+  const mitBauteilen = new Set(echteTasks(tasks).filter(t => t.objektGuids.length && nameTeile(t.name).length > 2).map(stamm));
+  return new Set(leereTasks(tasks).filter(t => nameTeile(t.name).length < 2 || (nameTeile(t.name).length > 2 && mitBauteilen.has(stamm(t)))).map(t => t.id));
+}
+
+/** Tasks mit Bauteilen, aber ohne Leistungsposition und feste Dauer (z.B. Dorne, Stützenplatten): Ablaufregeln und Optimieren lassen sie
+ *  stehen, im Modell erscheinen sie dadurch vor dem Geschoss darunter */
+export function tasksOhneAufwand(tasks: Task[]): Task[] {
+  return echteTasks(tasks).filter(t => t.objektGuids.length > 0 && !t.bauteilKuerzel && !t.meilenstein && t.berechneteDauerManuell == null);
+}
+
+/** Vorschlag für eine fehlende Leistungsposition: die häufigste der Tasks mit demselben Bauteil im Namen («Wand Beton tragend») */
+export function ersatzVorschlag(tasks: Task[], stammdaten: Stammdaten, kuerzel: string): string {
+  const vorhanden = new Set(alleKuerzel(stammdaten)), bauteil = (t: Task) => nameTeile(t.name)[0]?.toLowerCase() ?? "";
+  const namen = new Set(echteTasks(tasks).filter(t => t.bauteilKuerzel === kuerzel && nameTeile(t.name).length > 1).map(bauteil)), n = new Map<string, number>();
+  for (const t of echteTasks(tasks)) if (t.bauteilKuerzel && vorhanden.has(t.bauteilKuerzel) && namen.has(bauteil(t))) n.set(t.bauteilKuerzel, (n.get(t.bauteilKuerzel) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+}
+
 /** Leistungspositionen, die Tasks verwenden, die es in Tab Ressourcen aber nicht gibt → Anzahl Tasks */
 export function fehlendeKuerzel(tasks: Task[], stammdaten: Stammdaten): Map<string, number> {
   const vorhanden = new Set(alleKuerzel(stammdaten)), erg = new Map<string, number>();
@@ -168,7 +201,7 @@ export function geschossRegel(sim: SimProjekt, tasks: Task[], ebene: number): Ab
   const vorhanden = (sim.ablaufRegeln ?? []).some(r => r.aktiv && r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0
     && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p)));
   return vorhanden ? null : { id: `regel-${crypto.randomUUID()}`, name: "Geschoss nach Platte darunter", aktiv: true,
-    vor: [{ feld: "kuerzel", werte: platten }], nach: [], bezug: "darunter", ebene, wartetage: 0 };
+    vor: [{ feld: "kuerzel", werte: platten }], nach: [], bezug: "darunter", ebene, wartetage: 0, ...(ebene > 1 ? { sonstAlle: true } : {}) };
 }
 
 // === Alles zusammen ===
@@ -176,6 +209,10 @@ export function geschossRegel(sim: SimProjekt, tasks: Task[], ebene: number): Ab
 export interface VorbereitenOptionen {
   /** Quellen der Gruppenebenen (gruppieren.ts), [] = Gliederung lassen */
   gruppen: string[];
+  /** Gruppen der Ebene 1, die zu allen Etappen gehören (PrioStufe.sammel) */
+  sammel?: string[];
+  /** Tasks ohne Leistungsposition: bisherige Dauer fest eintragen, damit die Ablaufregeln auch für sie gelten */
+  festeDauer?: boolean;
   mengen: string[];            // IDs der Befunde
   kraene: boolean;
   unbenutzteKraene: boolean;
@@ -186,7 +223,9 @@ export interface VorbereitenOptionen {
   /** automatische Vorgänger (Auto-Vorgänger, Optimieren) verwerfen und Vorgänger von Hand entfernen, die einer Regel widersprechen */
   altVorgaenger: boolean;
 }
-export interface VorbereitenErgebnis { sim: SimProjekt; widersprueche: { task: string; vorgaenger: string }[]; zirkel: number; vorgaenger: number }
+export interface VorbereitenErgebnis { sim: SimProjekt; widersprueche: { task: string; vorgaenger: string }[]; zirkel: number; vorgaenger: number;
+  /** Tasks über dem untersten Geschoss, die auf nichts warten — sie beginnen am ersten Tag */
+  ohneHalt: string[] }
 
 const ohneAutomatische = (t: Task): Task => {
   const auto = new Set([...(t.autoVorgaenger ?? []), ...(t.optimierung?.vorgaenger ?? [])]);
@@ -201,10 +240,14 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
   let tasks = sim.tasks.filter(t => !weg.has(t.id));
   if (weg.size) tasks = tasks.map(t => vorgaengerListe(t).some(v => weg.has(v.id)) ? mitVorgaengern(t, vorgaengerListe(t).filter(v => !weg.has(v.id))) : t);
   tasks = tasks.map(t => t.bauteilKuerzel && o.kuerzelErsatz[t.bauteilKuerzel] ? { ...t, bauteilKuerzel: o.kuerzelErsatz[t.bauteilKuerzel] } : t);
+  if (o.festeDauer) {
+    const ids = new Set(tasksOhneAufwand(tasks).map(t => t.id));
+    tasks = tasks.map(t => ids.has(t.id) ? { ...t, berechneteDauerManuell: Math.max(1, Math.round(dauerTage(t, sim.kalender ?? LEERER_KALENDER))) } : t);
+  }
   tasks = mengenKorrigieren(tasks, mengenBefunde(tasks, stammdaten).filter(b => o.mengen.includes(b.id)));
   let neu: SimProjekt = { ...sim, tasks, ...(o.baubeginn ? { baubeginn: o.baubeginn } : {}) };
   let ebenen = bauablaufReihenfolge(neu).stufen.filter(s => s.quelle === "gruppe").length;
-  if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen); neu = simGruppieren(neu, g); ebenen = g.ebenen.filter(e => e.length).length; }
+  if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen); neu = simGruppieren(neu, g, o.sammel); ebenen = g.ebenen.filter(e => e.length).length; }
   if (o.kraene) neu = { ...neu, tasks: kraeneZuteilen(neu.tasks, kraene, stammdaten, o.unbenutzteKraene) };
   if (o.geschossRegel) { const r = geschossRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };
@@ -226,5 +269,11 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
     neu = { ...neu, tasks: neu.tasks.map(t => loesen.has(t.id) ? mitVorgaengern(t, vorgaengerListe(t).filter(v => !loesen.get(t.id)!.has(v.id))) : t) };
     r = rechnen();
   }
-  return { sim: { ...neu, tasks: r.tasks }, widersprueche, zirkel: r.zirkel, vorgaenger: [...r.anzahl.values()].reduce((s, n) => s + n, 0) };
+  const tiefste = bauablaufReihenfolge(neu).stufen.filter(s => s.quelle === "gruppe").sort((a, b) => (b.ebene ?? 1) - (a.ebene ?? 1))[0];
+  const lage = gruppenJeTask(r.tasks);
+  const ohneHalt = tiefste && (tiefste.ebene ?? 1) > 1 ? echteTasks(r.tasks).filter(t => {
+    const g = lage.get(t.id)?.get(tiefste.ebene!);
+    return g && g !== tiefste.werte[0] && !bleibtStehen(t) && !vorgaengerListe(t).length;
+  }).map(t => t.name) : [];
+  return { sim: { ...neu, tasks: r.tasks }, ohneHalt, widersprueche, zirkel: r.zirkel, vorgaenger: [...r.anzahl.values()].reduce((s, n) => s + n, 0) };
 }
