@@ -89,7 +89,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
     hinweis?: string;
   } | null>(null);
   const [kopierDialog, setKopierDialog] = useState<{
-    simId: string; name: string; tasks: boolean; kalkulation: boolean; mengenWerte: boolean; kraene: boolean; modelle: boolean; stammdaten: boolean; kalender: boolean;
+    simId: string; name: string; tasks: boolean; kalkulation: boolean; mengenWerte: boolean; kraene: boolean; modelle: boolean; stammdaten: boolean; kalender: boolean; basisplan: boolean;
   } | null>(null);
   // modelId → in TC verfügbare, aber noch nicht geladene Versions-ID (neue Revision abgelegt)
   const [neueVersionen, setNeueVersionen] = useState<Record<string, string>>({});
@@ -371,6 +371,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
       stammdaten: kopierDialog.stammdaten && orig.stammdaten ? structuredClone(orig.stammdaten) : undefined,
       kraene: kopierDialog.kraene && orig.kraene ? structuredClone(orig.kraene) : undefined,
       zeitraster: kopierDialog.kraene ? orig.zeitraster : undefined,
+      basisplan: kopierDialog.tasks && kopierDialog.basisplan && orig.basisplan ? structuredClone(orig.basisplan) : undefined,
     };
     setSims(prev => [kopie, ...prev]);
     setAktivId(kopie.id);
@@ -479,7 +480,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                     sim={sim}
                     api={api}
                     darfBearbeiten={darfBearbeiten}
-                    onKopieren={() => setKopierDialog({ simId: sim.id, name: `${sim.name} (Kopie)`, tasks: true, kalkulation: true, mengenWerte: true, kraene: true, modelle: true, stammdaten: true, kalender: true })}
+                    onKopieren={() => setKopierDialog({ simId: sim.id, name: `${sim.name} (Kopie)`, tasks: true, kalkulation: true, mengenWerte: true, kraene: true, modelle: true, stammdaten: true, kalender: true, basisplan: false })}
                     onUmbenennen={(neuerName: string) => setSims(prev => prev.map(s => s.id === sim.id ? { ...s, name: neuerName } : s))}
                     onLoeschen={() => loeschen(sim.id)}
                     onKalender={onKalender && (() => onKalender(sim.id))}
@@ -787,6 +788,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                 { key: "tasks", label: "Bauablauf (Tasks, Termine, Struktur)", indent: 0, disabled: false },
                 { key: "kalkulation", label: "Leistungsposition & Kranbereich (Kalkulation-Zuordnung)", indent: 1, disabled: !kopierDialog.tasks },
                 { key: "mengenWerte", label: "Berechnete & manuelle Mengen-Werte je Task", indent: 2, disabled: !kopierDialog.tasks || !kopierDialog.kalkulation },
+                ...(sims.find(s => s.id === kopierDialog.simId)?.basisplan ? [{ key: "basisplan", label: "Basisplan", indent: 1, disabled: !kopierDialog.tasks } as const] : []),
                 { key: "kraene", label: "Kräne (Stammdaten, Verfügbarkeit & Zuweisung je Task)", indent: 0, disabled: false },
                 { key: "modelle", label: "Zugewiesene Modelle", indent: 0, disabled: false },
                 { key: "stammdaten", label: "Stammdaten (Ressourcen)", indent: 0, disabled: false },

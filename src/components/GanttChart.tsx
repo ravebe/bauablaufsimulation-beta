@@ -5,6 +5,8 @@ import type { Task, VorgaengerLink } from "../types";
 import { vorgaengerKandidaten, vorgaengerZiele, vorgaengerListe, vorgaengerTitel, automatischeVorgaenger, VORGAENGER_FARBE, vorgaengerEingabe, parseWartetage, parseVorgaengerText, massgebenderVorgaenger, letzterVorgaengerEintrag, ersetzeLetztenVorgaengerEintrag, zeitraumVerschieben, parseDateUniversal, getOutlineLevel, istGruppe, gruppenDaten, berechneNummern, gueltigeVorgaenger, sucheSortiereTasks, nsKey, TASK_TYP_FARBE } from "../types";
 import type { Kalender } from "./kalenderHelpers";
 import { istArbeitstag, LEERER_KALENDER, getKW, arbeitstageZwischen, arbeitsBloecke } from "./kalenderHelpers";
+import type { BasisplanZeile } from "./basisplan";
+import { abwFarbe, abwText, BASISPLAN_FARBE, spanne } from "./basisplan";
 import DatePicker from "./DatePicker";
 import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import { ZoomControls } from "./cockpitCharts";
@@ -47,11 +49,18 @@ interface Props {
   kalender?: Kalender;
   /** Arbeitsfreie Tage (Wochenende, Ferien, Feiertage) auf der Zeitachse einklappen (⋮ → Optionen) */
   freieTageAusblenden?: boolean;
+  /** Vergleich mit dem Basisplan (useBasisplanAnzeige): grauer Balken unter jedem Task und Spalte «Abw.»; fehlt = Gantt wie ohne Basisplan */
+  basisplanZeilen?: BasisplanZeile[];
 }
+
+/** Zeile des Gantts; entfallen = nur im Basisplan (dann origIdx −1, task ist ein Platzhalter) */
+type Zeile = { task: Task; origIdx: number; entfallen?: BasisplanZeile };
 
 const FARBEN: Record<string, string> = TASK_TYP_FARBE;
 const ROW_H = 28;
 const HEAD_H = 34;
+const ABW_W = 40; // Breite der Spalte «Abw.» (nur mit Basisplan)
+const tageZwischen = (von: Date, bis: Date) => Math.round((bis.getTime() - von.getTime()) / 86400000);
 const MIN_PX = 0.3;
 const MAX_PX = 40;
 const LS_LABEL_W = "4d-gantt-label-w";
@@ -67,7 +76,25 @@ function fmtDatum(d: Date, lang: boolean): string {
 }
 function fmtDMY(d: Date): string { return `${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")}.${d.getFullYear()}`; }
 
-function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, projectId = null, tasks, currentTag, totalTage, minDate, onTaskClick, onSliderChange, onNadelClick, selectedIds = [], selGuids, taskSort, height, editable, onDateChange, onTaskReorder, onTaskRename, onSetPredecessor, showObjektCount, suchQuery = "", nadelStil = "normal", dateColor = "#2d7dbd", kalender = LEERER_KALENDER, freieTageAusblenden = false }: Props) {
+function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, projectId = null, tasks, currentTag: currentTagAussen, totalTage: totalTageAussen, minDate: minDateAussen, onTaskClick, onSliderChange: onSliderChangeAussen, onNadelClick: onNadelClickAussen, selectedIds = [], selGuids, taskSort, height, editable, onDateChange, onTaskReorder, onTaskRename, onSetPredecessor, showObjektCount, suchQuery = "", nadelStil = "normal", dateColor = "#2d7dbd", kalender = LEERER_KALENDER, freieTageAusblenden = false, basisplanZeilen }: Props) {
+  // Beginnt oder endet der Basisplan ausserhalb des aktuellen Plans, reicht die Zeitachse weiter als der Abspielbereich:
+  // vorlauf = zusätzliche Tage links. Nach aussen (Nadel, Klick, Abspielen) zählen die Tage unverändert ab minDateAussen.
+  const minZeitAussen = minDateAussen?.getTime();
+  const { minDate, totalTage, vorlauf } = useMemo(() => {
+    const min = minZeitAussen === undefined ? null : new Date(minZeitAussen);
+    const soll = min && basisplanZeilen ? spanne(basisplanZeilen.flatMap(z => z.soll ? [z.soll] : [])) : undefined;
+    const s = soll && parseDateUniversal(soll.start), e = soll && parseDateUniversal(soll.end);
+    if (!min || !s || !e) return { minDate: min, totalTage: totalTageAussen, vorlauf: 0 };
+    const vor = Math.max(0, tageZwischen(s, min));
+    return { minDate: vor ? new Date(min.getFullYear(), min.getMonth(), min.getDate() - vor) : min, totalTage: Math.max(totalTageAussen, tageZwischen(min, e)) + vor, vorlauf: vor };
+  }, [minZeitAussen, totalTageAussen, basisplanZeilen]);
+  const vorlaufRef = useRef(vorlauf);
+  vorlaufRef.current = vorlauf;
+  const currentTag = currentTagAussen < 0 ? currentTagAussen : currentTagAussen + vorlauf;
+  const nachAussen = useCallback((tag: number) => Math.max(0, Math.min(totalTageAussen, tag - vorlauf)), [totalTageAussen, vorlauf]);
+  const onNadelClick = useCallback((tag: number) => onNadelClickAussen?.(nachAussen(tag)), [onNadelClickAussen, nachAussen]);
+  const onSliderChange = useCallback((tag: number) => onSliderChangeAussen?.(nachAussen(tag)), [onSliderChangeAussen, nachAussen]);
+  const basisNachId = useMemo(() => new Map((basisplanZeilen ?? []).map(z => [z.id, z])), [basisplanZeilen]);
   const bodyRef = useRef<HTMLDivElement>(null);
   // Zeitachse: Tag (ab minDate, mit Nachkommastellen) ↔ Achsen-Einheit (x = Einheit × pxProTag). Ohne Ausblenden identisch;
   // mit Ausblenden haben arbeitsfreie Tage die Breite 0 (eingeklappt). Zoom rechnet in Einheiten und bleibt so unverändert.
@@ -112,7 +139,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     if (b >= 0 && b !== scrollbarBreite) setScrollbarBreite(b);
   });
   const nadelKoerperRef = useRef<SVGGElement>(null);
-  const sortedRef = useRef<{ task: Task; origIdx: number }[]>([]);
+  const sortedRef = useRef<Zeile[]>([]);
   useEffect(() => bindeListenScroll(labelRef.current), []); // gleiche erste Zeile wie in der Liste / im anderen Tab
   // Neue Selektion im Modell: ein Bauteil → verknüpften Task vertikal und horizontal zentrieren; mehrere → nach oben (Sortierung "Aktive")
   useSelektionFokus(selGuids, !!selektionFokus, guids => {
@@ -298,7 +325,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
   // aktuelle Position her, noch bevor gezeichnet wird — so springt die Nadel nie kurz zurück.
   const setzeNadel = useCallback(() => {
     if (!tagRef) return;
-    const t = `translate(${Math.round(achseRef.current.zuEinheit(tagRef.current) * pxRef.current)},0)`;
+    const t = `translate(${Math.round(achseRef.current.zuEinheit(tagRef.current + vorlaufRef.current) * pxRef.current)},0)`;
     nadelKopfRef.current?.setAttribute("transform", t);
     nadelKoerperRef.current?.setAttribute("transform", t);
   }, [tagRef]);
@@ -309,7 +336,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     // sichtbaren Bereich mitführen, sobald die Nadel ihn verlässt (wie das Zentrieren unten, aber ohne React-Rendern je Tag)
     const mitfuehren = () => {
       const el = bodyRef.current; if (!el || scrollLock.current) return;
-      const x = achseRef.current.zuEinheit(tagRef.current) * pxRef.current, rand = el.clientWidth * 0.15;
+      const x = achseRef.current.zuEinheit(tagRef.current + vorlaufRef.current) * pxRef.current, rand = el.clientWidth * 0.15;
       if (x >= el.scrollLeft + rand && x <= el.scrollLeft + el.clientWidth - rand) return;
       el.scrollLeft = Math.max(0, x - el.clientWidth / 2);
       if (headerRef.current) headerRef.current.scrollLeft = el.scrollLeft;
@@ -403,8 +430,8 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     const el = bodyRef.current; if (!el) return;
     const x = e.clientX - el.getBoundingClientRect().left + el.scrollLeft;
     const tag = Math.max(0, Math.min(totalTage, Math.round(achseRef.current.ausEinheit(x / pxRef.current))));
-    onNadelClick?.(tag);
-    onSliderChange?.(tag);
+    onNadelClick(tag);
+    onSliderChange(tag);
   }, [totalTage, onNadelClick, onSliderChange]);
 
   // Nadel-Drag → verschieben + Chart scrollt mit
@@ -415,8 +442,8 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     const onMove = (ev: MouseEvent) => {
       if (!needleDrag.current || !el) return;
       const tag = Math.max(0, Math.min(totalTage, Math.round(achseRef.current.ausEinheit((ev.clientX - el.getBoundingClientRect().left + el.scrollLeft) / pxRef.current))));
-      onNadelClick?.(tag);
-      onSliderChange?.(tag);
+      onNadelClick(tag);
+      onSliderChange(tag);
     };
     const onUp = () => {
       needleDrag.current = false;
@@ -447,7 +474,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
 
   // Collapse-Filter: Kinder eingeklappter Gruppen ausblenden — bei aktiver Suche übersprungen,
   // damit Treffer aus eingeklappten Gruppen trotzdem angezeigt werden
-  const sorted = istSuche ? allSorted : allSorted.filter(({ origIdx }) => {
+  const sichtbar: Zeile[] = istSuche ? allSorted : allSorted.filter(({ origIdx }) => {
     let level = getOutlineLevel(tasks[origIdx]);
     for (let p = origIdx - 1; p >= 0; p--) {
       const pLevel = getOutlineLevel(tasks[p]);
@@ -458,7 +485,25 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     }
     return true;
   });
+  // Entfallene Tasks des Basisplans als eigene Zeilen (origIdx −1, nur Anzeige) — nur in der Gantt-Reihenfolge ohne Suche
+  const entfallen = !istSuche && (taskSort ?? "gantt") === "gantt" ? (basisplanZeilen ?? []).filter(z => z.art === "entfallen" && !(z.gruppen ?? []).some(g => ganttCollapsed.has(g))) : [];
+  const sorted = entfallen.length === 0 ? sichtbar : (() => {
+    const nachId = new Map<string | null, Zeile[]>();
+    for (const z of entfallen) {
+      const zeile: Zeile = { task: { id: `entfallen-${z.id}`, name: z.name, start: "", end: "", typ: "neubau", objektGuids: [], outlineLevel: z.ebene }, origIdx: -1, entfallen: z };
+      const l = nachId.get(z.nach ?? null);
+      if (l) l.push(zeile); else nachId.set(z.nach ?? null, [zeile]);
+    }
+    const ids = new Set(sichtbar.map(z => z.task.id));
+    const ohneAnker = [...nachId].flatMap(([id, l]) => id !== null && !ids.has(id) ? l : []); // z.B. letzte Gruppe eingeklappt → ans Ende
+    return [...(nachId.get(null) ?? []), ...sichtbar.flatMap(z => [z, ...(nachId.get(z.task.id) ?? [])]), ...ohneAnker];
+  })();
+  /** Ablegen beim Ziehen: Zeile → Stelle in tasks (entfallene Zeilen zählen zur nächsten echten) */
+  const zeileZuIndex = (row: number) => { for (let i = row; i < sorted.length; i++) if (sorted[i].origIdx >= 0) return sorted[i].origIdx; return tasks.length; };
   sortedRef.current = sorted;
+  const abwW = basisplanZeilen ? ABW_W : 0;
+  // Mit Basisplan rücken die Balken etwas nach oben und werden niedriger, darunter liegt der graue Soll-Balken
+  const hub = basisplanZeilen ? 3.5 : 0, balkenH = basisplanZeilen ? 15 : ROW_H - 10;
 
   const X = (t: number) => achse.zuEinheit(t) * pxProTag; // Tag → x
   const chartW = Math.max(X(totalTage + 1), 200); // +1: der letzte Tag wird als ganzer Tag gezeichnet
@@ -522,6 +567,19 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
   const dayLines: number[] = [];
   if (showDayLines) { for (const day of allDays) { if (day.w > 0 && day.date.getDate() !== 1 && day.dow !== 1) dayLines.push(day.x); } }
 
+  const sollBalken = (z: BasisplanZeile | undefined, y: number) => {
+    const s = z?.soll && parseDateUniversal(z.soll.start), e = z?.soll && parseDateUniversal(z.soll.end);
+    if (!z?.soll || !s || !e) return null;
+    const x = X(tageZwischen(minDate, s) + tagesAnteil(zeitZuMin(z.soll.startZeit, ARBEITSBEGINN_MIN)));
+    const x2 = X(tageZwischen(minDate, e) + tagesAnteil(zeitZuMin(z.soll.endZeit, ARBEITSENDE_MIN)));
+    return <rect x={x} y={y + ROW_H - 7} width={Math.max(x2 - x, 3)} height={4} rx={1} fill={BASISPLAN_FARBE} style={{ pointerEvents: "none" }} />;
+  };
+  const basisTip = (id: string) => {
+    const z = basisNachId.get(id), s = z?.soll && parseDateUniversal(z.soll.start), e = z?.soll && parseDateUniversal(z.soll.end);
+    if (!z) return "";
+    return s && e ? `\nBasisplan ${fmtDMY(s)} – ${fmtDMY(e)}${z.abw !== null ? ` · Ende ${abwText(z)} Arbeitstage` : ""}` : z.art === "neu" ? "\nNicht im Basisplan (neu)" : "";
+  };
+
   const nadelX = X(currentTag);
   // Beim Abspielen setzt React die Nadel nur einmal (translate 0); die Position schreibt die rAF-Schleife unten direkt ins DOM
   const imperativ = !!laeuft && !!tagRef;
@@ -531,9 +589,10 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     <div style={{ display: "flex", flexDirection: "column", border: "1px solid #d4dce4", background: "#fff", height: containerH, overflow: "hidden", position: "relative" }}>
       {/* HEADER */}
       <div style={{ display: "flex", flexShrink: 0 }}>
-        <div style={{ width: labelW, flexShrink: 0, height: HEAD_H, background: "#f5f7f9", borderBottom: "1px solid #d4dce4", borderRight: "1px solid #d4dce4", display: "flex", alignItems: "center", padding: "0 6px", position: "relative" }}>
+        <div style={{ width: labelW + abwW, flexShrink: 0, height: HEAD_H, background: "#f5f7f9", borderBottom: "1px solid #d4dce4", borderRight: "1px solid #d4dce4", display: "flex", alignItems: "center", padding: "0 6px", position: "relative" }}>
           <span style={{ fontSize: 11, fontWeight: 600, color: "#555" }}>Task</span>
-          <span style={{ marginLeft: "auto", fontSize: 10, color: "#8a9baa", width: 46, boxSizing: "border-box", alignSelf: "stretch", display: "flex", alignItems: "center", justifyContent: "flex-end", borderLeft: "1px solid #e4e8ec", marginRight: scrollbarBreite - 2 }}>{showObjektCount ? "Objekte" : "Dauer"}</span>
+          {basisplanZeilen && <span title="Abweichung zum Basisplan: Ende später (+) oder früher (−), in Arbeitstagen" style={{ marginLeft: "auto", fontSize: 10, color: "#5b6b79", width: ABW_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Abw.</span>}
+          <span style={{ marginLeft: basisplanZeilen ? 0 : "auto", fontSize: 10, color: "#8a9baa", width: 46, boxSizing: "border-box", alignSelf: "stretch", display: "flex", alignItems: "center", justifyContent: "flex-end", borderLeft: "1px solid #e4e8ec", marginRight: scrollbarBreite - 2 }}>{showObjektCount ? "Objekte" : "Dauer"}</span>
           <div onMouseDown={startResize} style={{ position: "absolute", top: 0, right: -3, width: 6, height: "100%", cursor: "col-resize", zIndex: 5 }} />
         </div>
         <div ref={headerRef} style={{ flex: 1, height: HEAD_H, overflow: "hidden", background: "#f5f7f9", borderBottom: "1px solid #d4dce4" }}>
@@ -554,7 +613,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
 
       {/* BODY */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-        <div ref={labelRef} style={{ width: labelW, flexShrink: 0, overflowY: "auto", overflowX: "hidden", borderRight: "1px solid #d4dce4", position: "relative" }}
+        <div ref={labelRef} style={{ width: labelW + abwW, flexShrink: 0, overflowY: "auto", overflowX: "hidden", borderRight: "1px solid #d4dce4", position: "relative" }}
           onScroll={() => { const l = labelRef.current, b = bodyRef.current; if (l && b) b.scrollTop = l.scrollTop; }}
           onDragOver={e => {
             if (dragIdx === null) return;
@@ -563,7 +622,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
             if (!rect) return;
             const y = e.clientY - rect.top + (labelRef.current?.scrollTop ?? 0);
             const rowIdx = Math.min(sorted.length, Math.max(0, Math.round(y / ROW_H)));
-            const origI = rowIdx < sorted.length ? sorted[rowIdx].origIdx : tasks.length;
+            const origI = zeileZuIndex(rowIdx);
             setDropIdx(origI);
           }}
           onDrop={e => {
@@ -572,7 +631,15 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
             setDragIdx(null); setDropIdx(null);
           }}>
           <div style={{ height: bodyH }}>
-            {sorted.map(({ task: t, origIdx }, i) => {
+            {sorted.map(({ task: t, origIdx, entfallen: weg }, i) => {
+              if (weg) return (
+                <div key={t.id} title={`${t.name}\nIm Basisplan, im aktuellen Plan entfallen`}
+                  style={{ height: ROW_H, display: "flex", alignItems: "center", padding: "0 4px", borderBottom: "1px solid #eef1f4", background: i % 2 === 0 ? "#fafbfc" : "#fff", color: "#5b6b79", fontSize: 12 }}>
+                  <span style={{ width: (getOutlineLevel(t) - 1) * 12 + 17, flexShrink: 1, minWidth: 0 }} />
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</span>
+                  <span style={{ flexShrink: 0, fontSize: 11 }}>entfallen</span>
+                </div>
+              );
               const sd = parseDateUniversal(t.start), ed = parseDateUniversal(t.end);
               const dauer = t.meilenstein ? "◆" : sd && ed ? fmtDauer(dauerTage(t, kalender), zeiteinheit) : "1d";
               const isSel = selectedIds.includes(t.id);
@@ -708,6 +775,10 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                       );
                       })()}
                     </span>
+                    {basisplanZeilen && (() => {
+                      const z = basisNachId.get(t.id);
+                      return <span title={z ? `${t.name}${basisTip(t.id)}` : undefined} style={{ flexShrink: 0, width: ABW_W, boxSizing: "border-box", paddingRight: 4, textAlign: "right", fontSize: 11, fontWeight: 600, color: z ? abwFarbe(z) : undefined }}>{z ? abwText(z) : ""}</span>;
+                    })()}
                     {/* Spalte Objekte/Tage — feine Trennlinie über die ganze Zeilenhöhe wie in der Liste */}
                     <span style={{ flexShrink: 0, fontSize: 11, color: "#8a9baa", width: 46, boxSizing: "border-box", alignSelf: "stretch",
                       display: "flex", alignItems: "center", justifyContent: "flex-end", borderLeft: "1px solid #e4e8ec", paddingLeft: 4 }}>{
@@ -733,7 +804,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
             if (!rect) return;
             const y = e.clientY - rect.top + (bodyRef.current?.scrollTop ?? 0);
             const rowIdx = Math.min(sorted.length, Math.max(0, Math.round(y / ROW_H)));
-            const origI = rowIdx < sorted.length ? sorted[rowIdx].origIdx : tasks.length;
+            const origI = zeileZuIndex(rowIdx);
             setDropIdx(origI);
           }}
           onDrop={e => {
@@ -753,7 +824,14 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
             {/* Tages-Trennlinien */}
             {dayLines.map((x, i) => <line key={`dl${i}`} x1={x} y1={0} x2={x} y2={bodyH} stroke="#f0f2f4" strokeWidth={0.3} />)}
 
-            {sorted.map(({ task: t, origIdx }, i) => {
+            {sorted.map(({ task: t, origIdx, entfallen: weg }, i) => {
+              if (weg) return (
+                <g key={t.id}>
+                  <title>{`${t.name}\nIm Basisplan, im aktuellen Plan entfallen`}</title>
+                  <line x1={0} y1={(i + 1) * ROW_H} x2={chartW} y2={(i + 1) * ROW_H} stroke="#eef1f4" strokeWidth={0.5} />
+                  {sollBalken(weg, i * ROW_H)}
+                </g>
+              );
               const isGrp = t.isGroup || istGruppe(tasks, origIdx);
               const gDaten = isGrp ? gruppenDaten(tasks, origIdx, kalender) : null;
               const effStart = isGrp && gDaten ? gDaten.start : t.start;
@@ -769,7 +847,8 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
               const dauerZahl = sd && ed ? (isGrp ? arbeitstageZwischen(effStart, effEnd, kalender) : dauerTage(t, kalender)) : 1;
               const dauer = fmtDauer(dauerZahl, zeiteinheit);
               const zusatzS = isGrp ? "" : fmtZeitZusatz(sMin, "start", zeiteinheit), zusatzE = isGrp ? "" : fmtZeitZusatz(eMin, "ende", zeiteinheit);
-              const tip = sd && ed ? `${t.name}\n${fmtDMY(sd)}${zusatzS} – ${fmtDMY(ed)}${zusatzE} · ${dauer} Arbeitszeit (Start und Ende zählen mit, Wochenenden/Feiertage/Ferien nicht)` : t.name;
+              const tip = sd && ed ? `${t.name}\n${fmtDMY(sd)}${zusatzS} – ${fmtDMY(ed)}${zusatzE} · ${dauer} Arbeitszeit (Start und Ende zählen mit, Wochenenden/Feiertage/Ferien nicht)${basisTip(t.id)}` : t.name;
+              const mitte = y + ROW_H / 2 - hub; // Balkenmitte
               const bX = X(sT), bW = Math.max(X(eT) - bX, 3);
               const isSel = selectedIds.includes(t.id), hasSel = selGuids?.size ? t.objektGuids.some(g => selGuids!.has(g)) : false;
               const isEditing = editingTaskId === t.id || calEdit?.taskId === t.id;
@@ -781,7 +860,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
 
               if (isGrp) {
                 // Gruppe: Klammer nach unten (MSP-Stil), dünner + mit Lücke für die Tage-Beschriftung
-                const bracketY = y + ROW_H / 2 - 1.5;
+                const bracketY = mitte - 1.5;
                 const bracketH = 4;
                 const tickH = 3;
                 const zeigeDauerText = !!sd && bW > 40;
@@ -793,6 +872,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                     <title>{tip}</title>
                     <rect x={0} y={y} width={chartW} height={ROW_H} fill={isSel ? "#e8f0fe" : "transparent"} />
                     <line x1={0} y1={y + ROW_H} x2={chartW} y2={y + ROW_H} stroke="#eef1f4" strokeWidth={0.5} />
+                    {sollBalken(basisNachId.get(t.id), y)}
                     {sd && <>
                       {textGapHalb > 0 ? (<>
                         <rect x={bX} y={bracketY} width={Math.max(0, barMidX - textGapHalb - bX)} height={bracketH} rx={1} fill="#555" opacity={0.8} />
@@ -803,21 +883,22 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                       <polygon points={`${bX},${bracketY + bracketH} ${bX + tickH},${bracketY + bracketH} ${bX},${bracketY + bracketH + tickH}`} fill="#555" />
                       <polygon points={`${bX + bW},${bracketY + bracketH} ${bX + bW - tickH},${bracketY + bracketH} ${bX + bW},${bracketY + bracketH + tickH}`} fill="#555" />
                     </>}
-                    {showDates && <text x={bX - 3} y={y + ROW_H / 2 + 4} fontSize={11} fill="#888" textAnchor="end">{fmtDatum(sd!, longDates)}</text>}
-                    {zeigeDauerText && <text x={barMidX} y={y + ROW_H / 2 + 4} fontSize={11} fill="#555" fontWeight={600} textAnchor="middle" style={{ pointerEvents: "none" }}>{durText}</text>}
-                    {showDates && <text x={bX + bW + 3} y={y + ROW_H / 2 + 4} fontSize={11} fill="#888">{fmtDatum(ed!, longDates)}</text>}
+                    {showDates && <text x={bX - 3} y={mitte + 4} fontSize={11} fill="#888" textAnchor="end">{fmtDatum(sd!, longDates)}</text>}
+                    {zeigeDauerText && <text x={barMidX} y={mitte + 4} fontSize={11} fill="#555" fontWeight={600} textAnchor="middle" style={{ pointerEvents: "none" }}>{durText}</text>}
+                    {showDates && <text x={bX + bW + 3} y={mitte + 4} fontSize={11} fill="#888">{fmtDatum(ed!, longDates)}</text>}
                   </g>
                 );
               }
 
               // Meilenstein: Raute am Zeitpunkt (Dauer 0), nur verschiebbar
               if (t.meilenstein && sd) {
-                const mx = bX, my = y + ROW_H / 2, r = 7;
+                const mx = bX, my = mitte, r = 7;
                 return (
                   <g key={t.id}>
                     <title>{`${t.name}\nMeilenstein ${fmtDMY(sd)}${zusatzS}`}</title>
                     <rect x={0} y={y} width={chartW} height={ROW_H} fill={isEditing ? "#FFF8E1" : isSel ? "#e8f0fe" : hasSel ? "#f0f0f0" : "transparent"} />
                     <line x1={0} y1={y + ROW_H} x2={chartW} y2={y + ROW_H} stroke="#eef1f4" strokeWidth={0.5} />
+                    {sollBalken(basisNachId.get(t.id), y)}
                     <polygon points={`${mx},${my - r} ${mx + r},${my} ${mx},${my + r} ${mx - r},${my}`} fill={isEditing ? "#FF9800" : "#333"}
                       stroke={isSel ? "#2d7dbd" : "none"} strokeWidth={1.5} style={editable ? { cursor: "move" } : undefined}
                       onClick={e => { e.stopPropagation(); if (!editable) melden(`row-${t.id}`, e.clientX, e.clientY); }}
@@ -834,7 +915,8 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                 <g key={t.id}>
                   <rect x={0} y={y} width={chartW} height={ROW_H} fill={isEditing ? "#FFF8E1" : isSel ? "#e8f0fe" : hasSel ? "#f0f0f0" : "transparent"} />
                   <line x1={0} y1={y + ROW_H} x2={chartW} y2={y + ROW_H} stroke="#eef1f4" strokeWidth={0.5} />
-                  {showDates && <text x={bX - 3} y={y + ROW_H / 2 + 4} fontSize={11} fill={dateColor} textAnchor="end"
+                  {sollBalken(basisNachId.get(t.id), y)}
+                  {showDates && <text x={bX - 3} y={mitte + 4} fontSize={11} fill={dateColor} textAnchor="end"
                     style={{ cursor: editable ? "pointer" : "default" }}
                     onClick={editable ? (e) => { e.stopPropagation(); setEditingTaskId(t.id); const r = (e.target as SVGElement).getBoundingClientRect(); setCalEdit({ taskId: t.id, field: "start", value: fmtDMY(sd!), x: r.left, y: r.bottom }); } : (e) => melden(`row-${t.id}`, e.clientX, e.clientY)}
                   >{fmtDatum(sd!, longDates)}{zusatzS}</text>}
@@ -856,23 +938,23 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                       onMouseDown: editable && ed ? (e: React.MouseEvent) => startBarDrag(e, t.id, "move", t) : undefined,
                     };
                     return (<>
-                      {stuecke.length > 1 && <line x1={stuecke[0].x + stuecke[0].w} y1={y + ROW_H / 2} x2={stuecke[stuecke.length - 1].x} y2={y + ROW_H / 2}
+                      {stuecke.length > 1 && <line x1={stuecke[0].x + stuecke[0].w} y1={mitte} x2={stuecke[stuecke.length - 1].x} y2={mitte}
                         stroke={barFill} strokeWidth={2} opacity={0.4} style={{ pointerEvents: "none" }} />}
                       {stuecke.map((st, k) => (
-                        <rect key={k} x={st.x} y={y + 5} width={st.w} height={ROW_H - 10} rx={3}
+                        <rect key={k} x={st.x} y={mitte - balkenH / 2} width={st.w} height={balkenH} rx={3}
                           fill={barFill} opacity={isEditing ? 1 : isSel ? 1 : 0.85}
                           stroke={barStroke} strokeWidth={barStrokeW} {...rektHandler} />
                       ))}
                     </>);
                   })()}
-                  {sd && bW > 28 && <text x={bX + bW / 2} y={y + ROW_H / 2 + 4} fontSize={12} fill="#333" fontWeight={600} textAnchor="middle" style={{ pointerEvents: "none" }}>{dauer}</text>}
-                  {showDates && <text x={bX + bW + 3} y={y + ROW_H / 2 + 4} fontSize={11} fill={dateColor}
+                  {sd && bW > 28 && <text x={bX + bW / 2} y={mitte + 4} fontSize={12} fill="#333" fontWeight={600} textAnchor="middle" style={{ pointerEvents: "none" }}>{dauer}</text>}
+                  {showDates && <text x={bX + bW + 3} y={mitte + 4} fontSize={11} fill={dateColor}
                     style={{ cursor: editable ? "pointer" : "default" }}
                     onClick={editable ? (e) => { e.stopPropagation(); setEditingTaskId(t.id); const r = (e.target as SVGElement).getBoundingClientRect(); setCalEdit({ taskId: t.id, field: "end", value: fmtDMY(ed!), x: r.left, y: r.bottom }); } : (e) => melden(`row-${t.id}`, e.clientX, e.clientY)}
                   >{fmtDatum(ed!, longDates)}{zusatzE}</text>}
                   {editable && sd && ed && bW > 8 && (<>
-                    <rect x={bX} y={y + 3} width={handleW} height={ROW_H - 6} rx={1} fill="rgba(255,255,255,.3)" style={{ cursor: "ew-resize" }} onMouseDown={e => startBarDrag(e, t.id, "start", t)} />
-                    <rect x={bX + bW - handleW} y={y + 3} width={handleW} height={ROW_H - 6} rx={1} fill="rgba(255,255,255,.3)" style={{ cursor: "ew-resize" }} onMouseDown={e => startBarDrag(e, t.id, "end", t)} />
+                    <rect x={bX} y={mitte - balkenH / 2 - 2} width={handleW} height={balkenH + 4} rx={1} fill="rgba(255,255,255,.3)" style={{ cursor: "ew-resize" }} onMouseDown={e => startBarDrag(e, t.id, "start", t)} />
+                    <rect x={bX + bW - handleW} y={mitte - balkenH / 2 - 2} width={handleW} height={balkenH + 4} rx={1} fill="rgba(255,255,255,.3)" style={{ cursor: "ew-resize" }} onMouseDown={e => startBarDrag(e, t.id, "end", t)} />
                   </>)}
                 </g>
               );

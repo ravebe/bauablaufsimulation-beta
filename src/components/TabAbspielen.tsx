@@ -13,6 +13,7 @@ import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
+import { useBasisplanAnzeige } from "../hooks/useBasisplanAnzeige";
 
 interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim: SimProjekt | null; aktivesModellId: string | null; taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer"; sharedNadelTag?: React.MutableRefObject<number>; onIfcExport?: () => void;
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
@@ -33,6 +34,9 @@ function tagVonDatum(s: string, min: Date): number {
 
 export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
+  const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
+  // ohne die entfallenen Tasks: hier stehen nur Tasks, die sich abspielen lassen
+  const basisplanVorhanden = useMemo(() => basisplanZeilen?.filter(z => z.art !== "entfallen"), [basisplanZeilen]);
   const kalender = aktiveSim?.kalender ?? LEERER_KALENDER;
   const [sekProTag, setSekProTag] = useState(0.5);
   const [farbModusAktiv, setFarbModusAktiv] = useState(false);
@@ -575,7 +579,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
               label: freieTageAus ? "Wochenende, Ferien und Feiertage einblenden" : "Wochenende, Ferien und Feiertage ausblenden",
               title: "Arbeitsfreie Tage (graue Bänder) im Gantt einklappen bzw. wieder anzeigen",
               onClick: () => setFreieTageAus(!freieTageAus),
-            }] : []),
+            }, ...basisplanMenue] : []),
           ] }] : []),
           ...(exportEintraege(aktiveSim, onIfcExport).length > 0 ? [{ titel: "Export", eintraege: exportEintraege(aktiveSim, onIfcExport) }] : []),
         ]} />
@@ -584,6 +588,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
       {ganttOffen ? (
           <GanttChart
             freieTageAusblenden={freieTageAus}
+            basisplanZeilen={basisplanVorhanden}
             projectId={projectId}
             zeiteinheit={aktiveSim?.zeiteinheit}
             tasks={tasks}

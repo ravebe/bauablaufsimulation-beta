@@ -16,6 +16,7 @@ import TabKalkulation from "./components/TabKalkulation";
 import TabRessourcen from "./components/TabRessourcen";
 import TabAvor from "./components/TabAvor";
 import TabKosten from "./components/TabKosten";
+import TabBasisplan from "./components/TabBasisplan";
 import ZugriffskontrollManager from "./components/ZugriffskontrollManager";
 import KalenderManager from "./components/KalenderManager";
 import IfcExportDialog from "./components/IfcExportDialog";
@@ -28,9 +29,14 @@ import { setzeArbeitszeit } from "./components/zeitHelpers";
 import { effektiveArbeitszeit } from "./components/stammdatenHelpers";
 import "./App.css";
 
-export type Tab = "projekte" | "bauteile" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten";
-export type TabGruppe = "haupt" | "erweitert";
-const HAUPT_TABS: Tab[] = ["projekte", "bauteile", "abspielen"];
+export type Tab = "projekte" | "bauteile" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "basisplan";
+export type TabGruppe = "haupt" | "erweitert" | "sollist";
+/** Seiten der Tab-Leiste von links nach rechts — die Pfeile am Rand blättern um eine Seite */
+const TAB_SEITEN: { gruppe: TabGruppe; tabs: Tab[]; titel: string }[] = [
+  { gruppe: "haupt", tabs: ["projekte", "bauteile", "abspielen"], titel: "Projekte / Bauteile / Abspielen anzeigen" },
+  { gruppe: "erweitert", tabs: ["ressourcen", "kalkulation", "avor", "kosten"], titel: "Ressourcen / Kalkulation / AVOR / Kosten anzeigen" },
+  { gruppe: "sollist", tabs: ["basisplan"], titel: "Basisplan anzeigen" },
+];
 
 
 export default function App() {
@@ -44,8 +50,7 @@ export default function App() {
   if (!geoeffneteTabs.has(aktTab)) setGeoeffneteTabs(new Set(geoeffneteTabs).add(aktTab)); // beim Rendern angepasst (kein Effekt nötig)
   const geoeffnet = (t: Tab) => aktTab === t || geoeffneteTabs.has(t);
   const [tabGruppe, setTabGruppe] = useState<TabGruppe>("haupt");
-  const lastHauptTab = useRef<Tab>("projekte");
-  const lastErweitertTab = useRef<Tab>("ressourcen");
+  const letzterTab = useRef<Record<TabGruppe, Tab>>({ haupt: "projekte", erweitert: "ressourcen", sollist: "basisplan" });
   // «Zur Kranplanung» (Tab AVOR → Hinweis Kran fehlt): zu Tab Ressourcen, dort Kräne & Personal aufklappen und hinscrollen
   const [kranplanungSignal, setKranplanungSignal] = useState(0);
   const zuKranplanung = () => { setTabGruppe("erweitert"); setAktTab("ressourcen"); setKranplanungSignal(n => n + 1); };
@@ -56,8 +61,8 @@ export default function App() {
   const [bauablaufSignal, setBauablaufSignal] = useState(0);
   const zuBauablauf = () => { setTabGruppe("erweitert"); setAktTab("ressourcen"); setBauablaufSignal(n => n + 1); };
   useEffect(() => {
-    if (HAUPT_TABS.includes(aktTab)) lastHauptTab.current = aktTab;
-    else lastErweitertTab.current = aktTab;
+    const seite = TAB_SEITEN.find(s => s.tabs.includes(aktTab));
+    if (seite) letzterTab.current[seite.gruppe] = aktTab;
   }, [aktTab]);
   const [sims, setSims] = useState<SimProjekt[]>([]);
   const [aktivId, setAktivId] = useState<string | null>(null);
@@ -148,19 +153,18 @@ export default function App() {
     } catch { /* vom TC-Host evtl. nicht erlaubt */ }
   }
 
-  const tabToggleButton = (
-    <button className="tc-tab-toggle" title={tabGruppe === "haupt" ? "Kalkulation / Ressourcen / Kosten anzeigen" : "Projekte / Bauteile / Abspielen anzeigen"}
-      onClick={() => {
-        const neueGruppe: TabGruppe = tabGruppe === "haupt" ? "erweitert" : "haupt";
-        setTabGruppe(neueGruppe);
-        setAktTab(neueGruppe === "haupt" ? lastHauptTab.current : lastErweitertTab.current);
-      }}>
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" width="14" height="14"
-        style={{ display: "inline-block", transform: `rotate(${tabGruppe === "haupt" ? -90 : 90}deg)`, transition: "transform .15s" }}>
-        <path d="M4 6l4 4 4-4"/>
-      </svg>
-    </button>
-  );
+  /** Pfeil am Rand der Tab-Leiste: eine Seite zurück (−1) oder weiter (1); null am ersten bzw. letzten Rand */
+  const tabToggleButton = (richtung: -1 | 1) => {
+    const ziel = TAB_SEITEN[TAB_SEITEN.findIndex(s => s.gruppe === tabGruppe) + richtung];
+    return ziel ? (
+      <button className="tc-tab-toggle" title={ziel.titel} onClick={() => { setTabGruppe(ziel.gruppe); setAktTab(letzterTab.current[ziel.gruppe]); }}>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" width="14" height="14"
+          style={{ display: "inline-block", transform: `rotate(${richtung === 1 ? -90 : 90}deg)` }}>
+          <path d="M4 6l4 4 4-4"/>
+        </svg>
+      </button>
+    ) : null;
+  };
 
   return (
     <div ref={appRef} className="tc-app" onClick={() => { setHeaderDropdown(false); setSortDropdown(false); setOptionsDropdown(false); }}>
@@ -171,7 +175,7 @@ export default function App() {
             <div className="tc-header-org-title" style={{ cursor: aktiveSim ? "pointer" : undefined }}
               title={aktiveSim ? "Klicken: aus der Simulation entfernte Bauteile erneut ausblenden" : undefined}
               onClick={aktiveSim ? (e => { e.stopPropagation(); darstellungAuffrischen(); }) : undefined}>
-              <span className="tc-logo">{tabGruppe === "erweitert" ? "5D" : "4D"}</span> Simulationen
+              <span className="tc-logo">{tabGruppe === "haupt" ? "4D" : "5D"}</span> Simulationen
               {IST_DEV && <span title="Dev-App: eigener Speicher, die Simulationen der normalen App bleiben unverändert"
                 style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700, background: "#e8730c", color: "#fff" }}>DEV</span>}
             </div>
@@ -327,7 +331,7 @@ export default function App() {
 
       {/* Tabs */}
       <div className="tc-tabs">
-        {tabGruppe === "erweitert" && tabToggleButton}
+        {tabToggleButton(-1)}
         {tabGruppe === "haupt" ? (<>
           <button
             className={`tc-tab ${aktTab === "projekte" ? "active" : ""}`}
@@ -358,7 +362,7 @@ export default function App() {
             </svg>
             <span>Abspielen</span>
           </button>
-        </>) : (<>
+        </>) : tabGruppe === "erweitert" ? (<>
           <button
             className={`tc-tab ${aktTab === "ressourcen" ? "active" : ""}`}
             onClick={() => setAktTab("ressourcen")}
@@ -398,8 +402,18 @@ export default function App() {
             </svg>
             <span>Kosten</span>
           </button>
-        </>)}
-        {tabGruppe === "haupt" && tabToggleButton}
+        </>) : (
+          <button
+            className={`tc-tab ${aktTab === "basisplan" ? "active" : ""}`}
+            onClick={() => setAktTab("basisplan")}
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" width="16" height="16">
+              <path d="M2 4h8M2 7h8M6 10.5h8M6 13.5h8"/>
+            </svg>
+            <span>Basisplan</span>
+          </button>
+        )}
+        {tabToggleButton(1)}
       </div>
 
       {/* Tab Content */}
@@ -477,6 +491,11 @@ export default function App() {
         <div className="tc-tab-pane" style={{ display: aktTab === "kosten" ? "block" : "none" }}>
           {geoeffnet("kosten") && <FehlerGrenze bereich="Tab Kosten">
             <TabKosten sim={aktiveSim} projectId={projectId} api={api} sharedNadelTag={sharedNadelTag} />
+          </FehlerGrenze>}
+        </div>
+        <div className="tc-tab-pane" style={{ display: aktTab === "basisplan" ? "block" : "none" }}>
+          {geoeffnet("basisplan") && <FehlerGrenze bereich="Tab Basisplan">
+            <TabBasisplan key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} benutzer={userName} />
           </FehlerGrenze>}
         </div>
       </div>

@@ -172,6 +172,22 @@ export interface SimProjekt {
   ablaufRegeln?: AblaufRegel[];
   /** Wie Etappen, Geschosse, Platten usw. in diesem Modell heissen (begriffe.ts) — fehlt = Standard */
   begriffe?: Begriffe;
+  /** Eingefrorener Vergleichsstand (Tab Basisplan, basisplan.ts) — fehlt = keiner festgelegt */
+  basisplan?: Basisplan;
+}
+
+/** Basisplan (Soll): Kopie der Termine, Mengen und des Ertragsverlaufs beim Festlegen; danach nie verändert, nur ersetzt oder gelöscht. */
+export interface Basisplan {
+  name: string;
+  am: string; // ISO-Zeitstempel
+  von?: string; // Benutzername
+  tasks: Record<string, BasisplanTask>; // Schlüssel = Task.id, ohne Gruppen
+  verlauf: { tag: string; ertragKum: number; kostenKum: number }[]; // ertragsoptik beim Festlegen
+}
+export interface BasisplanTask {
+  name: string; pos: number; gruppe?: string; // Name, Stelle und Gruppe — um entfallene Tasks noch zeigen zu können
+  start: string; end: string; startZeit?: string; endZeit?: string;
+  mengen?: Record<string, number>;
 }
 
 /** Begriffe je Projekt, aus denen die App Etappen, Geschosse und Bauteile erkennt (begriffe.ts). Fehlt ein Feld, gilt der Standard. */
