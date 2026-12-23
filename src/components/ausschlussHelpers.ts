@@ -72,8 +72,10 @@ export function mitAusschlussTask(sim: Pick<SimProjekt, "tasks" | "ausgeschlosse
   return [...sim.tasks, { id: "__ausgeschlossen__", name: "", start: "", end: "", typ: "neubau", objektGuids: sim.ausgeschlossen.map(a => a.guid) }];
 }
 
-/** Nach einem Modell-Versionswechsel (Runtime-IDs ändern sich): Ausschlüsse mit derselben Zuordnung umstellen */
-export function ausschluesseUmstellen(ausgeschlossen: Ausschluss[] | undefined, mapping: Map<string, string>): Ausschluss[] | undefined {
-  if (!ausgeschlossen || mapping.size === 0) return ausgeschlossen;
-  return ausgeschlossen.map(a => (mapping.has(a.guid) ? { ...a, guid: mapping.get(a.guid)! } : a));
+/** Nach einem Modell-Versionswechsel (Runtime-IDs ändern sich): Ausschlüsse mit derselben Zuordnung umstellen. Was es nicht mehr gibt
+ *  (fehlend), fällt weg — die alte ID könnte in der neuen Version ein anderes Bauteil ausblenden. */
+export function ausschluesseUmstellen(ausgeschlossen: Ausschluss[] | undefined, mapping: Map<string, string>, fehlend: { guid: string }[] = []): Ausschluss[] | undefined {
+  if (!ausgeschlossen || (mapping.size === 0 && fehlend.length === 0)) return ausgeschlossen;
+  const weg = new Set(fehlend.map(f => f.guid));
+  return ausgeschlossen.filter(a => !weg.has(a.guid)).map(a => (mapping.has(a.guid) ? { ...a, guid: mapping.get(a.guid)! } : a));
 }

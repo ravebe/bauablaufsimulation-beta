@@ -11,15 +11,18 @@ import type { TcVersion } from "../hooks/tcDateien";
 import { useClickOutside } from "../hooks/useClickOutside";
 import Schwebend from "./Schwebend";
 
+/** Bisherige und neue Version als Text, z.B. "V3" und "V4" */
+export interface VersionsWechsel { altLabel: string; neuLabel: string }
+
 interface Props {
   api: ApiInstance | null;
   modell: SimModell;
   darfBearbeiten: boolean;
   beschaeftigt: boolean;
-  onWechseln: (zielVersionId: string) => void;
+  onWechseln: (zielVersionId: string, bezeichnung: VersionsWechsel) => void;
   onReparieren: (quelleVersionId: string) => void;
   /** Klick auf das Aktualisieren-Kästchen (nur wenn die aktive nicht die neueste Version ist) */
-  onAktualisieren: (neuesteVersionId: string) => void;
+  onAktualisieren: (neuesteVersionId: string, bezeichnung: VersionsWechsel) => void;
   /** Ändert sich der Wert (neue Revision im Viewer erkannt), wird die Versionsliste neu geladen */
   neuLadenBei?: string;
 }
@@ -72,6 +75,7 @@ export default function ModellVersionen({ api, modell, darfBearbeiten, beschaeft
   const aktiv = versionen && aktivIdx >= 0 ? versionen[aktivIdx] : null;
   // ohne gepinnte Version wird die neueste geladen — auch dann die Nummer zeigen
   const badge = aktiv ? `V${nummer(aktiv, aktivIdx)}` : !modell.versionId && anzahl > 0 ? `V${nummer(versionen![0], 0)}` : "Version";
+  const bezeichnung = (v: TcVersion, i: number): VersionsWechsel => ({ altLabel: badge === "Version" ? "bisherige Version" : badge, neuLabel: `V${nummer(v, i)}` });
   const istNeueste = aktivIdx === 0 || !modell.versionId;
   const farbe = istNeueste ? { color: "#2d7dbd", borderColor: "#b9d3ea" } : { color: "#b8860b", borderColor: "#e8c66b" };
   const kaestchen = { height: 22, fontSize: 11, fontWeight: 600, display: "inline-flex", alignItems: "center", justifyContent: "center", ...farbe } as const;
@@ -89,7 +93,7 @@ export default function ModellVersionen({ api, modell, darfBearbeiten, beschaeft
         <button className="tc-btn-secondary" style={{ ...kaestchen, padding: 0, width: 44 }}
           disabled={beschaeftigt}
           title={`Auf die neueste Version V${nummer(versionen[0], 0)} aktualisieren`}
-          onClick={() => { setOffen(false); onAktualisieren(versionen[0].versionId); }}>
+          onClick={() => { setOffen(false); onAktualisieren(versionen[0].versionId, bezeichnung(versionen[0], 0)); }}>
           ⟳
         </button>
       )}
@@ -132,7 +136,7 @@ export default function ModellVersionen({ api, modell, darfBearbeiten, beschaeft
                 title={klickbar ? (reparatur ? "Zuordnungen stammen aus dieser Version" : "Simulation auf diese Version umstellen") : undefined}
                 onClick={() => {
                   setOffen(false); setReparatur(false);
-                  if (reparatur) onReparieren(v.versionId); else onWechseln(v.versionId);
+                  if (reparatur) onReparieren(v.versionId); else onWechseln(v.versionId, bezeichnung(v, i));
                 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, color: istAktiv ? "#2d7dbd" : "var(--tc-text)", minWidth: 26 }}>v{nummer(v, i)}</span>
                 <span style={{ flex: 1, minWidth: 0, fontSize: 10, color: "var(--tc-text-2)" }}>

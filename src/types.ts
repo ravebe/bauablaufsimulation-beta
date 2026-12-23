@@ -148,6 +148,7 @@ export interface SimProjekt {
   kalender?: Kalender; // Arbeitstage-Kalender (Feiertage) dieses Projekts
   stammdaten?: Stammdaten; // Leistungswerte/Personal/CHF für die Kalkulation, siehe stammdatenHelpers.ts
   mengenBerechnetSignatur?: string; // Signatur der Stammdaten (Formeln/Ausschlussfilter) zum Zeitpunkt des letzten "Mengen aus Bauteilen berechnen" — siehe mengenRelevanteSignatur() in stammdatenHelpers.ts; weicht sie vom aktuellen Stand ab, sind die Mengen veraltet
+  mengenModellStand?: Record<string, string>; // modelId → Modellversion, aus der die Mengen stammen ("" = nicht gepinnt); weicht sie von modelle[].versionId ab, sind die Mengen veraltet — siehe modelleMitAltenMengen() in mengenBerechnung.ts
   kraene?: Kran[]; // Kran-Stammdaten, Verfügbarkeit und Personal je Unternehmer, siehe kranHelpers.ts / KranPersonalEditor.tsx (Tab Ressourcen)
   unternehmerPersonal?: UnternehmerPersonal[]; // Personal je Unternehmer über alle Kräne (Grenze bzw. wie Leistungsposition), siehe ablaufKern.ts
   zeitraster?: Zeitraster; // globaler Monat/Woche-Umschalter für Kran-Auswertungen, fehlt = "monat"

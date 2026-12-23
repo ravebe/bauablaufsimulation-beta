@@ -10,6 +10,13 @@ export function clearEchteBauteileCache() {
   Object.keys(echteBauteileCache).forEach(k => delete echteBauteileCache[k]);
 }
 
+/** Nach dem Wechsel einer Modellversion: alles vergessen, was je Runtime-ID gemerkt ist — dieselbe ID kann nun ein anderes Bauteil sein */
+export function clearModellCaches(mid: string) {
+  clearEchteBauteileCache();
+  klassenCache.delete(mid);
+  delete modellTypCache[mid];
+}
+
 /** Bauteil-GUIDs (Format "modelId:::runtimeId") in die vom Viewer erwarteten Batches je Modell
  *  gruppieren — gemeinsame Grundlage für alle "Auge"-Buttons (ganzer Task oder einzelnes Bauteil). */
 export function guidsZuBatch(guids: string[]): { modelId: string; objectRuntimeIds: number[] }[] {
@@ -22,6 +29,19 @@ export function guidsZuBatch(guids: string[]): { modelId: string; objectRuntimeI
   return [...byModel.entries()].map(([modelId, rIds]) => ({ modelId, objectRuntimeIds: [...rIds] }));
 }
 
+/** Bauteile im Viewer markieren und die Kamera darauf fahren, ohne etwas auszublenden */
+export async function markiereImModell(api: ApiInstance, batch: { modelId: string; objectRuntimeIds: number[] }[]): Promise<void> {
+  const viewer = api.viewer as unknown as {
+    setSelection: (sel: { modelObjectIds: { modelId: string; objectRuntimeIds: number[] }[] }, mode: string) => Promise<void>;
+    setCamera: (z: unknown, o?: unknown) => Promise<void>;
+  };
+  let fehler: unknown = null;
+  try { await viewer.setSelection({ modelObjectIds: batch }, "set"); } catch (e) { fehler = e; console.warn("[markiereImModell] Markieren fehlgeschlagen:", e); }
+  // Auswahl vergrössern: scheitert das, bleibt die Markierung bestehen
+  try { await viewer.setCamera({ modelObjectIds: batch }, { animationTime: 300 }); } catch (e) { console.warn("[markiereImModell] Auswahl vergrössern fehlgeschlagen:", e); }
+  if (fehler) throw fehler;
+}
+
 /** Blendet alle Objekte in allen geladenen Modellen aus und zeigt/markiert danach nur `batch` — für
  *  die "Auge"-Buttons in Tab Kalkulation (ganzer Task oder ein einzelnes Bauteil in der aufklappbaren
  *  Liste). isolateEntities allein reichte nicht (blendete nichts sichtbar ein, vermutlich weil die
@@ -31,14 +51,8 @@ export function guidsZuBatch(guids: string[]): { modelId: string; objectRuntimeI
 export async function zeigeBauteileImModell(api: ApiInstance, batch: { modelId: string; objectRuntimeIds: number[] }[]): Promise<void> {
   // 1. Markieren zuerst und unabhängig vom Freistellen — es soll auch dann klappen, wenn das Auslesen/Ausblenden
   //    aller Modellobjekte fehlschlägt oder bei grossen Modellen lange dauert
-  const viewerSetSelection = api.viewer as unknown as {
-    setSelection: (sel: { modelObjectIds: { modelId: string; objectRuntimeIds: number[] }[] }, mode: string) => Promise<void>;
-  };
   let fehler: unknown = null;
-  try { await viewerSetSelection.setSelection({ modelObjectIds: batch }, "set"); } catch (e) { fehler = e; console.warn("[zeigeBauteileImModell] Markieren fehlgeschlagen:", e); }
-  // Auswahl vergrössern: Kamera auf die markierten Bauteile fahren (scheitert das, bleibt die Markierung bestehen)
-  try { await (api.viewer as unknown as { setCamera: (z: unknown, o?: unknown) => Promise<void> }).setCamera({ modelObjectIds: batch }, { animationTime: 300 }); }
-  catch (e) { console.warn("[zeigeBauteileImModell] Auswahl vergrössern fehlgeschlagen:", e); }
+  try { await markiereImModell(api, batch); } catch (e) { fehler = e; }
   // 2. Freistellen: alles andere ausblenden, nur der Batch bleibt sichtbar
   try {
     const modelle = await api.viewer.getModels();
@@ -215,8 +229,8 @@ export function istBauteilKlasse(klasse: string | undefined | null): boolean {
   return !KEINE_BAUTEIL_KLASSEN.has(klasseNorm(klasse));
 }
 
-// IFC-Klasse je Objekt — einmal je Modell und Sitzung geladen (Modell ändert sich nicht; neue Version = neue
-// Runtime-IDs, dann wird neu geladen). null = Objekt liefert keine Eigenschaften (Datei-/Gruppenknoten).
+// IFC-Klasse je Objekt — einmal je Modell und Sitzung geladen (nach einem Versionswechsel vergessen,
+// siehe clearModellCaches). null = Objekt liefert keine Eigenschaften (Datei-/Gruppenknoten).
 const klassenCache = new Map<string, Map<number, string | null>>();
 
 export async function ladeObjektKlassen(api: ApiInstance, mid: string, rIds: number[]): Promise<Map<number, string | null>> {
@@ -252,24 +266,28 @@ export async function getEchteBauteile(api: ApiInstance, simId: string, mid: str
   if (echteBauteileCache[key]) return echteBauteileCache[key];
   const allIds = await getModellObjekte(api, mid);
   if (allIds.length === 0) { echteBauteileCache[key] = []; return []; }
-  const istTekla = await detectIstTekla(api, mid, allIds);
-  let echte: number[];
-  if (!istTekla) {
-    const klassen = await ladeObjektKlassen(api, mid, allIds);
+  const echte = await nurEchteBauteile(api, mid, allIds, allIds, verknuepft);
+  echteBauteileCache[key] = echte;
+  return echte;
+}
+
+/** Aus kandidaten die physischen Bauteile (Regeln oben); allIds = alle Objekte des Modells, für die Erkennung des Modelltyps */
+export async function nurEchteBauteile(api: ApiInstance, mid: string, kandidaten: number[], allIds: number[], verknuepft: Set<string> = new Set()): Promise<number[]> {
+  if (kandidaten.length === 0) return [];
+  if (!await detectIstTekla(api, mid, allIds)) {
+    const klassen = await ladeObjektKlassen(api, mid, kandidaten);
     const weg = new Map<string, number>();
-    echte = allIds.filter(id => {
+    const echte = kandidaten.filter(id => {
       const k = klassen.get(id);
       const ok = k !== null && istBauteilKlasse(k) && (!istBehaelterKlasse(k) || verknuepft.has(`${mid}:::${id}`));
       if (!ok) { const n = k === null ? "(ohne Eigenschaften)" : (k || "?"); weg.set(n, (weg.get(n) ?? 0) + 1); }
       return ok;
     });
-    console.log(`[Bauteile] Modell ${mid}: ${allIds.length} Objekte, davon ${echte.length} Bauteile — nicht gezählt:`,
+    console.log(`[Bauteile] Modell ${mid}: ${kandidaten.length} Objekte, davon ${echte.length} Bauteile — nicht gezählt:`,
       Object.fromEntries([...weg].sort((a, b) => b[1] - a[1])));
-  } else {
-    echte = await filterEchteBauteile(api, mid, allIds);
+    return echte;
   }
-  echteBauteileCache[key] = echte;
-  return echte;
+  return filterEchteBauteile(api, mid, kandidaten);
 }
 
 /** IFC-Klasse aus dem Cache (für Anzeige), falls schon geladen */

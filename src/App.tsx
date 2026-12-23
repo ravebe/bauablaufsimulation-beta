@@ -114,6 +114,9 @@ export default function App() {
   // Aus der Simulation entfernte Bauteile im Modell ausgeblendet halten (Tab Bauteile → "Aus Simulation entfernt")
   // Klick auf den Titel / die aktive Simulationskarte → nochmals ausblenden (Modell beim Start nicht fertig geladen)
   const [ausblendenAuffrischen, setAusblendenAuffrischen] = useState(0);
+  // Viewer zeigt nach einem Modellwechsel eine andere Version: ausgeschlossene Bauteile neu ausblenden, Bauteile neu zählen
+  const [modellStand, setModellStand] = useState(0);
+  const modellGeladen = () => { setModellStand(n => n + 1); setAusblendenAuffrischen(n => n + 1); };
   const darstellungAuffrischen = () => setAusblendenAuffrischen(n => n + 1);
   useAusgeschlosseneAusblenden(api, aktiveSim, geladeneModelle, ausblendenAuffrischen);
   // Nur Sims anzeigen die nicht "none" sind
@@ -429,6 +432,7 @@ export default function App() {
               aktivId={aktivId}
               setAktivId={setAktivId}
               onAktiveAuffrischen={darstellungAuffrischen}
+              onModellGeladen={modellGeladen}
               geladeneModelle={geladeneModelle}
               userId={userId}
               sichtbar={aktTab === "projekte"}
@@ -442,6 +446,7 @@ export default function App() {
           <FehlerGrenze bereich="Tab Bauteile">
             <TabBauteile
               api={api}
+              modellStand={modellStand}
               projectId={projectId}
               aktiveSim={aktiveSim}
               updateSim={updateSim}

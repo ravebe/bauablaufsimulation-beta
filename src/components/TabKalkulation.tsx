@@ -10,7 +10,7 @@ import type { Gewerk, Rate, Stammdaten } from "./stammdatenHelpers";
 import { kuerzelVorschlag } from "./bauteilkatalogHelpers";
 import { StatTile, CategoryBarChart, CockpitAbschnitt, useEingeklappt, FARBEN } from "./cockpitCharts";
 import { ladeObjektAttribute, guidsZuBatch, zeigeBauteileImModell } from "./modelHelpers";
-import { berechneAlleMengen } from "./mengenBerechnung";
+import { berechneAlleMengen, mengenStandJetzt, modelleMitAltenMengen } from "./mengenBerechnung";
 import { dauerTage } from "./zeitHelpers";
 import { fmtZahl, fmtZahlMitVorzeichen, ZahlFeld } from "./zahlFormat";
 import { berechneMenge, mengeStatus } from "./formelHelpers";
@@ -238,7 +238,12 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   const nummern = berechneNummern(sim.tasks);
   // true, sobald sich Formeln/Ausschlussfilter in Tab Ressourcen seit dem letzten Lauf von
   // "Mengen aus Bauteilen berechnen" geändert haben — siehe mengenRelevanteSignatur().
-  const mengenVeraltet = sim.mengenBerechnetSignatur !== undefined && sim.mengenBerechnetSignatur !== mengenRelevanteSignatur(stammdaten);
+  const formelnGeaendert = sim.mengenBerechnetSignatur !== undefined && sim.mengenBerechnetSignatur !== mengenRelevanteSignatur(stammdaten);
+  // … oder wenn ein Modell gewechselt wurde, ohne die Mengen zu übernehmen (ModellwechselDialog.tsx)
+  const alteModelle = modelleMitAltenMengen(sim);
+  const mengenVeraltet = formelnGeaendert || alteModelle.length > 0;
+  const veraltetGrund = [formelnGeaendert && "Formeln/Ausschlussfilter in Tab Ressourcen wurden seit der letzten Berechnung geändert",
+    alteModelle.length > 0 && `Die Mengen stammen aus einer anderen Version von ${alteModelle.join(", ")}`].filter(Boolean).join(". ");
 
   function taskAendern(taskId: string, patch: Partial<Task>) {
     updateSim({ ...sim!, tasks: sim!.tasks.map(t => t.id === taskId ? { ...t, ...patch } : t) });
@@ -362,7 +367,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     setMengenLaeuft(true);
     setMengenErgebnis(null);
     const erg = await berechneAlleMengen(api, sim, stammdaten);
-    updateSim({ ...sim, tasks: erg.tasks, mengenBerechnetSignatur: mengenRelevanteSignatur(stammdaten) });
+    updateSim({ ...sim, tasks: erg.tasks, mengenBerechnetSignatur: mengenRelevanteSignatur(stammdaten), mengenModellStand: mengenStandJetzt(sim) });
     setMengenLaeuft(false);
     setMengenStufe(erg.stufe);
     setMengenErgebnis(erg.text);
@@ -904,7 +909,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
               </span>
             )}
             {!readOnly && api && mengenVeraltet && (
-              <span title="Formeln/Ausschlussfilter in Tab Ressourcen wurden seit der letzten Berechnung geändert — Mengen sind veraltet (⋮ → Mengen aus Bauteilen berechnen)"
+              <span title={`${veraltetGrund} — Mengen sind veraltet (⋮ → Mengen aus Bauteilen berechnen)`}
                 style={{ fontSize: 11, color: "#d9622b" }}>⚠</span>
             )}
             <PunkteMenu title="Zuordnen, Mengen berechnen, Export, Import" abschnitte={[

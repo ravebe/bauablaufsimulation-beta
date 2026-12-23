@@ -30,7 +30,7 @@ import { preisFraglich } from "./vorbereiten";
 import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
 import { unbekannteWerte } from "./gruppieren";
 import BegriffeEditor from "./BegriffeEditor";
-import { berechneAlleMengen } from "./mengenBerechnung";
+import { berechneAlleMengen, mengenStandJetzt } from "./mengenBerechnung";
 import type { MeldungStufe } from "./mengenBerechnung";
 import Schwebend from "./Schwebend";
 import ImportFortschritt from "./ImportFortschritt";
@@ -535,7 +535,7 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
     setMengenMeldung(null);
     try {
       const erg = await berechneAlleMengen(api, sim, stammdaten);
-      updateSim({ ...sim, tasks: erg.tasks, mengenBerechnetSignatur: mengenRelevanteSignatur(stammdaten) });
+      updateSim({ ...sim, tasks: erg.tasks, mengenBerechnetSignatur: mengenRelevanteSignatur(stammdaten), mengenModellStand: mengenStandJetzt(sim) });
       setMengenMeldung({ text: erg.text, stufe: erg.stufe });
     } finally { setMengenLaeuft(false); }
   }

@@ -62,4 +62,7 @@ describe("Hilfen", () => {
   it("Versionswechsel stellt Ausschlüsse um", () => {
     expect(ausschluesseUmstellen([{ guid: M(1), taskId: "t" }], new Map([[M(1), M(7)]]))).toEqual([{ guid: M(7), taskId: "t" }]);
   });
+  it("Versionswechsel: entferntes Bauteil, das es nicht mehr gibt, fällt weg", () => {
+    expect(ausschluesseUmstellen([{ guid: M(1) }, { guid: M(2) }], new Map([[M(2), M(1)]]), [{ guid: M(1) }])).toEqual([{ guid: M(1) }]);
+  });
 });

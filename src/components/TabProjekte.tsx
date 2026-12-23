@@ -10,6 +10,9 @@ import AutoVerknuepfung from "./AutoVerknuepfung";
 import AttributTaskErzeugung from "./AttributTaskErzeugung";
 import SimKebabMenu from "./SimKebabMenu";
 import ModellVersionen from "./ModellVersionen";
+import type { VersionsWechsel } from "./ModellVersionen";
+import ModellwechselDialog from "./ModellwechselDialog";
+import { useModellwechsel } from "../hooks/useModellwechsel";
 import { stelleVersionUm, wendeUmstellungAn } from "./modellVersionHelpers";
 import { mitAusschlussTask, ausschluesseUmstellen } from "./ausschlussHelpers";
 import { gleicheGanttAb } from "./ganttAbgleich";
@@ -33,6 +36,8 @@ interface Props {
   setSims: React.Dispatch<React.SetStateAction<SimProjekt[]>>;
   aktivId: string | null;
   setAktivId: (id: string) => void;
+  /** Viewer zeigt nach einem Modellwechsel (oder dessen Rückgängig) eine andere Version */
+  onModellGeladen?: () => void;
   /** Klick auf die Karte der aktiven Simulation → entfernte Bauteile erneut ausblenden */
   onAktiveAuffrischen?: () => void;
   geladeneModelle: { id: string; name: string }[];
@@ -41,7 +46,7 @@ interface Props {
   sichtbar?: boolean;
 }
 
-export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAktivId, onAktiveAuffrischen, userId, sichtbar = true, onKalender, onIfcExport, onVerlauf }: Props) {
+export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAktivId, onAktiveAuffrischen, userId, sichtbar = true, onKalender, onIfcExport, onVerlauf, onModellGeladen }: Props) {
   const [aufgeklappt, setAufgeklappt] = useState<string | null>(aktivId);
   // Sim-ID, deren Verknüpfungs-Aktion (Auto-Verknüpfung / Attribut-Tasks) nach Klick auf den Umschalter
   // eingeblendet ist — Klick ausserhalb oder Tab-Wechsel blendet sie wieder aus (Komponente bleibt gemountet,
@@ -93,8 +98,8 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
   } | null>(null);
   // modelId → in TC verfügbare, aber noch nicht geladene Versions-ID (neue Revision abgelegt)
   const [neueVersionen, setNeueVersionen] = useState<Record<string, string>>({});
-  const [updateDialog, setUpdateDialog] = useState<{ simId: string; modellId: string; modellName: string; neueVersionId: string } | null>(null);
-  const [versionWechselLaeuft, setVersionWechselLaeuft] = useState(false);
+  const [updateDialog, setUpdateDialog] = useState<{ simId: string; modellId: string; modellName: string; neueVersionId: string; bezeichnung: VersionsWechsel } | null>(null);
+  const [reparaturLaeuft, setReparaturLaeuft] = useState(false);
   const [importAngebot, setImportAngebot] = useState<{ simId: string; modell: SimModell } | null>(null);
   // Immer aktueller Stand für das Polling-Interval unten — verhindert, dass dessen Closure einen
   // veralteten sims-Stand aus dem Render beim Effekt-Setup festhält (Intervall wird bewusst NICHT
@@ -138,39 +143,40 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
 
   async function modellAktualisieren() {
     if (!updateDialog) return;
-    const { simId, modellId, neueVersionId } = updateDialog;
+    const { simId, modellId, neueVersionId, bezeichnung } = updateDialog;
     setUpdateDialog(null);
-    await versionWechseln(simId, modellId, neueVersionId);
+    await modellwechsel.starten({ simId, modellId, zielVersionId: neueVersionId, ...bezeichnung });
   }
 
-  /** Simulation auf eine andere Modellversion umstellen und die Bauteil-Zuordnungen über die IFC-GUIDs
-   *  mitnehmen (Runtime-IDs ändern sich je Version). Reparatur (quelleVersionId gesetzt): Zuordnungen
-   *  stammen aus quelleVersionId, die Simulation bleibt auf ihrer aktiven Version. */
-  async function versionWechseln(simId: string, modellId: string, zielVersionId: string, quelleVersionId?: string) {
+  // Wechsel der Modellversion: rechnen, Bericht zeigen, übernehmen (ModellwechselDialog.tsx)
+  const modellwechsel = useModellwechsel({
+    api, sims, setSims, onModellGeladen, sichtbareSimIds: [aktivId, aufgeklappt],
+    melden: (simId, typ, text) => setModellMsg({ simId, typ, text }),
+    onUebernommen: z => setNeueVersionen(prev => { const next = { ...prev }; delete next[z.modellId]; return next; }),
+  });
+
+  /** Reparatur nach einem früheren Wechsel ohne Übertragung: die Zuordnungen stammen aus quelleVersionId, die Simulation bleibt auf
+   *  ihrer aktiven Version. Nicht gefundene Bauteile bleiben hier stehen, damit man es mit einer anderen Version nochmals versuchen kann. */
+  async function zuordnungenReparieren(simId: string, modellId: string, quelleVersionId: string) {
     const sim = simsRef.current.find(s => s.id === simId);
-    const modell = sim?.modelle.find(m => m.id === modellId);
-    if (!api || !sim || !modell) return;
-    const reparatur = quelleVersionId !== undefined;
-    const quelle = reparatur ? quelleVersionId : modell.versionId;
-    setVersionWechselLaeuft(true);
-    const status = (text: string) => setModellMsg({ simId, typ: "ok", text: `⟳ ${text}` });
+    const zielVersionId = sim?.modelle.find(m => m.id === modellId)?.versionId;
+    if (!api || !sim || !zielVersionId) return;
+    setReparaturLaeuft(true);
     try {
-      const u = await stelleVersionUm(api, modellId, quelle, zielVersionId, mitAusschlussTask(sim), status);
+      const u = await stelleVersionUm(api, modellId, quelleVersionId, zielVersionId, mitAusschlussTask(sim), text => setModellMsg({ simId, typ: "ok", text: `⟳ ${text}` }));
       setSims(prev => prev.map(s => s.id === simId ? {
         ...s,
         tasks: wendeUmstellungAn(s.tasks, u.mapping),
         ausgeschlossen: ausschluesseUmstellen(s.ausgeschlossen, u.mapping),
-        modelle: s.modelle.map(m => m.id === modellId ? { ...m, versionId: zielVersionId } : m),
       } : s));
-      setNeueVersionen(prev => { const next = { ...prev }; delete next[modellId]; return next; });
-      setModellMsg({ simId, typ: "ok", text: `${reparatur ? "Zuordnungen repariert" : "Version gewechselt"} — ${u.umgestellt} Bauteil-Zuordnung(en) übertragen`
+      setModellMsg({ simId, typ: "ok", text: `Zuordnungen repariert — ${u.umgestellt} Bauteil-Zuordnung(en) übertragen`
         + (u.nichtGefunden ? `, ${u.nichtGefunden} in dieser Version nicht vorhanden (unverändert gelassen)` : "") });
     } catch (e) {
-      // Viewer wieder auf die (unveränderte) gepinnte Version zurück
-      try { await api.viewer.toggleModelVersion({ id: modellId, versionId: modell.versionId }, true, false); } catch { /* ignore */ }
-      setModellMsg({ simId, typ: "err", text: `${reparatur ? "Reparatur" : "Versionswechsel"} fehlgeschlagen: ${e instanceof Error ? e.message : String(e)} — die Simulation ist unverändert.` });
+      // Viewer wieder auf die gepinnte Version zurück
+      try { await api.viewer.toggleModelVersion({ id: modellId, versionId: zielVersionId }, true, false); } catch { /* ignore */ }
+      setModellMsg({ simId, typ: "err", text: `Reparatur fehlgeschlagen: ${e instanceof Error ? e.message : String(e)} — die Simulation ist unverändert.` });
     } finally {
-      setVersionWechselLaeuft(false);
+      setReparaturLaeuft(false);
     }
   }
 
@@ -369,6 +375,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
       modelle: kopierDialog.modelle ? structuredClone(orig.modelle) : [],
       kalender: kopierDialog.kalender && orig.kalender ? structuredClone(orig.kalender) : undefined,
       stammdaten: kopierDialog.stammdaten && orig.stammdaten ? structuredClone(orig.stammdaten) : undefined,
+      mengenModellStand: kopierDialog.tasks && kopierDialog.kalkulation && kopierDialog.mengenWerte && kopierDialog.modelle ? orig.mengenModellStand : undefined,
       kraene: kopierDialog.kraene && orig.kraene ? structuredClone(orig.kraene) : undefined,
       zeitraster: kopierDialog.kraene ? orig.zeitraster : undefined,
       basisplan: kopierDialog.tasks && kopierDialog.basisplan && orig.basisplan ? structuredClone(orig.basisplan) : undefined,
@@ -696,11 +703,11 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                           <div className="modell-name" title={m.pfad?.length ? `${m.pfad.join(" › ")} › ${m.name}` : m.name}>{m.name}</div>
                         </div>
                         {/* neueVersion (aus dem 60-s-Abgleich mit dem Viewer) lädt die Versionsliste neu */}
-                        <ModellVersionen api={api} modell={m} darfBearbeiten={darfBearbeiten} beschaeftigt={versionWechselLaeuft}
+                        <ModellVersionen api={api} modell={m} darfBearbeiten={darfBearbeiten} beschaeftigt={reparaturLaeuft || !!modellwechsel.wechsel}
                           neuLadenBei={neueVersion}
-                          onAktualisieren={ziel => setUpdateDialog({ simId: sim.id, modellId: m.id, modellName: m.name, neueVersionId: ziel })}
-                          onWechseln={ziel => versionWechseln(sim.id, m.id, ziel)}
-                          onReparieren={quelle => m.versionId && versionWechseln(sim.id, m.id, m.versionId, quelle)} />
+                          onAktualisieren={(ziel, bezeichnung) => setUpdateDialog({ simId: sim.id, modellId: m.id, modellName: m.name, neueVersionId: ziel, bezeichnung })}
+                          onWechseln={(ziel, bezeichnung) => modellwechsel.starten({ simId: sim.id, modellId: m.id, zielVersionId: ziel, ...bezeichnung })}
+                          onReparieren={quelle => zuordnungenReparieren(sim.id, m.id, quelle)} />
                       </div>
                       );
                     })}
@@ -822,6 +829,9 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
         ) : null;
       })()}
 
+      {modellwechsel.wechsel && <ModellwechselDialog w={modellwechsel.wechsel} onAbbrechen={modellwechsel.abbrechen} onNochmals={modellwechsel.nochmals}
+        onWeiter={modellwechsel.weiter} onUebernehmen={modellwechsel.uebernehmen} onZeigen={modellwechsel.zeigen} />}
+
       {updateDialog && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center" }}
           onClick={() => setUpdateDialog(null)}>
@@ -834,9 +844,8 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
             <div style={{ padding: "16px 18px" }}>
               <div style={{ fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5, marginBottom: 16 }}>
                 Für <strong>{updateDialog.modellName}</strong> wurde in Trimble Connect eine neue Revision abgelegt.
-                Beim Aktualisieren wird diese neue Version geladen und die bestehenden Bauteil-Zuordnungen der Tasks
-                werden über die IFC-GUIDs auf die neue Version übertragen. Bauteile, die es in der neuen Version nicht
-                mehr gibt, bleiben unverändert und werden gemeldet.
+                Die App lädt sie, findet die Bauteile der Tasks über die IFC-GUIDs wieder und zeigt zuerst einen Bericht:
+                neue und entfallene Bauteile, geänderte Mengen und Kosten. Erst mit «Übernehmen» ändert sich die Simulation.
               </div>
               <div style={{ display: "flex", gap: 6 }}>
                 <button className="tc-btn-primary" style={{ flex: 1 }} onClick={modellAktualisieren}>Fortfahren</button>

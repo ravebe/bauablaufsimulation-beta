@@ -418,6 +418,22 @@ export async function batchConvertToObjectIds(
   return result;
 }
 
+/** Wie batchConvertToObjectIds, für alle Objekte eines Modells: grosse Pakete, nur abgelehnte einzeln in kleinen */
+export async function alleIfcGuids(api: ApiInstance, modelId: string, ids: number[]): Promise<Map<number, string>> {
+  const BATCH = 500;
+  const result = new Map<number, string>();
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const slice = ids.slice(i, i + BATCH);
+    try {
+      const guids = await mitTimeout(api.viewer.convertToObjectIds(modelId, slice), VIEWER_TIMEOUT_MS, "IFC-GUIDs");
+      slice.forEach((id, j) => { if (guids?.[j]) result.set(id, guids[j]); });
+    } catch {
+      for (const [id, g] of await batchConvertToObjectIds(api, modelId, slice)) result.set(id, g);
+    }
+  }
+  return result;
+}
+
 /** IFC-GUIDs → Runtime-IDs im aktuell geladenen Modell (Umkehrung von batchConvertToObjectIds) */
 export async function batchConvertToRuntimeIds(
   api: ApiInstance,
