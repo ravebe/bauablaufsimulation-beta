@@ -16,6 +16,9 @@ export type { OptimierReihenfolge } from "./auslastungOptimierenKran";
 
 const zpText = (p: Zeitpunkt) => `${p.datum} ${minZuZeit(p.min)}`;
 
+/** Beginnt der Task noch dort, wo ihn «Auslastung optimieren» hingesetzt hat? */
+export const startAusOptimierung = (t: Task): boolean => !!t.optimierung && zpText(startZeitpunkt(t)) === t.optimierung.start;
+
 /** Ausgangslage fürs Optimieren: automatisch ergänzte Vorgänger eines früheren Optimierens (Task.optimierung) entfernt und, solange
  *  der Start seither unverändert ist, der Start von vor dem Optimieren — so hängt das Ergebnis nicht davon ab, wie oft schon
  *  optimiert wurde. */
