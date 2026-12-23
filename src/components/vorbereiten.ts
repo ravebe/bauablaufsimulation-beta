@@ -236,6 +236,18 @@ const ohneFundamente = (r: AblaufRegel, fund: string[], ebene: number, platten: 
   r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0 && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p))
     ? { ...r, nach: [{ feld: "kuerzel", werte: fund, nicht: true }] } : r;
 
+const KRANAUSSPARUNG = ["Kranaussparung", "Kranöffnung"];
+
+/** Regel «Kranaussparung nach dem Kranabbau»: die Decken in den Aussparungen der Kräne erst schliessen, wenn keine Arbeit mehr einen Kran
+ *  braucht — null, wenn es sie schon gibt oder keine Aussparungen vorkommen. Zwei Kalendertage für den Abbau sind eine Annahme. */
+export function kranaussparungRegel(sim: SimProjekt, tasks: Task[]): AblaufRegel | null {
+  if ((sim.ablaufRegeln ?? []).some(r => r.aktiv && r.nachKran)) return null;
+  const echte = echteTasks(tasks).filter(t => !bleibtStehen(t));
+  const werte = KRANAUSSPARUNG.filter(w => echte.some(t => t.name.toLowerCase().includes(w.toLowerCase())));
+  return werte.length ? { id: `regel-${crypto.randomUUID()}`, name: "Kranaussparung nach dem Kranabbau", aktiv: true,
+    vor: [], nach: [{ feld: "name", werte }], bezug: "ueberall", wartetage: 2, nachKran: true } : null;
+}
+
 // === Alles zusammen ===
 
 export interface VorbereitenOptionen {
@@ -255,6 +267,7 @@ export interface VorbereitenOptionen {
   baubeginn?: string;
   geschossRegel: boolean;
   fundamentRegel?: boolean;
+  kranaussparungRegel?: boolean;
   /** automatische Vorgänger (Auto-Vorgänger, Optimieren) verwerfen und Vorgänger von Hand entfernen, die einer Regel widersprechen */
   altVorgaenger: boolean;
 }
@@ -293,6 +306,7 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
     const r = fundamentRegel(neu, neu.tasks, ebenen);
     if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []).map(x => ohneFundamente(x, r.vor[0].werte, ebenen, plattenKuerzel(neu.tasks, stammdaten))), r] };
   }
+  if (o.kranaussparungRegel) { const r = kranaussparungRegel(neu, neu.tasks); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };
   const rechnen = () => regelnAnwenden(neu.tasks, neu.ablaufRegeln ?? [], stammdaten, bauablaufReihenfolge(neu), neu.kalender ?? LEERER_KALENDER);
   let r = rechnen();

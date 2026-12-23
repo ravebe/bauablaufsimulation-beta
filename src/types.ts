@@ -192,6 +192,9 @@ export interface AblaufRegel {
   /** nur "darunter": wartet B sonst auf nichts und hat seine Gruppe darüber (z.B. Etappe «Rampe») auf keinem tieferen Geschoss ein A,
    *  gelten die A des nächsttieferen Geschosses aus allen Gruppen — sonst begänne B am ersten Tag */
   sonstAlle?: boolean;
+  /** «Erst fertig» = alle Arbeiten, die einen Kran brauchen (vor bleibt leer) — für Decken in Kranaussparungen, die erst nach dem Kranabbau
+   *  geschlossen werden. Diese Tasks sind Nachzügler: keine Regel lässt andere auf sie warten. */
+  nachKran?: boolean;
 }
 
 // TC API Typen

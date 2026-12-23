@@ -3,10 +3,10 @@ import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten, Rate } from "./stammdatenHelpers";
 import { berechneMenge, formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
-import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, fundamentRegel, vorbereiten } from "./vorbereiten";
+import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, fundamentRegel, kranaussparungRegel, vorbereiten } from "./vorbereiten";
 import { optimiereAuslastung, terminSignatur } from "./auslastungOptimieren";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
-import { simRegelnAnwenden, ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
+import { simRegelnAnwenden, regelnAnwenden, ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
 import { istSammelgruppe, werteSortieren } from "./gruppieren";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 
@@ -153,6 +153,40 @@ describe("Bauablauf vorbereiten", () => {
     expect(v(nach, "frost")).toEqual(["fEt. 1"]);
     expect(vorbereiten(nach.sim, { ...o, gruppen: [], loeschen: [], fundamentRegel: true }).sim.ablaufRegeln).toEqual(nach.sim.ablaufRegeln);
     expect(fundamentRegel(sim(), vorbereiten(sim(), o).sim.tasks, 2)).toBeNull(); // nur ein Geschoss mit Fundamenten
+  });
+
+  it("Kranaussparung: Decken erst nach allen Arbeiten mit Kran, niemand wartet auf sie", () => {
+    const s = sim();
+    s.tasks = [...s.tasks, task("kUG", "Geschossdecke_99 _ UG_Et. Kranaussparung", "DB", { beton: 5 }), task("kEG", "Geschossdecke_00 _ EG_Et. Kranaussparung", "DB", { beton: 5 }),
+      task("rampe", "Wand_00 _ EG_Et. Rampe", "WB", { beton: 5 }), task("dorn", "Dorn_00 _ EG_X", undefined, undefined, { objektGuids: ["z"] })];
+    const o = { gruppen: ["name:3", "name:2"], sammel: ["X"], festeDauer: true, mengen: ["schalung|FU|einheit"], kraene: true, unbenutzteKraene: false, loeschen: ["asd"], kuerzelErsatz: {}, geschossRegel: true, altVorgaenger: true, kranaussparungRegel: true };
+    const e = vorbereiten(s, o), v = (x: SimProjekt, id: string) => vorgaengerListe(x.tasks.find(t => t.id === id)!);
+    expect(e.zirkel).toBe(0);
+    expect(e.ohneHalt).toEqual([]);
+    expect(v(e.sim, "kUG").map(x => [x.id, x.lagDays]).sort()).toEqual([["dEGEt. 1", 2], ["dEGEt. 2", 2], ["rampe", 2]]); // nur die letzten Arbeiten
+    expect(v(e.sim, "kEG").map(x => x.id)).toContain("kUG");
+    for (const id of ["rampe", "dorn", "wEGEt. 1"]) expect(v(e.sim, id).map(x => x.id)).not.toContain("kUG");
+    expect(kranaussparungRegel(e.sim, e.sim.tasks)).toBeNull();
+    expect(kranaussparungRegel(sim(), flach())).toBeNull(); // keine Aussparung im Projekt
+    expect(parseBauablaufJson(regelnAlsJson(e.sim.ablaufRegeln!)).regeln.at(-1)).toMatchObject({ nachKran: true, wartetage: 2, vor: [] });
+    // in jeder Reihenfolge am Schluss, und nach dem Optimieren bleiben die Regeln unverändert
+    for (const r of ["gruppen", "kritischerPfad", "startdatum", "gantt"] as const) {
+      const opt = optimiereAuslastung(e.sim.tasks, stammdaten, LEERER_KALENDER, "stunden", kraene, r, false, { gruppen: bauablaufReihenfolge(e.sim) });
+      const k = opt.find(t => t.id === "kUG")!, letzte = opt.filter(t => t.bauteilKuerzel && !t.id.startsWith("k")).map(t => t.end).sort().at(-1)!;
+      expect(k.start > letzte).toBe(true);
+      expect(opt.find(t => t.id === "kEG")!.start >= k.end).toBe(true);
+      const nach = simRegelnAnwenden({ ...e.sim, tasks: opt });
+      expect(terminSignatur(nach.tasks)).toBe(terminSignatur(opt));
+    }
+  });
+
+  it("Kranaussparung: Regel nachträglich — alter automatischer Vorgänger auf die Aussparung ergibt keinen Zirkelbezug", () => {
+    const ts = [task("k", "Decke Kranaussparung", "DB", { beton: 5 }), task("w", "Wand", "WB", { beton: 5 }, { predecessorId: "k", lagDays: 0, optimierung: { vorgaenger: ["k"] } as Task["optimierung"] })];
+    const e = regelnAnwenden(ts, [kranaussparungRegel({ ...sim(), ablaufRegeln: [] }, ts)!], stammdaten);
+    expect(e.zirkel).toBe(0);
+    expect(e.tasks.map(t => vorgaengerListe(t).map(v => v.id))).toEqual([["w"], []]);
+    const r = regel("dämmung", ["DÄMH"], ["DB"], 1);
+    expect([...regelnAnwenden(ts, [{ ...r, bezug: "ueberall" }, { ...r, id: "x", nach: r.vor, bezug: "ueberall" }], stammdaten).ohneTreffer]).toEqual([["dämmung", "vor"], ["x", "beide"]]);
   });
 
   it("Sammelgruppe über viele Etappen: alle Vorgänger bleiben, Regeln nach dem Optimieren unverändert", () => {
