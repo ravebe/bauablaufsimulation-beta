@@ -11,6 +11,7 @@ import type { ApiInstance } from "../hooks/useApi";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { LEERE_STAMMDATEN, ertragUndLohnJeGewerk } from "./stammdatenHelpers";
 import { ertragsoptik } from "./avorHelpers";
+import { BASISPLAN_FARBE, verlaufAufGemeinsamerAchse } from "./basisplan";
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
 import { StatTile, CategoryBarChart, TimeSeriesChart, CockpitAbschnitt, useEingeklappt, FARBEN } from "./cockpitCharts";
 import PlausiHinweis from "./PlausiHinweis";
@@ -66,7 +67,8 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
   const lohnansatz = stammdaten.umsatzChfProMannstunde ?? 80;
 
   const gewerkeMitWerten = stammdaten.gewerke.filter(g => { const s = jeGewerk.get(g.key); return s && (s.ertrag > 0 || s.lohnkosten > 0); });
-  const ertrag = ertragsoptik(sim.tasks, stammdaten, kalender);
+  // Mit Basisplan liegen beide Verläufe auf derselben Tagesachse (beginnt oder endet das Soll ausserhalb, reicht sie weiter)
+  const { aktuell: ertrag, basis: ertragBasis } = verlaufAufGemeinsamerAchse(ertragsoptik(sim.tasks, stammdaten, kalender), sim.basisplan?.verlauf ?? []);
 
   // Gruppierte Liste unten — wie Tab Ressourcen: jede Kategorie mit Titel + Summen, darunter JEDES dort konfigurierte
   // Kürzel, auch wenn (noch) keine Menge erfasst ist. Ein Kürzel mit Raten in mehreren Gewerken (z.B. "WB" in Schalung
@@ -89,6 +91,8 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
   const vorProjektstart = ertrag.length > 0 && heuteIso < ertrag[0].tag;
   const heuteIdx = heuteIdxRoh >= 0 ? heuteIdxRoh : (vorProjektstart ? -1 : ertrag.length - 1);
   const ertragHeute = heuteIdx >= 0 ? ertrag[heuteIdx].ertragKum : 0;
+  const ertragBasisGesamt = ertragBasis.length ? ertragBasis[ertragBasis.length - 1].ertragKum : null;
+  const vorsprungHeute = heuteIdx >= 0 && ertragBasis.length ? ertragHeute - ertragBasis[heuteIdx].ertragKum : null;
   const lohnHeute = heuteIdx >= 0 ? ertrag[heuteIdx].kostenKum : 0;
 
   const allStarts = sim.tasks.map(t => parseDateUniversal(t.start)).filter((d): d is Date => !!d);
@@ -128,7 +132,7 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
   return (
     <div style={{ padding: 14, fontSize: 12 }}>
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <StatTile label="Ertrag" title={"Summe über alle Tasks und Gewerke: Menge × Einheitspreis (CHF/Einh. aus Tab Ressourcen)."} wert={`${fmtChf(gesamt.ertrag)} CHF`} sub="Menge × Einheitspreis" />
+        <StatTile label="Ertrag" title={"Summe über alle Tasks und Gewerke: Menge × Einheitspreis (CHF/Einh. aus Tab Ressourcen)."} wert={`${fmtChf(gesamt.ertrag)} CHF`} sub={ertragBasisGesamt !== null ? `Basisplan ${fmtChf(ertragBasisGesamt)} CHF` : "Menge × Einheitspreis"} />
         <StatTile label="Lohnkosten" title={"Summe über alle Tasks und Gewerke: Personenstunden (Menge × Leistungswert) × Umsatz CHF/Mannstunde aus Tab Ressourcen."} wert={`${fmtChf(gesamt.lohnkosten)} CHF`} sub={`Personenstunden × ${fmtChf(lohnansatz)} CHF/h`} />
         <StatTile label="Marge" title={"Ertrag minus Lohnkosten über das ganze Projekt, in Prozent vom Ertrag."} wert={`${fmtChf(marge)} CHF`} sub={`${fmtZahlFix2(margeProzent)} % vom Ertrag`} status={marge >= 0 ? "good" : "critical"} />
         <StatTile label="Stand heute" title={"Marge der bis heute (laut Gantt) ausgeführten Arbeiten: kumulierter Ertrag minus kumulierte Lohnkosten bis zum heutigen Tag."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
@@ -162,7 +166,13 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
               { key: "ertrag", label: "Ertrag (kumuliert)", color: FARBEN.kategorial[0], werte: ertrag.map(e => e.ertragKum) },
               { key: "lohn", label: "Lohnkosten (kumuliert)", color: FARBEN.kategorial[1], werte: ertrag.map(e => e.kostenKum) },
               { key: "marge", label: "Marge (kumuliert)", color: FARBEN.kategorial[2], werte: ertrag.map(e => e.ertragKum - e.kostenKum) },
-            ]} />
+            ]}
+            weitereLinien={ertragBasis.length ? [{ key: "basisplan", label: "Ertrag Basisplan", farbe: BASISPLAN_FARBE, werte: ertragBasis.map(e => e.ertragKum) }] : undefined} />
+          {vorsprungHeute !== null && Math.abs(vorsprungHeute) >= 0.01 && (
+            <div style={{ marginTop: 6, fontSize: 12, color: "var(--tc-text-2)" }}>
+              Bis heute sind laut aktuellem Plan <strong>{fmtChf(Math.abs(vorsprungHeute))} CHF {vorsprungHeute < 0 ? "weniger" : "mehr"} Ertrag</strong> vorgesehen als im Basisplan «{sim.basisplan?.name}».
+            </div>
+          )}
         </CockpitAbschnitt>
       )}
 

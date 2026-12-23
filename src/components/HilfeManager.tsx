@@ -123,11 +123,24 @@ const THEMEN: Thema[] = [
     punkte: [
       "Keine Eingabe in diesem Tab — Leistungspositionen/Mengen werden in Kalkulation, Ansätze in Ressourcen gepflegt.",
       "Zeigt Ertrag, Lohnkosten und Marge (grün, negativ nach unten) je Gewerk sowie Ertrag, Lohnkosten und Marge kumuliert über die Zeit (Marge = Ertrag − Lohnkosten, kann anfangs negativ sein); die Tabelle unten je Leistungsposition mit Marge (negativ rot).",
+      "Ist ein Basisplan festgelegt, zeigt die graue gestrichelte Linie «Ertrag Basisplan» den damals geplanten Ertrag. Spätere Änderungen an Preisen, Mengen oder Terminen verändern sie nicht.",
+    ],
+  },
+  {
+    key: "basisplan", gruppe: "sollist", label: "Basisplan",
+    zusammenfassung: "Friert den heutigen Terminplan als Soll ein, zum Beispiel beim Vertragsabschluss, und zeigt, was sich seither verschoben hat.",
+    punkte: [
+      "«Basisplan festlegen …» speichert Termine, Mengen und Ertragsverlauf aller Tasks unter einem Namen. Danach lässt sich normal weiterplanen; der Basisplan bleibt unverändert.",
+      "Je Simulation gibt es einen Basisplan. «Ersetzen …» überschreibt ihn mit dem heutigen Plan, «Löschen …» entfernt ihn. Beides lässt sich mit «Rückgängig» zurücknehmen.",
+      "Abweichung = Verschiebung des Endes in ganzen Arbeitstagen gemäss Kalender: + später, − früher. Verschiebungen innerhalb eines Tages zählen als 0. Bei Gruppen zählt das späteste Ende der Tasks darin.",
+      "Neu = im aktuellen Plan, aber nicht im Basisplan. Entfallen = im Basisplan, heute nicht mehr vorhanden. Beim erneuten Gantt-Import nicht wiedererkannte Tasks erscheinen als neu, die alten als entfallen.",
+      "Im Gantt (Tab Bauteile und Abspielen) liegt der Basisplan als grauer Balken unter jedem Task, dazu die Spalte «Abw.». Aus- und einblenden: Gantt-⋮ → Optionen.",
+      "«Projekt kopieren» nimmt den Basisplan nur mit, wenn der Haken «Basisplan» gesetzt ist.",
     ],
   },
 ];
 
-const GRUPPEN_LABEL: Record<TabGruppe, string> = { haupt: "Hauptbereich", erweitert: "Erweitert (Auswertung)" };
+const GRUPPEN_LABEL: Record<TabGruppe, string> = { haupt: "Hauptbereich", erweitert: "Erweitert (Auswertung)", sollist: "Soll-Ist" };
 
 interface Props {
   initialTab: Tab;
@@ -146,7 +159,7 @@ export default function HilfeManager({ initialTab, onClose }: Props) {
         onClick={e => e.stopPropagation()}>
         <div style={{ width: 190, flexShrink: 0, borderRight: "1px solid var(--tc-border-light)", padding: "14px 10px", overflowY: "auto" }}>
           <div style={{ fontSize: 15, fontWeight: 700, color: "var(--tc-text)", padding: "0 6px 12px" }}>Hilfe</div>
-          {(["haupt", "erweitert"] as TabGruppe[]).map(gruppe => (
+          {(["haupt", "erweitert", "sollist"] as TabGruppe[]).map(gruppe => (
             <div key={gruppe} style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 9, fontWeight: 600, color: "var(--tc-text-3)", letterSpacing: ".5px", padding: "0 6px 6px" }}>
                 {GRUPPEN_LABEL[gruppe].toUpperCase()}
