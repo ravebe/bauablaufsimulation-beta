@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import type { Task } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { optimiereAuslastung, auslastungAbweichendeTasks } from "./auslastungOptimieren";
+import { endZeitpunkt, folgeStartZeitpunkt, setzeArbeitszeit, startZeitpunkt } from "./zeitHelpers";
 
 const KAL = { feiertage: [], ferien: [] };
 const task = (id: string, start: string, end: string, p: Partial<Task> = {}): Task =>
@@ -18,6 +19,7 @@ const stammdaten: Stammdaten = {
     { key: "bet", label: "Beton", einheit: "m3", raten: [{ kuerzel: "WB", bezeichnung: "Wand", leistungswertHProEinheit: 2, anzahlPersonen: 4, chfProEinheit: null }] },
   ],
 } as Stammdaten;
+afterEach(() => setzeArbeitszeit(undefined));
 const termine = (ts: Task[]) => ts.map(t => `${t.id} ${t.start}–${t.end}`);
 
 describe("Auslastung optimieren ohne Kranpersonal: eine Kolonne je Gewerk + Unternehmer", () => {
@@ -42,6 +44,17 @@ describe("Auslastung optimieren ohne Kranpersonal: eine Kolonne je Gewerk + Unte
     // je Wand: Schalung 1 Tag (32 m²), Beton 1 Tag (16 m³) → 2 Tage
     const ts = ["A", "B"].map(id => task(id, "2026-11-09", "2026-11-10", { bauteilKuerzel: "WB", mengen: { sch: 32, bet: 16 } }));
     expect(termine(optimiereAuslastung(ts, stammdaten, KAL))).toEqual(["A 2026-11-09–2026-11-10", "B 2026-11-10–2026-11-11"]);
+  });
+
+  it("Stunden bei 8,5 h je Tag: kein Task beginnt vor dem Ende seines Vorgängers", () => {
+    // das Stundenraster verschiebt sich je Tag um 30 min: Enden liegen auch auf halben Stunden, der Start folgt genau
+    setzeArbeitszeit({ beginn: "07:30", mittagVon: "12:00", mittagBis: "13:00", ende: "17:00" }, "stunden");
+    const sd = { ...stammdaten, arbeitszeitStdProTag: 8.5 } as Stammdaten;
+    const ts = Array.from({ length: 8 }, (_, i) => task("T" + i, "2026-11-09", "2026-11-09",
+      { bauteilKuerzel: "WB", mengen: { sch: 12 + 8 * i }, ...(i ? { predecessorId: "T" + (i - 1) } : {}) }));
+    const neu = optimiereAuslastung(ts, sd, KAL, "stunden");
+    neu.slice(1).forEach((t, i) => expect(startZeitpunkt(t)).toEqual(folgeStartZeitpunkt(endZeitpunkt(neu[i]), 0, KAL)));
+    expect(neu.some(t => t.startZeit?.endsWith(":30"))).toBe(true);
   });
 
   it("Vorgänger und Wartetage bleiben massgebend, über das Wochenende", () => {

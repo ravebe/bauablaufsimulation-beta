@@ -173,7 +173,10 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
   const minutenVon = (p: Zeitpunkt) => vergleicheZeitpunkte(p, anker) <= 0 ? 0 : arbeitsMinutenZwischen(anker, p, kalender);
   const startAus = (m: number): Zeitpunkt => {
     const p = m <= 0 ? anker : naechsteArbeitszeit(endeAusArbeitsMinuten(anker, m, kalender), kalender);
-    return einheit === "tage" ? { datum: p.datum, min: ARBEITSBEGINN_MIN } : { datum: p.datum, min: rasteUhrzeit(p.min, "start", einheit) };
+    if (einheit === "tage") return { datum: p.datum, min: ARBEITSBEGINN_MIN };
+    // Stunden: genau der Zeitpunkt auf der Achse, wie beim Ende (endeAus). Auf volle Stunden gerundet begänne ein Task bei z.B. 8,5 h
+    // je Tag bis zu einer halben Stunde vor dem Ende seines Vorgängers (Raster und volle Stunden verschieben sich je Tag um 30 min).
+    return einheit === "stunden" ? p : { datum: p.datum, min: rasteUhrzeit(p.min, "start", einheit) };
   };
   const endeAus = (m: number): Zeitpunkt => endeAusArbeitsMinuten(anker, m, kalender);
   const beginnM = optionen.baubeginn ? aufRaster(minutenVon(naechsteArbeitszeit({ datum: optionen.baubeginn, min: ARBEITSBEGINN_MIN }, kalender))) : 0;
