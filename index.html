@@ -5,6 +5,37 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>bauablaufsimulation-beta</title>
+    <script>
+      // Nach einem Update der Extension kann die geladene Seite auf Dateien zeigen, die es nicht mehr gibt: einmal neu laden, sonst
+      // (oder wenn gar nichts erscheint) ein Hinweis statt einer weissen Seite
+      (function () {
+        function hinweis() {
+          var wurzel = document.getElementById("root");
+          if (!wurzel || wurzel.childElementCount) return;
+          var text = document.createElement("p"), knopf = document.createElement("button");
+          text.textContent = "Die Extension konnte nicht geladen werden. Deine Daten sind nicht betroffen.";
+          knopf.textContent = "Neu laden";
+          knopf.onclick = function () { location.reload(); };
+          var box = document.createElement("div");
+          box.style.cssText = "padding:16px;font:13px sans-serif;color:#333";
+          box.append(text, knopf);
+          wurzel.append(box);
+        }
+        window.addEventListener("error", function (e) {
+          var el = e.target, url = el && (el.src || el.href);
+          if (!url || (el.tagName !== "SCRIPT" && el.tagName !== "LINK") || url.indexOf(location.origin + "/assets/") !== 0) return;
+          try {
+            if (Date.now() - Number(sessionStorage.getItem("neu-geladen") || 0) > 60000) {
+              sessionStorage.setItem("neu-geladen", String(Date.now()));
+              location.reload();
+              return;
+            }
+          } catch (x) { /* Speicher gesperrt: kein automatisches Neuladen, sonst droht eine Schleife */ }
+          if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", hinweis); else hinweis();
+        }, true);
+        setTimeout(hinweis, 20000);
+      })();
+    </script>
   <script src="https://components.connect.trimble.com/trimble-connect-workspace-api/index.js"></script></head>
   <body>
     <div id="root"></div>

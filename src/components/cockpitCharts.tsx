@@ -2,6 +2,7 @@
 // Tab AVOR und spätere Cockpits. Farben nach validierter Referenzpalette (dataviz-Skill, Light only
 // — die App hat aktuell keinen Dark-Mode).
 import { useState, useEffect, useRef } from "react";
+import { skalaGrenze } from "./balkenSkala";
 import { fmtZahl } from "./zahlFormat";
 import { HinweisKnopf, HinweisText } from "./Hinweis";
 import { nsKey } from "../types";
@@ -653,6 +654,7 @@ interface CategoryBarProps {
 export function CategoryBarChart({ kategorien, serien, einheit = "", hoehe = 180, formatWert }: CategoryBarProps) {
   const [hover, setHover] = useState<{ ki: number; si: number } | null>(null);
   const [ausgewaehlt, setAusgewaehlt] = useState<{ ki: number; si: number } | null>(null);
+  const [ganzeSkala, setGanzeSkala] = useState(false);
   const aktiv = hover ?? ausgewaehlt;
   const [containerRef, VBW] = useMeasuredWidth<HTMLDivElement>(1000);
   const fmt = formatWert ?? fmtZahl;
@@ -663,17 +665,22 @@ export function CategoryBarChart({ kategorien, serien, einheit = "", hoehe = 180
 
   const n = kategorien.length;
   const innerW = VBW - ML - MR;
-  const innerH = hoehe - MT - MB;
   let maxY = 0;
   for (const s of serien) {
     for (const w of s.werte) maxY = Math.max(maxY, w ?? 0);
     for (const c of s.kapazitaet ?? []) maxY = Math.max(maxY, c ?? 0);
   }
   if (maxY <= 0) maxY = 1;
+  // Ausreisser: Achse auf die übrigen Werte begrenzen, der Balken wird abgeschnitten und mit seinem Wert beschriftet (balkenSkala.ts)
+  const grenze = serien.some(s => s.kapazitaet) ? null : skalaGrenze(kategorien.map((_, ki) => Math.max(0, ...serien.map(s => s.werte[ki] ?? 0))));
+  const abgeschnitten = grenze !== null && !ganzeSkala;
+  if (abgeschnitten) maxY = grenze;
+  const oben = MT + (abgeschnitten ? (serien.length - 1) * 9 : 0); // Platz für die Werte über den abgeschnittenen Balken
+  const innerH = hoehe - oben - MB;
   // Negative Werte (z.B. Marge je Gewerk in Tab Kosten) → Balken nach unten ab der Nulllinie
   let minY = 0;
   for (const s of serien) for (const w of s.werte) minY = Math.min(minY, w ?? 0);
-  const y = (v: number) => MT + innerH - ((v - minY) / (maxY - minY)) * innerH;
+  const y = (v: number) => oben + innerH - ((v - minY) / (maxY - minY)) * innerH;
 
   const gruppenBreite = innerW / n;
   const pad = gruppenBreite * 0.15;
@@ -694,6 +701,12 @@ export function CategoryBarChart({ kategorien, serien, einheit = "", hoehe = 180
             ))}
           </div>
         )}
+        {grenze !== null && (
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 8px", fontSize: 10, color: FARBEN.textSekundaer, marginBottom: 4 }}>
+            {abgeschnitten && <span>Sehr grosse Balken sind abgeschnitten, damit die übrigen lesbar bleiben.</span>}
+            <button className="tc-btn-ghost" style={{ fontSize: 10, padding: "0 6px", height: 20 }} onClick={() => setGanzeSkala(g => !g)}>{abgeschnitten ? "Ganze Skala zeigen" : "Grosse Balken abschneiden"}</button>
+          </div>
+        )}
         <svg viewBox={`0 0 ${VBW} ${hoehe}`} width="100%" height={hoehe} style={{ display: "block" }}>
           <line x1={ML} y1={MT} x2={ML} y2={hoehe - MB} stroke={FARBEN.achse} strokeWidth={1} />
           <line x1={ML} y1={hoehe - MB} x2={VBW - MR} y2={hoehe - MB} stroke={FARBEN.achse} strokeWidth={1} />
@@ -711,8 +724,10 @@ export function CategoryBarChart({ kategorien, serien, einheit = "", hoehe = 180
             const kap = s.kapazitaet?.[ki];
             const engpass = kap != null && w > kap;
             const bx = ML + ki * gruppenBreite + pad + si * balkenBreite;
-            const by = Math.min(y(w), y(0));
-            const bh = Math.abs(y(w) - y(0));
+            const zuGross = w > maxY;
+            const yw = y(Math.min(w, maxY));
+            const by = Math.min(yw, y(0));
+            const bh = Math.abs(yw - y(0));
             const bw = Math.max(balkenBreite - 1, 1);
             const istAusgewaehlt = ausgewaehlt?.ki === ki && ausgewaehlt?.si === si;
             return (
@@ -723,6 +738,10 @@ export function CategoryBarChart({ kategorien, serien, einheit = "", hoehe = 180
                   stroke={istAusgewaehlt ? FARBEN.textPrimaer : "none"} strokeWidth={istAusgewaehlt ? 2 : 0} />
                 {kap != null && (
                   <line x1={bx} y1={y(kap)} x2={bx + bw} y2={y(kap)} stroke={FARBEN.textPrimaer} strokeWidth={1.5} />
+                )}
+                {zuGross && <path d={`M${bx - 2} ${by + 13} L${bx + bw + 2} ${by + 8} V${by + 12} L${bx - 2} ${by + 17} Z`} fill="#fff" />}
+                {zuGross && serien.length > 1 && (
+                  <text x={bx + bw / 2} y={by - 4 - (serien.length - 1 - si) * 9} textAnchor="middle" fontSize={9} fontWeight={700} fill={FARBEN.textPrimaer}>{fmt(w)}</text>
                 )}
                 {engpass ? (
                   <text x={bx + bw / 2} y={by - 3} textAnchor="middle" fontSize={9} fontWeight={700} fill={FARBEN.status.critical}>!</text>

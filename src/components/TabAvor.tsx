@@ -12,7 +12,7 @@ import type { TagWert } from "./avorHelpers";
 import { kranstundenProKranUndBucket, zeitraeumeUeberKapazitaet, kranPersonalMaxImBereich, RICHTWERT_PERSONEN_PRO_KRAN, eingeplantesPersonalJeTag, hatKranPersonal, durchschnittlicheAuslastung, kranLuecken, arbeitstageInBereich } from "./kranHelpers";
 import { KranLueckenHinweis } from "./KranPersonalEditor";
 import Tagesablauf from "./Tagesablauf";
-import { optimiereAuslastung } from "./auslastungOptimieren";
+import { optimiereImHintergrund } from "./optimierLauf";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { personenstundenProKranUndBucket, personalRichtwertJeBucket } from "./kapazitaetsCheckHelpers";
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
@@ -101,16 +101,26 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
   // Ø Auslastung des Gantts und nach "Auslastung optimieren" mit denselben Einstellungen wie im Dialog (Reihenfolge und Lücken füllen
   // des automatischen Nachführens, sonst «Nach Gruppen» mit gespeicherter Gruppen-Reihenfolge und Lücken füllen; aktuelle
   // Zeiteinheit) — nur Vorschau, übernommen wird in Tab Bauteile
-  const auslastungKennzahl = useMemo(() => {
+  const ganttAuslastung = useMemo(() => {
     const gantt = durchschnittlicheAuslastung(tasks, kraene, stammdaten, kalender, unternehmer);
-    if (gantt == null) return null;
-    const reihenfolge = sim?.autoNachfuehren?.reihenfolge ?? "gruppen";
-    // nur Vorschau für die Kennzahl: kurzes Zeitlimit, bei Abbruch ohne «→ optimiert»
-    const status: { abgebrochen?: boolean } = {};
-    const optimiert = optimiereAuslastung(tasks, stammdaten, kalender, sim?.zeiteinheit ?? "tage", kraene, reihenfolge, sim?.autoNachfuehren?.luecken ?? true,
-      { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: sim?.autoNachfuehren?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, zeitLimitMs: 2000, status });
-    return { gantt, optimiert: status.abgebrochen ? null : durchschnittlicheAuslastung(optimiert, kraene, stammdaten, kalender, unternehmer) };
+    return gantt == null ? null : { gantt };
   }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, sim?.autoNachfuehren, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.unternehmerPersonal]); // eslint-disable-line react-hooks/exhaustive-deps
+  // «→ optimiert» kommt aus dem Hintergrund nach (optimierLauf.ts); gilt nur für genau den Stand, für den es gerechnet wurde
+  const [optimierteAuslastung, setOptimierteAuslastung] = useState<{ zu: object; wert: number | null } | null>(null);
+  useEffect(() => {
+    if (!ganttAuslastung) return;
+    const abbruch = new AbortController();
+    void (async () => {
+      const e = await optimiereImHintergrund({ tasks, stammdaten, kalender, einheit: sim?.zeiteinheit ?? "tage", simEinheit: sim?.zeiteinheit, kraene,
+        reihenfolge: sim?.autoNachfuehren?.reihenfolge ?? "gruppen", luecken: sim?.autoNachfuehren?.luecken ?? true,
+        // nur Vorschau für die Kennzahl: kurzes Zeitlimit, bei Abbruch ohne «→ optimiert»
+        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: sim?.autoNachfuehren?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, zeitLimitMs: 2000 } }, abbruch.signal);
+      if (!e || abbruch.signal.aborted) return;
+      setOptimierteAuslastung({ zu: ganttAuslastung, wert: e.abgebrochen ? null : durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, unternehmer) });
+    })();
+    return () => abbruch.abort();
+  }, [ganttAuslastung]); // eslint-disable-line react-hooks/exhaustive-deps
+  const auslastungKennzahl = ganttAuslastung && { ...ganttAuslastung, optimiert: optimierteAuslastung?.zu === ganttAuslastung ? optimierteAuslastung.wert : null };
   // Tagesplan (tagesplan.ts) für jeden Tag einmal: Spalte Dauer, Tagesablauf, rote Tage im Diagramm (Arbeit nach Arbeitsende) und
   // Überstunden je Unternehmer/Kran über das ganze Projekt
   const tageSchluessel = alleTage.join(",");
