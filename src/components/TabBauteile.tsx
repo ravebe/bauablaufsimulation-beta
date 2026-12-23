@@ -309,7 +309,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
   // Hinweis statt Automatik: Termine im Gantt bleiben, bis im Dialog übernommen wird — wie viele Tasks von der berechneten Dauer
   // abweichen, zeigt der Zähler am Werkzeug-Knopf und der Hinweis im Menü.
   // Termine aus "Auslastung optimieren" (am Task unverändert seither) weichen gewollt von der berechneten Dauer ab → nicht melden
-  const optimierte = optimierteTasks(aktiveSim?.tasks ?? [], aktiveSim?.optimiertStand, aktiveSim?.stammdaten ?? LEERE_STAMMDATEN, aktiveSim?.kalender ?? LEERER_KALENDER);
+  const optimierte = optimierteTasks(aktiveSim?.tasks ?? [], aktiveSim?.optimiertStand, aktiveSim?.stammdaten ?? LEERE_STAMMDATEN, aktiveSim?.kalender ?? LEERER_KALENDER, aktiveSim?.zeiteinheit);
   const abweichendeTasks = aktiveSim && zeitplanStatus?.bereit
     ? zeitplanAbweichendeTasks(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, aktiveSim.zeiteinheit, optimierte)
     : [];

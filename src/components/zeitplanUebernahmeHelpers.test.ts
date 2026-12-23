@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import type { Kran, Task } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { optimiereAuslastung, terminSignatur } from "./auslastungOptimieren";
+import { setzeArbeitszeit } from "./zeitHelpers";
 import { optimierteTasks, zeitplanAbweichendeTasks, zeitplanHatAenderungen } from "./zeitplanUebernahmeHelpers";
 
 const KAL = { feiertage: [], ferien: [] };
@@ -13,6 +14,8 @@ const stammdaten: Stammdaten = {
   ...LEERE_STAMMDATEN, arbeitszeitStdProTag: 8,
   gewerke: [{ key: "sch", label: "Schalung", einheit: "m2", raten: [{ kuerzel: "WB", bezeichnung: "Wand", leistungswertHProEinheit: 1, anzahlPersonen: 4, chfProEinheit: null }] }],
 } as Stammdaten;
+
+afterEach(() => setzeArbeitszeit(undefined));
 
 describe("Hinweis: Tasks, deren Gantt-Termine von der berechneten Dauer abweichen", () => {
   it("nur Tasks mit anderer Dauer bzw. über die Vorgänger-Kette verschobene Tasks", () => {
@@ -46,5 +49,24 @@ describe("Hinweis: Tasks, deren Gantt-Termine von der berechneten Dauer abweiche
     const mehrMenge = verschoben.map(t => t.id === "A" ? { ...t, mengen: { sch: 256 } } : t);
     expect(zaehle(mehrMenge)).toEqual(["A", "C"]);
     expect(zaehle(verschoben, "")).toEqual(["A", "B", "C"]); // «Nur Dauern übernehmen» löscht den Stand
+  });
+
+  it("feste Dauer ohne Leistungsposition (Dorne): das Zeitraster des Optimierens ist keine Abweichung", () => {
+    // 8.5 h je Tag: das Stundenraster verschiebt sich je Tag um eine halbe Stunde, A endet am 2. Tag um 09:30, der Dorn beginnt um 09:00
+    setzeArbeitszeit({ beginn: "08:00", mittagVon: "12:00", mittagBis: "13:00", ende: "17:30" }, "stunden");
+    const kran = [{ id: "k", name: "Kran 1", personal: [{ id: "p", unternehmer: "BM", personen: 4 }] }] as Kran[];
+    const sd = { ...stammdaten, arbeitszeitStdProTag: 8.5, gewerke: [{ ...stammdaten.gewerke[0], raten: [{ ...stammdaten.gewerke[0].raten[0], kranpflichtig: true, kranzeitProzent: 25, unternehmer: "BM" }] }] } as Stammdaten;
+    const roh = [task("A", "2026-11-09", "2026-11-09", { bauteilKuerzel: "WB", mengen: { sch: 40 }, kraene: ["k"] }),
+      task("Dorn", "2026-11-09", "2026-11-10", { berechneteDauerManuell: 1, predecessorId: "A" }), task("Z", "2026-11-20", "2026-11-20")];
+    const tasks = optimiereAuslastung(roh, sd, KAL, "stunden", kran);
+    const stand = terminSignatur(tasks);
+    const zaehle = (ts: Task[]) => zeitplanAbweichendeTasks(ts, sd, KAL, "stunden", optimierteTasks(ts, stand, sd, KAL, "stunden")).map(t => t.id);
+    const anders = tasks.map(t => t.id === "Z" ? { ...t, start: "2026-11-23", end: "2026-11-23" } : t); // Signatur ungültig
+    expect([tasks[0].endZeit, tasks[1].startZeit]).toEqual(["09:30", "09:00"]);
+    expect(tasks[1].tagesArbeit).toBeUndefined();
+    expect(zeitplanAbweichendeTasks(anders, sd, KAL, "stunden", new Set(["A"])).map(t => t.id)).toEqual(["Dorn"]); // ohne Raster-Regel gemeldet
+    expect(zaehle(anders)).toEqual([]);
+    expect(zaehle(anders.map(t => t.id === "Dorn" ? { ...t, start: "2026-11-16", end: "2026-11-17" } : t))).toEqual(["Dorn"]);
+    expect(zaehle(anders.map(t => t.id === "Dorn" ? { ...t, end: "2026-11-13" } : t))).toEqual(["Dorn"]);
   });
 });

@@ -441,7 +441,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
 
   // Task aus "Auslastung optimieren" und seither unverändert → die optimierte Dauer gilt als berechnet (Verstärkung durch
   // freies Personal, Wartezeiten, Raster); die Rechnung nur mit Min. Personen steht im Tooltip
-  const optimiert = optimierteTasks(sim.tasks, sim.optimiertStand, stammdaten, kalender);
+  const optimiert = optimierteTasks(sim.tasks, sim.optimiertStand, stammdaten, kalender, sim.zeiteinheit);
   const zeilen: Zeile[] = sim.tasks.map((t, i) => {
     if (t.isGroup || istGruppe(sim.tasks, i) || t.meilenstein) return null; // Meilensteine: Dauer 0, nichts zu kalkulieren
     const geplant = dauerTage(t, kalender); // Arbeitstage (bei Halbtagen/Uhrzeit mit Nachkommastellen)

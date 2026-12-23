@@ -7,12 +7,12 @@
 import type { Task } from "../types";
 import { istGruppe, vorgaengerListe } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
-import { dauerBerechnetTask, gewerkeFuerKuerzel, hatKalkulationsWerte } from "./stammdatenHelpers";
+import { dauerBerechnetTask, gewerkeFuerKuerzel, hatKalkulationsWerte, schritteFuerTask } from "./stammdatenHelpers";
 import type { Kalender } from "./kalenderHelpers";
 import { gueltigeTagesArbeit } from "./avorHelpers";
-import { terminSignatur } from "./auslastungOptimieren";
+import { startAusOptimierung, terminSignatur } from "./auslastungOptimieren";
 import type { Zeiteinheit, Zeitpunkt } from "./zeitHelpers";
-import { startZeitpunkt, endZeitpunkt, naechsteArbeitszeit, endeAusArbeitsMinuten, folgeStartZeitpunkt, vergleicheZeitpunkte, zeitFelder, MIN_PRO_ARBEITSTAG, schrittMinuten } from "./zeitHelpers";
+import { dauerTage, startZeitpunkt, endZeitpunkt, naechsteArbeitszeit, endeAusArbeitsMinuten, folgeStartZeitpunkt, vergleicheZeitpunkte, zeitFelder, MIN_PRO_ARBEITSTAG, schrittMinuten } from "./zeitHelpers";
 
 export interface ZeitplanBereitschaft {
   bereit: boolean;
@@ -119,9 +119,13 @@ export function zeitplanAbweichendeTasks(tasks: Task[], stammdaten: Stammdaten, 
 
 /** Tasks, deren Termine noch aus "Auslastung optimieren" stammen — sie weichen gewollt von der berechneten Dauer ab (Verstärkung,
  *  Wartezeiten, Raster). Ist seither nichts geändert (optimiertStand), sind es alle; sonst jene, deren gespeicherter Tagesablauf
- *  noch gilt: eine neue Ablaufregel, die 2 Tasks verschiebt, macht die übrigen nicht zu Abweichungen. */
-export function optimierteTasks(tasks: Task[], optimiertStand: string | undefined, stammdaten: Stammdaten, kalender: Kalender): Set<string> {
+ *  noch gilt: eine neue Ablaufregel, die 2 Tasks verschiebt, macht die übrigen nicht zu Abweichungen. Tasks mit
+ *  fester Dauer (Dorne, Stützenplatten) haben keinen Tagesablauf: bei ihnen zählen Start und Dauer, wobei das Optimieren den Start
+ *  auf das Zeitraster ab- und das Ende aufrundet (höchstens je ein Schritt). */
+export function optimierteTasks(tasks: Task[], optimiertStand: string | undefined, stammdaten: Stammdaten, kalender: Kalender, einheit: Zeiteinheit = "tage"): Set<string> {
   if (!optimiertStand) return new Set();
   const alle = optimiertStand === terminSignatur(tasks);
-  return new Set(tasks.filter(t => alle || gueltigeTagesArbeit(t, stammdaten, kalender)).map(t => t.id));
+  const festeDauerGleich = (t: Task) => startAusOptimierung(t) && schritteFuerTask(t, stammdaten).length === 0 &&
+    Math.abs(dauerTage(t, kalender) - dauerBerechnetTask(t, stammdaten, einheit)) * MIN_PRO_ARBEITSTAG <= 2 * schrittMinuten(einheit);
+  return new Set(tasks.filter(t => alle || (t.tagesArbeit ? gueltigeTagesArbeit(t, stammdaten, kalender) : festeDauerGleich(t))).map(t => t.id));
 }
