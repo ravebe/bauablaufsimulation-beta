@@ -5,7 +5,7 @@ import { useCloudSync } from "./hooks/useCloudSync";
 import { usePresence } from "./hooks/usePresence";
 import { useUndo } from "./hooks/useUndo";
 import { useAusgeschlosseneAusblenden } from "./hooks/useAusgeschlosseneAusblenden";
-import { fehlerKontextSetzen } from "./hooks/fehlerMelden";
+import { fehlerKontextSetzen, IST_DEV } from "./hooks/fehlerMelden";
 import type { SimProjekt } from "./types";
 import { ohneVerschachtelteVorgaenger } from "./types";
 import { darfBearbeiten, istSichtbar } from "./zugriff";
@@ -172,6 +172,8 @@ export default function App() {
               title={aktiveSim ? "Klicken: aus der Simulation entfernte Bauteile erneut ausblenden" : undefined}
               onClick={aktiveSim ? (e => { e.stopPropagation(); darstellungAuffrischen(); }) : undefined}>
               <span className="tc-logo">{tabGruppe === "erweitert" ? "5D" : "4D"}</span> Simulationen
+              {IST_DEV && <span title="Dev-App: eigener Speicher, die Simulationen der normalen App bleiben unverändert"
+                style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700, background: "#e8730c", color: "#fff" }}>DEV</span>}
             </div>
             <div ref={headerDropdownRef}>
             <div className={`tc-header-org-sub ${aktTab === "projekte" ? "" : "static"}`}

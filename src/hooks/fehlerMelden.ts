@@ -12,6 +12,8 @@ let anzahl = 0;
 const MAX_JE_SITZUNG = 20;
 const SPERRE_MS = 60000;
 
+/** true in der Dev-App (Branch-Deployment, siehe vite.config.ts) */
+export const IST_DEV = typeof __APP_DEV__ !== "undefined" && __APP_DEV__;
 export const BUILD = typeof __APP_BUILD__ !== "undefined" ? __APP_BUILD__ : "dev";
 
 /** Wird in App.tsx gesetzt, sobald API/Projekt/Benutzer bekannt sind */

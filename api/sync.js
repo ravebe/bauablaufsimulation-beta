@@ -1,5 +1,6 @@
 // api/sync.js — Vercel Serverless Function für Cloud-Sync via Upstash Redis
 import { zugriffErlaubt } from "./_auth.js";
+import { speicherPraefix } from "./_speicher.js";
 import { gzipSync } from "node:zlib";
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL;
@@ -71,6 +72,7 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-TC-Region");
   res.setHeader("Access-Control-Expose-Headers", "X-Sync-Auth");
   if (req.method === "OPTIONS") return res.status(200).end();
+  const praefix = speicherPraefix(req, res);
 
   if (!REDIS_URL || !REDIS_TOKEN) {
     return res.status(500).json({ error: "Redis nicht konfiguriert" });
@@ -83,11 +85,11 @@ export default async function handler(req, res) {
 
   if (!(await zugriffErlaubt(req, res, projectId))) return;
 
-  const key = `4dsim:${projectId}`;
-  const versionKey = `4dsim-version:${projectId}`;
-  const histKey = `4dsim-hist:${projectId}`;
-  const histMetaKey = `4dsim-hist-meta:${projectId}`;
-  const histZeitKey = `4dsim-hist-ts:${projectId}`;
+  const key = `${praefix}4dsim:${projectId}`;
+  const versionKey = `${praefix}4dsim-version:${projectId}`;
+  const histKey = `${praefix}4dsim-hist:${projectId}`;
+  const histMetaKey = `${praefix}4dsim-hist-meta:${projectId}`;
+  const histZeitKey = `${praefix}4dsim-hist-ts:${projectId}`;
 
   try {
     // Gespeichert wird entweder { ...data, version } (alt, unkomprimiert) oder { gz, version } (gzip+base64,
@@ -112,6 +114,12 @@ export default async function handler(req, res) {
 
     if (req.method === "GET") {
       const raw = await redis(["GET", key]);
+      if (!raw && praefix) {
+        // Dev-App ohne eigenen Stand: Kopie des produktiven Stands zeigen (nur lesen). Version 0 — das erste
+        // Speichern legt damit den eigenen Dev-Stand an, der produktive bleibt unberührt.
+        const prod = await redis(["GET", `4dsim:${projectId}`]);
+        if (prod) return res.status(200).json({ ...antwort(typeof prod === "string" ? JSON.parse(prod) : prod), version: 0 });
+      }
       if (!raw) return res.status(200).json({ data: null });
       const stored = typeof raw === "string" ? JSON.parse(raw) : raw;
       return res.status(200).json({ ...antwort(stored), version: stored.version ?? 0 });

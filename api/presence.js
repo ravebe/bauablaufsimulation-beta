@@ -1,6 +1,7 @@
 // api/presence.js — leichte "wer bearbeitet gerade mit"-Anzeige via Upstash Redis
 // Kurzlebige Eintraege (TTL), ein POST pro Heartbeat liefert gleich die aktuelle Liste zurueck
 import { zugriffErlaubt } from "./_auth.js";
+import { speicherPraefix } from "./_speicher.js";
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -25,6 +26,7 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-TC-Region");
   res.setHeader("Access-Control-Expose-Headers", "X-Sync-Auth");
   if (req.method === "OPTIONS") return res.status(200).end();
+  const praefix = speicherPraefix(req, res);
 
   if (!REDIS_URL || !REDIS_TOKEN) {
     return res.status(500).json({ error: "Redis nicht konfiguriert" });
@@ -38,7 +40,7 @@ export default async function handler(req, res) {
 
   if (!(await zugriffErlaubt(req, res, projectId))) return;
 
-  const key = `4dsim-presence:${projectId}`;
+  const key = `${praefix}4dsim-presence:${projectId}`;
 
   try {
     const raw = await redis(["GET", key]);

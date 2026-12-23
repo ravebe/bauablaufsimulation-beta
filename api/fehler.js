@@ -4,6 +4,7 @@
 //   GET  ?projectId                                                  → letzte Meldungen dieses Projekts
 // Gleiche Anmeldung wie /api/sync (api/_auth.js).
 import { zugriffErlaubt } from "./_auth.js";
+import { speicherPraefix } from "./_speicher.js";
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -26,13 +27,14 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-TC-Region");
   if (req.method === "OPTIONS") return res.status(200).end();
+  const praefix = speicherPraefix(req, res);
   if (!REDIS_URL || !REDIS_TOKEN) return res.status(500).json({ error: "Redis nicht konfiguriert" });
 
   const projectId = req.query.projectId || req.body?.projectId;
   if (!projectId || typeof projectId !== "string" || projectId.length > 100) return res.status(400).json({ error: "projectId fehlt" });
   if (!(await zugriffErlaubt(req, res, projectId))) return;
 
-  const key = `4dsim-fehler:${projectId}`;
+  const key = `${praefix}4dsim-fehler:${projectId}`;
   try {
     if (req.method === "GET") {
       const liste = (await redis(["LRANGE", key, "0", "99"])) || [];
