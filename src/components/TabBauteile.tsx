@@ -44,6 +44,8 @@ import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
 
 interface Props {
   api: ApiInstance | null;
+  /** zählt hoch, wenn der Viewer eine andere Modellversion zeigt → Bauteile neu zählen */
+  modellStand?: number;
   projectId?: string | null;
   aktiveSim: SimProjekt | null;
   updateSim: (sim: SimProjekt) => void;
@@ -61,7 +63,7 @@ interface Props {
   onZuBauablauf?: () => void;
 }
 
-export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf }: Props) {
+export default function TabBauteile({ onTaskSort, api, modellStand, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [totalObjekte, setTotalObjekte] = useState<number | null>(null);
@@ -206,7 +208,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
       setAlleGuids(eindeutig.length > 0 ? eindeutig : null);
     })();
     return () => { abgebrochen = true; };
-  }, [aktiveSim?.id, api]);
+  }, [aktiveSim?.id, api, modellStand]);
 
   // Selektion alle 1.5s pollen → mid:::rId Set bauen
   useEffect(() => {
