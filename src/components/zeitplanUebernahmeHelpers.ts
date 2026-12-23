@@ -9,6 +9,8 @@ import { istGruppe, vorgaengerListe } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { dauerBerechnetTask, gewerkeFuerKuerzel, hatKalkulationsWerte } from "./stammdatenHelpers";
 import type { Kalender } from "./kalenderHelpers";
+import { gueltigeTagesArbeit } from "./avorHelpers";
+import { terminSignatur } from "./auslastungOptimieren";
 import type { Zeiteinheit, Zeitpunkt } from "./zeitHelpers";
 import { startZeitpunkt, endZeitpunkt, naechsteArbeitszeit, endeAusArbeitsMinuten, folgeStartZeitpunkt, vergleicheZeitpunkte, zeitFelder, MIN_PRO_ARBEITSTAG, schrittMinuten } from "./zeitHelpers";
 
@@ -54,8 +56,9 @@ export function pruefeZeitplanBereitschaft(tasks: Task[], stammdaten: Stammdaten
  *  rekursiv/memoisiert vor, damit die Reihenfolge im Array keine Rolle spielt. Gruppen werden nicht
  *  verändert, ihre Anzeige leitet sich weiterhin aus den (hier aktualisierten) Kind-Tasks ab.
  *  Tasks ohne hinterlegte Kalkulationswerte (hatKalkulationsWerte() false) bleiben unangetastet —
- *  sonst würde "berechnete Dauer" 0 Tage ergeben und den Task fälschlich auf Start=Ende zusammenziehen. */
-export function berechneZeitplanUebernahme(tasks: Task[], stammdaten: Stammdaten, kalender: Kalender, einheit: Zeiteinheit = "tage"): Task[] {
+ *  sonst würde "berechnete Dauer" 0 Tage ergeben und den Task fälschlich auf Start=Ende zusammenziehen.
+ *  Tasks in `fest` behalten ihre Termine, ihre Nachfolger rechnen ab dort (siehe optimierteTasks). */
+export function berechneZeitplanUebernahme(tasks: Task[], stammdaten: Stammdaten, kalender: Kalender, einheit: Zeiteinheit = "tage", fest?: ReadonlySet<string>): Task[] {
   const byId = new Map(tasks.map(t => [t.id, t]));
   const ersterId = echteTasks(tasks)[0]?.id;
   const geloest = new Map<string, { start: Zeitpunkt; end: Zeitpunkt }>();
@@ -70,7 +73,7 @@ export function berechneZeitplanUebernahme(tasks: Task[], stammdaten: Stammdaten
     inArbeit.add(id);
 
     let result: { start: Zeitpunkt; end: Zeitpunkt };
-    if (!hatKalkulationsWerte(t, stammdaten)) {
+    if (fest?.has(id) || !hatKalkulationsWerte(t, stammdaten)) {
       result = { start: startZeitpunkt(t), end: endZeitpunkt(t) };
     } else {
       // Tasks laufen nur an Arbeitstagen: ein Anker-Start auf Wochenende/Feiertag/Ferien rückt auf den nächsten Arbeitstag
@@ -109,7 +112,16 @@ export function zeitplanHatAenderungen(tasks: Task[], stammdaten: Stammdaten, ka
 
 /** Tasks, deren Start/Ende sich mit berechneZeitplanUebernahme() ändern würden (eigene Dauer abweichend oder über die
  *  Vorgänger-Kette verschoben) — Grundlage des Hinweises "n Tasks weichen ab" in Tab Bauteile und Tab Kalkulation. */
-export function zeitplanAbweichendeTasks(tasks: Task[], stammdaten: Stammdaten, kalender: Kalender, einheit: Zeiteinheit = "tage"): Task[] {
-  const neu = berechneZeitplanUebernahme(tasks, stammdaten, kalender, einheit);
+export function zeitplanAbweichendeTasks(tasks: Task[], stammdaten: Stammdaten, kalender: Kalender, einheit: Zeiteinheit = "tage", fest?: ReadonlySet<string>): Task[] {
+  const neu = berechneZeitplanUebernahme(tasks, stammdaten, kalender, einheit, fest);
   return tasks.filter((t, i) => neu[i].start !== t.start || neu[i].end !== t.end || neu[i].startZeit !== t.startZeit || neu[i].endZeit !== t.endZeit);
+}
+
+/** Tasks, deren Termine noch aus "Auslastung optimieren" stammen — sie weichen gewollt von der berechneten Dauer ab (Verstärkung,
+ *  Wartezeiten, Raster). Ist seither nichts geändert (optimiertStand), sind es alle; sonst jene, deren gespeicherter Tagesablauf
+ *  noch gilt: eine neue Ablaufregel, die 2 Tasks verschiebt, macht die übrigen nicht zu Abweichungen. */
+export function optimierteTasks(tasks: Task[], optimiertStand: string | undefined, stammdaten: Stammdaten, kalender: Kalender): Set<string> {
+  if (!optimiertStand) return new Set();
+  const alle = optimiertStand === terminSignatur(tasks);
+  return new Set(tasks.filter(t => alle || gueltigeTagesArbeit(t, stammdaten, kalender)).map(t => t.id));
 }
