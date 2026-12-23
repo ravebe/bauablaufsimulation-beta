@@ -6,7 +6,7 @@ import type { AblaufRegel, RegelBedingung, RegelFeld, SimProjekt } from "../type
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
-import { regelnAnwenden, regelWirkt, regelOptionen, auswahlText, bezugText, REGEL_FELD_LABEL } from "./ablaufRegeln";
+import { regelnAnwenden, regelWirkt, regelOptionen, auswahlText, vorText, bezugText, REGEL_FELD_LABEL } from "./ablaufRegeln";
 import type { RegelOptionen } from "./ablaufRegeln";
 import type { FestWiderspruch } from "./auslastungOptimierenKran";
 
@@ -122,7 +122,7 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
               <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={() => oeffnen(istOffen ? null : r.id)}>
                 <div style={{ fontWeight: 600, color: "var(--tc-text)" }}>{istOffen ? "▾" : "▸"} {r.name || `Regel ${i + 1}`}</div>
                 <div style={{ color: "var(--tc-text-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  Erst {auswahlText(r.vor, optionen)} fertig, dann {auswahlText(r.nach, optionen)} — {bezugText(r)}{r.wartetage ? `, +${r.wartetage} Wartetage` : ""}
+                  Erst {vorText(r, optionen)} fertig, dann {auswahlText(r.nach, optionen)}{r.nachKran ? "" : ` — ${bezugText(r)}`}{r.wartetage ? `, +${r.wartetage} Wartetage` : ""}
                 </div>
               </div>
               {istOffen && ungespeichert
@@ -142,6 +142,11 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
               <div style={{ margin: "0 8px 6px 28px", padding: "4px 6px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
                 Gilt für {wirkung.ohneGruppe.get(r.id)} Task{wirkung.ohneGruppe.get(r.id) === 1 ? "" : "s"} nicht: Sie stecken in keiner Gruppe auf Ebene {r.ebene ?? 1}.
                 Gliedern: Tab Bauteile → Werkzeuge → «Bauablauf vorbereiten».
+              </div>
+            )}
+            {gespeichert.aktiv && !(istOffen && ungespeichert) && wirkung.ohneTreffer.has(r.id) && regelWirkt(gespeichert) && (
+              <div style={{ margin: "0 8px 6px 28px", color: "var(--tc-text-3)" }}>
+                Ohne Wirkung: kein Task passt auf {{ vor: "«Erst fertig»", nach: "«dann beginnt»", beide: "«Erst fertig» und «dann beginnt»" }[wirkung.ohneTreffer.get(r.id)!]}.
               </div>
             )}
             {fest.length > 0 && (
@@ -193,12 +198,13 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                   <input value={r.name} disabled={readOnly} style={{ ...feldStil, width: 220 }} onChange={e => entwurfAendern({ name: e.target.value })} />
                 </Zeile>
                 <Zeile label="Erst fertig">
-                  <AuswahlEditor bed={r.vor} optionen={optionen} disabled={readOnly} onChange={vor => entwurfAendern({ vor })} />
+                  {r.nachKran ? <span style={{ paddingTop: 3 }}>alle Arbeiten mit Kran <span style={{ color: "var(--tc-text-3)" }}>— keine andere Regel wartet auf diese Tasks</span></span>
+                    : <AuswahlEditor bed={r.vor} optionen={optionen} disabled={readOnly} onChange={vor => entwurfAendern({ vor })} />}
                 </Zeile>
                 <Zeile label="dann beginnt">
                   <AuswahlEditor bed={r.nach} optionen={optionen} disabled={readOnly} onChange={nach => entwurfAendern({ nach })} />
                 </Zeile>
-                <Zeile label="Bezug">
+                {!r.nachKran && <Zeile label="Bezug">
                   <select value={r.bezug} disabled={readOnly} style={feldStil}
                     onChange={e => { const bezug = e.target.value as AblaufRegel["bezug"]; entwurfAendern({ bezug, ebene: bezug === "ueberall" ? undefined : r.ebene ?? unterste }); }}>
                     <option value="ueberall">überall</option>
@@ -210,11 +216,11 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                       {optionen.ebenen.map(e => <option key={e.ebene} value={e.ebene}>{ebeneLabel(e)}</option>)}
                     </select>
                   )}
-                </Zeile>
+                </Zeile>}
                 <Zeile label="Wartetage">
                   <input type="number" min={0} step={1} value={r.wartetage} disabled={readOnly} style={{ ...feldStil, width: 56 }}
                     onChange={e => entwurfAendern({ wartetage: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
-                  <span style={{ color: "var(--tc-text-3)" }}>Kalendertage nach dem Ende von A (z.B. Trocknung)</span>
+                  <span style={{ color: "var(--tc-text-3)" }}>Kalendertage nach dem Ende von A (z.B. {r.nachKran ? "Kranabbau" : "Trocknung"})</span>
                 </Zeile>
                 {!readOnly && (
                   <div style={{ display: "flex", alignItems: "center", gap: 6, paddingTop: 2 }}>
@@ -260,6 +266,11 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
             onClick={() => hinzufuegen({ name: "Platte darunter", aktiv: true, vor: [{ feld: "kuerzel", werte: [] }], nach: [], bezug: "darunter", ebene: unterste, wartetage: 0 })}>
             + Vorlage «Platte darunter»
           </button>
+          {!regeln.some(r => r.nachKran) && <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "5px 10px" }}
+            title="Decken in den Kranaussparungen erst schliessen, wenn alle Arbeiten mit Kran fertig sind — Name und Tage für den Abbau anpassen"
+            onClick={() => hinzufuegen({ name: "Kranaussparung nach dem Kranabbau", aktiv: true, vor: [], nach: [{ feld: "name", werte: ["Kranaussparung"] }], bezug: "ueberall", wartetage: 2, nachKran: true })}>
+            + Vorlage «Kranaussparung»
+          </button>}
         </div>
       )}
     </div>

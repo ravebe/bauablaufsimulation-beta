@@ -10,7 +10,7 @@
 import type { Task, AblaufRegel, RegelBedingung, RegelFeld, SimProjekt, GruppenReihenfolge } from "../types";
 import { istGruppe, getOutlineLevel, vorgaengerListe, mitVorgaengern, vorgaengerStart, verschiebeAufStart, taskAufStart, MAX_VORGAENGER } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
-import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
+import { LEERE_STAMMDATEN, alleKuerzel, istMengeKranpflichtig } from "./stammdatenHelpers";
 import type { Kalender } from "./kalenderHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { startZeitpunkt, endZeitpunkt, vergleicheZeitpunkte } from "./zeitHelpers";
@@ -72,6 +72,8 @@ export interface RegelErgebnis {
   zuViele: string[];
   /** je Regel-ID mit Gruppenbezug: so viele «dann beginnt»-Tasks stecken auf dieser Ebene in keiner Gruppe — für sie gilt die Regel nicht */
   ohneGruppe: Map<string, number>;
+  /** Regeln, die nichts bewirken können, weil auf eine oder beide Seiten kein Task passt */
+  ohneTreffer: Map<string, "vor" | "nach" | "beide">;
 }
 
 /** Tasks (ids), die vor dem Ende ihrer Vorgänger (+ Wartetage) beginnen, auf den frühestmöglichen Start schieben — samt allen
@@ -127,6 +129,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
   const herkunft = new Map<string, string>();
   const zuViele: string[] = [];
   const ohneGruppe = new Map<string, number>();
+  const ohneTreffer: RegelErgebnis["ohneTreffer"] = new Map();
 
   // 1. bisherige Regel-Vorgänger entfernen — sie werden neu bestimmt
   let erg = tasks.map(t => {
@@ -141,6 +144,17 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     const gruppen = gruppenJeTask(erg);
     const merk = new Map(echte.map(t => [t.id, merkmale(t, stammdaten)]));
     const passt = (bed: RegelBedingung[], t: Task) => bed.every(b => bedingungTrifft(b, t, merk.get(t.id)!, gruppen.get(t.id)) !== !!b.nicht);
+    // Nachzügler (nachKran, z.B. Decke der Kranaussparung): andere warten nie auf sie — sonst hielte die Lücke im UG das ganze EG auf.
+    // Automatische Vorgänger aus einem früheren Ablauf, in dem sie noch zwischendurch kamen, fallen weg (sonst Zirkelbezug)
+    const spaet = new Set(echte.filter(t => aktive.some(r => r.nachKran && passt(r.nach, t))).map(t => t.id));
+    if (spaet.size) erg = erg.map(t => {
+      if (spaet.has(t.id)) return t;
+      const weg = new Set([...(t.autoVorgaenger ?? []), ...(t.optimierung?.vorgaenger ?? [])].filter(id => spaet.has(id)));
+      if (!weg.size) return t;
+      const auto = t.autoVorgaenger?.filter(id => !weg.has(id));
+      return { ...mitVorgaengern(t, vorgaengerListe(t).filter(v => !weg.has(v.id))), autoVorgaenger: auto?.length ? auto : undefined,
+        optimierung: t.optimierung ? { ...t.optimierung, vorgaenger: t.optimierung.vorgaenger?.filter(id => !weg.has(id)) } : undefined } as Task;
+    });
     const ordnung = reihenfolge ?? gruppenReihenfolgeAbgleichen(undefined, erg);
     const raenge = new Map<number, Map<string, number>>(); // Ebene → Gruppe → Position in der Reihenfolge
     const rangAufEbene = (ebene: number, t: Task) => {
@@ -175,8 +189,12 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
       return besucht;
     };
 
+    const mitKran = (t: Task) => Object.entries(t.mengen ?? {}).some(([k, m]) => m > 0 && istMengeKranpflichtig(stammdaten, k, t.bauteilKuerzel));
+
     for (const regel of aktive) {
-      const as = echte.filter(t => passt(regel.vor, t));
+      const as = regel.nachKran ? echte.filter(t => !spaet.has(t.id) && mitKran(t)) : echte.filter(t => passt(regel.vor, t));
+      const bs = echte.some(t => !bleibtStehen(t) && passt(regel.nach, t));
+      if (!as.length || !bs) ohneTreffer.set(regel.id, as.length ? "nach" : bs ? "vor" : "beide");
       if (as.length === 0) continue;
       const ebene = regel.ebene ?? 1;
       // A nach Gruppen vorsortiert: «gleich» = dieselben Gruppen bis zur Ebene, «darunter» = dieselben Gruppen darüber
@@ -196,13 +214,14 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         // ohne Gruppe auf dieser Ebene gibt es kein «dieselbe Gruppe» — sonst gälten alle Tasks ohne Gruppen als eine einzige, und die
         // Regel verknüpfte quer durch das ganze Gebäude
         if (regel.bezug !== "ueberall" && !gruppen.get(b.id)?.get(ebene)) { ohneGruppe.set(regel.id, (ohneGruppe.get(regel.id) ?? 0) + 1); continue; }
+        const darf = (a: Task) => !spaet.has(a.id) || spaet.has(b.id);
         let liste: Task[];
         if (regel.bezug === "ueberall") liste = as;
         else if (regel.bezug === "gleich") {
           liste = index.get(pfad(b, ebene)) ?? [];
           if (sammel.size > 0) {
             const alle = indexAlle.get(pfadAlle(b, ebene)) ?? [];
-            if (inSammel(b)) { if (!liste.length) liste = alle; }
+            if (inSammel(b)) { if (!liste.some(darf)) liste = alle; }
             else liste = [...liste, ...alle.filter(a => inSammel(a) && !mitGegenstueck.has(pfad(a, ebene)))];
           }
         }
@@ -210,7 +229,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
           // nächste Gruppe davor auf dieser Ebene (fehlt eine, z.B. kein 1.OG, die nächstuntere), gleiche Gruppen darüber
           const rb = rangAufEbene(ebene, b);
           if (rb < 0) continue;
-          const tiefer = (l: Task[] | undefined) => (l ?? []).filter(a => { const r = rangAufEbene(ebene, a); return r >= 0 && r < rb; });
+          const tiefer = (l: Task[] | undefined) => (l ?? []).filter(a => { if (!darf(a)) return false; const r = rangAufEbene(ebene, a); return r >= 0 && r < rb; });
           let kandidaten = tiefer(index.get(pfad(b, ebene - 1)));
           if (ebene > 1 && (inSammel(b) || (regel.sonstAlle && !kandidaten.length && !neu.get(b.id)?.size && !hatEigene(b))))
             kandidaten = tiefer(indexAlle.get(pfadAlle(b, ebene - 1)));
@@ -219,7 +238,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         }
         let unten: Set<string> | null = null; // Nachkommen von B — ändern sich durch neue Verknüpfungen A → B nicht
         for (const a of liste) {
-          if (a.id === b.id) continue;
+          if (a.id === b.id || !darf(a)) continue;
           const bisher = neu.get(b.id)?.get(a.id);
           if (bisher) { if (regel.wartetage > bisher.lag) neu.get(b.id)!.set(a.id, { lag: regel.wartetage, regel: regel.id }); continue; }
           if (!vorg.get(b.id)!.has(a.id)) {
@@ -233,7 +252,8 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
       }
     }
 
-    // 2. unnötige weglassen: A ist über einen anderen Vorgänger P von B schon gesichert (A → … → P → B), ohne eigene Wartetage.
+    // 2. unnötige weglassen: A ist über einen anderen Vorgänger P von B schon gesichert (A → … → P → B), ohne eigene Wartetage oder
+    //    mit gleich vielen Wartetagen bei P (sonst hätte z.B. «nach allen Kranarbeiten + 2 Tage» Hunderte von Vorgängern).
     //    Nur über Verknüpfungen, die stehen bleiben: nicht die vom Optimieren ergänzten (das Optimieren entfernt sie zuerst und
     //    bestimmt sie neu — die Regel gälte dann nicht) und keine mit negativen Wartetagen (sichern die Reihenfolge nicht).
     const byId = new Map(erg.map(t => [t.id, t]));
@@ -280,6 +300,16 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         if (bit(gesichert, j) && !bit(alleVorfahren(j), j)) links.delete(a); // (nicht bei einem Zyklus über A selbst)
       }
     }
+    for (const [b, links] of neu) for (const lag of new Set([...links.values()].map(l => l.lag).filter(l => l > 0))) {
+      const gleiche = [...links].filter(([, l]) => l.lag === lag).map(([a]) => a);
+      if (gleiche.length < 2) continue;
+      const gesichert = new Uint32Array(W);
+      for (const p of gleiche) { const x = alleVorfahren(nr.get(p)!); for (let w = 0; w < W; w++) gesichert[w] |= x[w]; }
+      for (const a of gleiche) {
+        const j = nr.get(a)!;
+        if (!vorg.get(b)!.has(a) && bit(gesichert, j) && !bit(alleVorfahren(j), j)) links.delete(a);
+      }
+    }
 
     // 3. eintragen: von Hand gesetzte gleiche bleiben von Hand, gleiche automatische werden zu Regel-Vorgängern
     erg = erg.map(t => {
@@ -318,7 +348,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     sortiert(t.regelVorgaenger), sortiert(t.autoVorgaenger), sortiert(t.optimierung?.vorgaenger)]);
   let geaendert = false;
   erg = erg.map((t, i) => { if (schluessel(t) === schluessel(tasks[i])) return tasks[i]; geaendert = true; return t; });
-  return { tasks: geaendert ? erg : tasks, anzahl, zirkel, zirkelStellen, herkunft, zuViele, ohneGruppe };
+  return { tasks: geaendert ? erg : tasks, anzahl, zirkel, zirkelStellen, herkunft, zuViele, ohneGruppe, ohneTreffer };
 }
 
 /** Prüfung nach dem Optimieren: Tasks der untersten Gruppenebene (z.B. EG), die vor dem Ende der Gruppe darunter (UG, gleiche
@@ -408,6 +438,9 @@ export function auswahlText(bed: RegelBedingung[], optionen: RegelOptionen): str
   return (bed.every(b => b.nicht || !b.werte.some(w => w.trim())) ? "alle Tasks " : "") + teile.join(" · ");
 }
 
+/** «Erst fertig» einer Regel als Text */
+export const vorText = (r: AblaufRegel, optionen: RegelOptionen): string => r.nachKran ? "alle Arbeiten mit Kran" : auswahlText(r.vor, optionen);
+
 export function bezugText(r: AblaufRegel): string {
   return r.bezug === "ueberall" ? "überall" : r.bezug === "gleich" ? `in derselben Gruppe (Ebene ${r.ebene ?? 1})` : `Gruppe darunter (Ebene ${r.ebene ?? 1})`;
 }
@@ -452,5 +485,6 @@ export function parseRegelnJson(text: string): AblaufRegel[] {
     ebene: r.bezug === "gleich" || r.bezug === "darunter" ? Number(r.ebene) || 1 : undefined,
     wartetage: Number.isFinite(Number(r.wartetage)) ? Math.max(0, Math.round(Number(r.wartetage))) : 0,
     ...(r.bezug === "darunter" && r.sonstAlle ? { sonstAlle: true } : {}),
+    ...(r.nachKran ? { nachKran: true, vor: [], bezug: "ueberall" as const, ebene: undefined } : {}),
   }));
 }
