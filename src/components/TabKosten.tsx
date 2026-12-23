@@ -131,7 +131,7 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
         <StatTile label="Ertrag" title={"Summe über alle Tasks und Gewerke: Menge × Einheitspreis (CHF/Einh. aus Tab Ressourcen)."} wert={`${fmtChf(gesamt.ertrag)} CHF`} sub="Menge × Einheitspreis" />
         <StatTile label="Lohnkosten" title={"Summe über alle Tasks und Gewerke: Personenstunden (Menge × Leistungswert) × Umsatz CHF/Mannstunde aus Tab Ressourcen."} wert={`${fmtChf(gesamt.lohnkosten)} CHF`} sub={`Personenstunden × ${fmtChf(lohnansatz)} CHF/h`} />
         <StatTile label="Marge" title={"Ertrag minus Lohnkosten über das ganze Projekt, in Prozent vom Ertrag."} wert={`${fmtChf(marge)} CHF`} sub={`${fmtZahlFix2(margeProzent)} % vom Ertrag`} status={marge >= 0 ? "good" : "critical"} />
-        <StatTile label="Stand heute" title={"Marge der bis heute (laut Gantt) ausgeführten Arbeiten: kumulierter Ertrag minus kumulierte Lohnkosten bis zum heutigen Tag."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
+        <StatTile label="Plan bis heute" title={"Planwert, kein gemeldeter Baufortschritt: Marge der Arbeiten, die laut Gantt bis heute ausgeführt sein sollten (kumulierter Ertrag minus kumulierte Lohnkosten)."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
           sub={`${heute.toLocaleDateString("de-CH")} · Ertrag ${fmtChf(ertragHeute)} − Lohn ${fmtChf(lohnHeute)}`} />
       </div>
       <PlausiHinweis sim={sim} preise />
