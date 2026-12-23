@@ -9,7 +9,7 @@ import { getEchteBauteile, clearEchteBauteileCache } from "./modelHelpers";
 import { useClickOutside } from "../hooks/useClickOutside";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
-import { pruefeZeitplanBereitschaft, berechneZeitplanUebernahme, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
+import { pruefeZeitplanBereitschaft, berechneZeitplanUebernahme, optimierteTasks, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
 import { projektzeitraum } from "./avorHelpers";
 import ReihenfolgeWahl from "./ReihenfolgeWahl";
 import { kraeneVorschlagen, kranText, kranVorFundament, KRANFUNDAMENT_TAGE } from "./kranVorschlag";
@@ -308,10 +308,10 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
   const zeitplanStatus = aktiveSim ? pruefeZeitplanBereitschaft(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN) : null;
   // Hinweis statt Automatik: Termine im Gantt bleiben, bis im Dialog übernommen wird — wie viele Tasks von der berechneten Dauer
   // abweichen, zeigt der Zähler am Werkzeug-Knopf und der Hinweis im Menü.
-  // Termine aus "Auslastung optimieren" (unverändert seither) weichen gewollt von der berechneten Dauer ab → nicht melden
-  const ausOptimierung = !!aktiveSim?.optimiertStand && aktiveSim.optimiertStand === terminSignatur(aktiveSim.tasks);
-  const abweichendeTasks = aktiveSim && zeitplanStatus?.bereit && !ausOptimierung
-    ? zeitplanAbweichendeTasks(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, aktiveSim.zeiteinheit)
+  // Termine aus "Auslastung optimieren" (am Task unverändert seither) weichen gewollt von der berechneten Dauer ab → nicht melden
+  const optimierte = optimierteTasks(aktiveSim?.tasks ?? [], aktiveSim?.optimiertStand, aktiveSim?.stammdaten ?? LEERE_STAMMDATEN, aktiveSim?.kalender ?? LEERER_KALENDER);
+  const abweichendeTasks = aktiveSim && zeitplanStatus?.bereit
+    ? zeitplanAbweichendeTasks(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, aktiveSim.zeiteinheit, optimierte)
     : [];
   const zeitplanAenderungen = abweichendeTasks.length > 0;
   // "Auslastung optimieren" — mit Kranpersonal (Tab Ressourcen → Kräne & Personal) arbeitet das Personal unter jedem Kran möglichst
@@ -709,7 +709,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
             {/* Einstellungen: scrollt, wenn der Platz nicht reicht */}
             <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "0 16px 12px", fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5, background: "#fafbfc" }}>
               {nurDauern ? (
-                ausOptimierung && <div style={{ marginTop: 12, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
+                optimierte.size > 0 && <div style={{ marginTop: 12, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
                   Die Termine stammen aus «Optimieren» — Übernehmen ersetzt die Optimierung.</div>
               ) : (<>
                 <div style={abschnitt}>REIHENFOLGE</div>

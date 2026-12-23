@@ -16,8 +16,7 @@ import { fmtZahl, fmtZahlMitVorzeichen, ZahlFeld } from "./zahlFormat";
 import { berechneMenge, mengeStatus } from "./formelHelpers";
 import { kalkulationAlsCsv, parseKalkulationCsv, kalkulationAlsJson, parseKalkulationJson } from "./kalkulationExportHelpers";
 import Schwebend from "./Schwebend";
-import { zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
-import { terminSignatur } from "./auslastungOptimieren";
+import { optimierteTasks, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
 import PunkteMenu from "./PunkteMenu";
 
 interface Props {
@@ -440,14 +439,14 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     );
   }
 
-  // Bauablauf aus "Auslastung optimieren" und seither unverändert → die optimierte Dauer gilt als berechnet (Verstärkung durch
+  // Task aus "Auslastung optimieren" und seither unverändert → die optimierte Dauer gilt als berechnet (Verstärkung durch
   // freies Personal, Wartezeiten, Raster); die Rechnung nur mit Min. Personen steht im Tooltip
-  const optimiert = !!sim.optimiertStand && sim.optimiertStand === terminSignatur(sim.tasks);
+  const optimiert = optimierteTasks(sim.tasks, sim.optimiertStand, stammdaten, kalender);
   const zeilen: Zeile[] = sim.tasks.map((t, i) => {
     if (t.isGroup || istGruppe(sim.tasks, i) || t.meilenstein) return null; // Meilensteine: Dauer 0, nichts zu kalkulieren
     const geplant = dauerTage(t, kalender); // Arbeitstage (bei Halbtagen/Uhrzeit mit Nachkommastellen)
     const kolonnenDauer = dauerBerechnetTask(t, stammdaten, sim.zeiteinheit);
-    const ph = optimiert && t.berechneteDauerManuell == null ? schritteFuerTask(t, stammdaten).reduce((s, x) => s + x.phasen.reduce((a, p) => a + p.personenstunden, 0), 0) : 0;
+    const ph = optimiert.has(t.id) && t.berechneteDauerManuell == null ? schritteFuerTask(t, stammdaten).reduce((s, x) => s + x.phasen.reduce((a, p) => a + p.personenstunden, 0), 0) : 0;
     if (ph > 0 && geplant > 0) {
       const std = stammdaten.arbeitszeitStdProTag;
       const kraeneText = (t.kraene ?? []).map(id => sim.kraene?.find(k => k.id === id)?.name).filter(Boolean).join(", ");
@@ -506,7 +505,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   }
   const kuerzelKategorien = [...summeProKuerzel.keys()].sort();
   // Hinweis: so viele Tasks hätten mit "Berechnete Dauer übernehmen" (Tab Bauteile) andere Termine im Gantt
-  const anzahlZeitplanAbweichend = optimiert ? 0 : zeitplanAbweichendeTasks(sim.tasks, stammdaten, kalender, sim.zeiteinheit).length;
+  const anzahlZeitplanAbweichend = zeitplanAbweichendeTasks(sim.tasks, stammdaten, kalender, sim.zeiteinheit, optimiert).length;
 
   // Automatische Spaltenbreiten: breitester Inhalt je Spalte (gemessen in der Schrift der App) + Zellabstand,
   // mindestens die Standardbreite; von Hand gezogene Breiten gehen vor.
@@ -894,7 +893,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
             <span style={{ display: "inline-block", width: 7, height: 7, background: "#fff", border: "1px solid #999", verticalAlign: "middle" }} /> Leere Felder
           </span>
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4 }}>
-            {optimiert && (
+            {optimiert.size > 0 && (
               <span title="Die Termine stammen aus Tab Bauteile → Werkzeuge → «Auslastung optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
                 style={{ fontSize: 11, color: "#2e8b57", whiteSpace: "nowrap", cursor: "help" }}>⚡ Termine aus Auslastung optimieren</span>
             )}
