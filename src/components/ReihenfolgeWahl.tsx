@@ -1,11 +1,11 @@
 // ReihenfolgeWahl.tsx — Dialog «Auslastung optimieren»: wählt, wer zuerst Personal bekommt, und zeigt zu jeder Reihenfolge gleich
-// Bauende und Auslastung. Gerechnet wird im Hintergrund, eine nach der andern — sonst sieht man nicht, dass eine andere Reihenfolge
+// Bauende und Auslastung. Gerechnet wird im Hintergrund (optimierLauf.ts) — sonst sieht man nicht, dass eine andere Reihenfolge
 // Wochen spart.
 import { useEffect, useState } from "react";
 import type { SimProjekt, GruppenReihenfolge } from "../types";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
-import { optimiereAuslastung } from "./auslastungOptimieren";
+import { optimiereImHintergrund } from "./optimierLauf";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { durchschnittlicheAuslastung } from "./kranHelpers";
 import { fmtZahl } from "./zahlFormat";
@@ -30,24 +30,19 @@ export default function ReihenfolgeWahl({ sim, gruppen, luecken, abBeginn, reihe
   const werte = stand && stand.sim === sim && stand.schluessel === schluessel ? stand.werte : {};
 
   useEffect(() => {
-    let aktiv = true;
+    const abbruch = new AbortController();
     const [g, l, ab] = JSON.parse(schluessel) as [GruppenReihenfolge, boolean, boolean];
     const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, kraene = sim.kraene ?? [];
-    (async () => {
-      const fertig: Partial<Record<OptimierReihenfolge, Ergebnis>> = {};
-      for (const [r] of WAHL) {
-        await new Promise(weiter => setTimeout(weiter, 60)); // die Seite bedienbar halten
-        if (!aktiv) return;
-        const status: { abgebrochen?: boolean } = {};
-        const tasks = optimiereAuslastung(sim.tasks, stammdaten, kalender, sim.zeiteinheit ?? "tage", kraene, r, l,
-          { gruppen: g, abBeginn: ab, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal, status });
-        if (status.abgebrochen) return;
-        fertig[r] = { ende: tasks.reduce((m, t) => !t.isGroup && t.end > m ? t.end : m, ""),
-          auslastung: durchschnittlicheAuslastung(tasks, kraene, stammdaten, kalender, sim.unternehmerPersonal) };
-        setStand({ sim, schluessel, werte: { ...fertig } });
-      }
+    const fertig: Partial<Record<OptimierReihenfolge, Ergebnis>> = {};
+    for (const [r] of WAHL) void (async () => {
+      const e = await optimiereImHintergrund({ tasks: sim.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene,
+        reihenfolge: r, luecken: l, optionen: { gruppen: g, abBeginn: ab, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal } }, abbruch.signal);
+      if (!e || abbruch.signal.aborted || e.abgebrochen) return;
+      fertig[r] = { ende: e.tasks.reduce((m, t) => !t.isGroup && t.end > m ? t.end : m, ""),
+        auslastung: durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, sim.unternehmerPersonal) };
+      setStand({ sim, schluessel, werte: { ...fertig } });
     })();
-    return () => { aktiv = false; };
+    return () => abbruch.abort();
   }, [sim, schluessel]);
 
   const alle = Object.values(werte);

@@ -10,7 +10,7 @@ import type { SimProjekt, Task, Kran, UnternehmerPersonal, GruppenReihenfolge } 
 import type { Stammdaten } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN, istMengeKranpflichtig } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
-import { optimiereAuslastung } from "./auslastungOptimieren";
+import { optimiereImHintergrund } from "./optimierLauf";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { istKranfundament } from "./auslastungOptimierenKran";
 import { durchschnittlicheAuslastung, isoPlus, kranstundenProKranUndBucket, personalJeUnternehmerAusKraenen, zeitraeumeUeberKapazitaet, RICHTWERT_PERSONEN_PRO_KRAN } from "./kranHelpers";
@@ -73,19 +73,21 @@ export function unternehmerNachziehen(liste: UnternehmerPersonal[] | undefined, 
 }
 
 /** Varianten rechnen: «heute» zuerst, dann «ausgewogen» und «schnell», wo sie etwas verbessern. fortschritt meldet die Zahl der
- *  gerechneten Varianten; gibt er false zurück, bricht die Suche ab (null). Zwischen den Läufen bekommt die Seite Zeit. */
-export async function kraeneVorschlagen(sim: SimProjekt, o: KranVorschlagOptionen, fortschritt: (n: number) => boolean = () => true): Promise<KranVariante[] | null> {
+ *  gerechneten Varianten; gibt er false zurück, bricht die Suche ab (null); signal bricht auch den laufenden Lauf ab. Gerechnet wird im Hintergrund
+ *  (optimierLauf.ts). */
+export async function kraeneVorschlagen(sim: SimProjekt, o: KranVorschlagOptionen, fortschritt: (n: number) => boolean = () => true,
+  signal?: AbortSignal): Promise<KranVariante[] | null> {
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, heute = sim.kraene ?? [];
   let gerechnet = 0, abgebrochen = false;
   const rechnen = async (art: KranVariante["art"], kraene: Kran[]): Promise<KranVariante | null> => {
     if (!abgebrochen && !fortschritt(gerechnet++)) abgebrochen = true;
     if (abgebrochen) return null;
-    await new Promise(r => setTimeout(r));
-    const status: { abgebrochen?: boolean } = {};
     const unternehmer = kraene === heute ? sim.unternehmerPersonal : unternehmerNachziehen(sim.unternehmerPersonal, heute, kraene);
-    const tasks = optimiereAuslastung(sim.tasks, stammdaten, kalender, sim.zeiteinheit ?? "tage", kraene, o.reihenfolge, o.luecken,
-      { gruppen: o.gruppen, abBeginn: o.abBeginn, baubeginn: sim.baubeginn, unternehmer, status });
-    if (status.abgebrochen) return null;
+    const e = await optimiereImHintergrund({ tasks: sim.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene,
+      reihenfolge: o.reihenfolge, luecken: o.luecken, optionen: { gruppen: o.gruppen, abBeginn: o.abBeginn, baubeginn: sim.baubeginn, unternehmer } }, signal);
+    if (!e) abgebrochen = true;
+    if (!e || e.abgebrochen) return null;
+    const tasks = e.tasks;
     const { serien } = kranstundenProKranUndBucket(tasks, kraene, stammdaten, kalender, "woche");
     return { art, kraene, unternehmer, tasks, ende: bauende(tasks), auslastung: durchschnittlicheAuslastung(tasks, kraene, stammdaten, kalender, unternehmer) ?? 0,
       wochenUeber: zeitraeumeUeberKapazitaet(serien).length };
