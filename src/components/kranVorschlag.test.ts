@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { Kran, SimProjekt, Task, UnternehmerPersonal } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { gruppenReihenfolgeAbgleichen } from "./gruppenReihenfolge";
-import { kraeneVorschlagen, kranFruehestens, kranText, unternehmerNachziehen, groessteKolonnen } from "./kranVorschlag";
+import { kraeneVorschlagen, kranFruehestens, kranText, kranVorFundament, unternehmerNachziehen, groessteKolonnen } from "./kranVorschlag";
 import { personalJeUnternehmerAusKraenen, isoPlus, zeitraeumeUeberKapazitaet } from "./kranHelpers";
 
 const stammdaten = { arbeitszeitStdProTag: 8.5, gewerke: [{ key: "s", label: "Schalung", einheit: "m²",
@@ -62,5 +62,13 @@ describe("Kräne vorschlagen", () => {
     expect(kranText(kraene, kraene)).toBe("");
     expect(groessteKolonnen(tasks, stammdaten)).toEqual(new Map([["Bau", 4]]));
     expect(zeitraeumeUeberKapazitaet([{ kranId: "a", kranName: "a", bedarf: [42.5000001, 44, 0], kapazitaet: [42.5, 42.5, 0] }])).toEqual([1]);
+  });
+
+  it("meldet, wenn der letzte Kran vor dem letzten Kranfundament steht", () => {
+    const f = [{ ...task("f", "Bodenplatte _ Et. Kranfund."), start: "2026-05-07", end: "2026-05-12" }];
+    const k = (von: string) => [kran("K1", "2026-01-08", "2027-01-31"), kran("K3", von, "2027-01-31")];
+    expect(kranVorFundament(f, k("2026-04-14"))).toEqual({ kran: "K3", ab: "2026-04-14", fundament: "2026-05-12" });
+    expect(kranVorFundament(f, k("2026-05-26"))).toBeNull();
+    expect(kranVorFundament([], k("2026-04-14"))).toBeNull();
   });
 });

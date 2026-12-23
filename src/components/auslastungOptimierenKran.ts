@@ -40,6 +40,21 @@ const EPS = 1e-6;
  *  Gruppen und Bauteilart (gruppenReihenfolge.ts, OptimierOptionen.gruppen), bei Gleichstand der kritische Pfad. */
 export type OptimierReihenfolge = "kritischerPfad" | "startdatum" | "gantt" | "gruppen";
 
+export const istKranfundament = (t: Task): boolean => /kranfund/i.test(t.name);
+
+/** Kranfundamente und alles, worauf sie warten: ohne sie steht der Kran nicht — sie bekommen in jeder Reihenfolge zuerst Personal */
+export function kranfundamentKette(tasks: Task[]): Set<string> {
+  const byId = new Map(tasks.map(t => [t.id, t])), erg = new Set<string>();
+  const stapel = tasks.filter(t => !t.isGroup && istKranfundament(t)).map(t => t.id);
+  while (stapel.length) {
+    const t = byId.get(stapel.pop()!);
+    if (!t || erg.has(t.id)) continue;
+    erg.add(t.id);
+    for (const v of vorgaengerListe(t)) stapel.push(v.id);
+  }
+  return erg;
+}
+
 /** Restkette je Task in Tagen: eigene berechnete Dauer + längste Restkette seiner Nachfolger (nur unter den übergebenen Tasks). */
 export function restkettenJeTask(zuPlanen: Task[], stammdaten: Stammdaten, einheit: Zeiteinheit): Map<string, number> {
   const ids = new Set(zuPlanen.map(t => t.id));
@@ -301,7 +316,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
 
   const offen = [...zustand.values()];
   const rang = reihenfolge === "gruppen" && optionen.gruppen ? rangJeTask(tasks, optionen.gruppen) : null;
-  const prio = reihenfolge === "gantt"
+  const nachReihenfolge = reihenfolge === "gantt"
     ? (a: TaskZ, b: TaskZ) => a.i - b.i
     : rang
     ? (a: TaskZ, b: TaskZ) => vergleicheRang(rang.get(a.t.id), rang.get(b.t.id)) || b.restkette - a.restkette
@@ -309,6 +324,8 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
     : reihenfolge === "startdatum"
     ? (a: TaskZ, b: TaskZ) => vergleicheZeitpunkte(startZeitpunkt(a.t), startZeitpunkt(b.t)) || a.i - b.i
     : (a: TaskZ, b: TaskZ) => b.restkette - a.restkette || vergleicheZeitpunkte(startZeitpunkt(a.t), startZeitpunkt(b.t)) || a.i - b.i;
+  const zuerst = kranfundamentKette([...zustand.values()].map(z => z.t));
+  const prio = (a: TaskZ, b: TaskZ) => Number(zuerst.has(b.t.id)) - Number(zuerst.has(a.t.id)) || nachReihenfolge(a, b);
   const aufgabe = (z: TaskZ): KernAufgabe<TaskZ> => ({ ref: z, phasen: z.schritte[z.schritt], kranIds: kraeneDesTasks(z.t, kraene) });
   const maxSlots = 60 * 260 * N; // Schutz: 60 Jahre
   let slot = 0;

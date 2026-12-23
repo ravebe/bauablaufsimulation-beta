@@ -407,11 +407,11 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
         <StatTile label={`${raster === "monat" ? "Monate" : "Wochen"} über Kran-Kapazität`}
           title={`Anzahl ${raster === "monat" ? "Monate" : "Wochen"}, in denen bei mindestens einem Kran der Kranstunden-Bedarf über der verfügbaren Kranzeit liegt. Nach dem Optimieren kommt das nur aus Überstunden: Reste bis 5 % werden am selben Tag fertig (Umschalter Monat/Woche in der Kranoptik)`} wert={String(anzahlUeberKapazitaet)} status={anzahlUeberKapazitaet > 0 ? "warning" : "good"} />
         <StatTile label="Ø Auslastung Personal"
-          title={"Gantt: Ø Auslastung des aktuellen Bauablaufs — Arbeit aller Tage ÷ (eingeplantes Personal × Std./Tag), eingeplant wie die Linie Eingeplant (Personal unter dem Kran + Personen ohne Kran).\nOptimiert: dieselbe Rechnung nach «Auslastung optimieren» mit den Einstellungen des Dialogs (Standard: Nach Gruppen, Lücken füllen, aktuelle Zeiteinheit).\n\nDie Optimierung ist hier nur eine Vorschau — übernehmen in Tab Bauteile → Werkzeuge → «Auslastung optimieren»."}
+          title={"Gantt: Ø Auslastung des aktuellen Bauablaufs — Arbeit aller Tage ÷ (eingeplantes Personal × Std./Tag), eingeplant wie die Linie Eingeplant (Personal unter dem Kran + Personen ohne Kran).\nOptimiert: dieselbe Rechnung nach «Auslastung optimieren» mit den Einstellungen des Dialogs (Standard: Nach Gruppen, Lücken füllen, aktuelle Zeiteinheit) — nur gezeigt, wenn sie höher wäre.\n\nDie Optimierung ist hier nur eine Vorschau — übernehmen in Tab Bauteile → Werkzeuge → «Auslastung optimieren»."}
           wert={auslastungKennzahl ? (
             <>{fmtZahl(auslastungKennzahl.gantt * 100)} %
               <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>Gantt</span>
-              {auslastungKennzahl.optimiert != null && Math.abs(auslastungKennzahl.optimiert - auslastungKennzahl.gantt) > 0.0005 && (<>
+              {auslastungKennzahl.optimiert != null && auslastungKennzahl.optimiert - auslastungKennzahl.gantt > 0.0005 && (<>
                 <span style={{ margin: "0 6px", color: FARBEN.textSekundaer }}>→</span>{fmtZahl(auslastungKennzahl.optimiert * 100)} %
                 <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>optimiert</span>
               </>)}

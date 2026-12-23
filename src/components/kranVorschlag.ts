@@ -12,6 +12,7 @@ import { LEERE_STAMMDATEN, istMengeKranpflichtig } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { optimiereAuslastung } from "./auslastungOptimieren";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
+import { istKranfundament } from "./auslastungOptimierenKran";
 import { durchschnittlicheAuslastung, isoPlus, kranstundenProKranUndBucket, personalJeUnternehmerAusKraenen, zeitraeumeUeberKapazitaet, RICHTWERT_PERSONEN_PRO_KRAN } from "./kranHelpers";
 
 /** So viele Kalendertage nach dem letzten Kranfundament darf der Kran stehen (Aushärten und Montage) */
@@ -31,8 +32,16 @@ const bauende = (ts: Task[]) => echte(ts).reduce((m, t) => t.end > m ? t.end : m
 
 /** Frühester Tag, an dem ein Kran auf seinem Fundament stehen kann — null ohne Kranfundament im Gantt */
 export function kranFruehestens(tasks: Task[]): string | null {
-  const ende = bauende(tasks.filter(t => /kranfund/i.test(t.name)));
+  const ende = bauende(tasks.filter(istKranfundament));
   return ende ? isoPlus(ende, KRANFUNDAMENT_TAGE) : null;
+}
+
+/** Der zuletzt aufgestellte Kran, wenn er schon arbeitet, bevor das letzte Kranfundament fertig ist — sonst null. Welcher Kran auf
+ *  welchem Fundament steht, sagt das Gantt nicht; frühere Kräne können darum nicht geprüft werden. */
+export function kranVorFundament(tasks: Task[], kraene: Kran[]): { kran: string; ab: string; fundament: string } | null {
+  const fundament = bauende(tasks.filter(istKranfundament));
+  const letzter = kraene.filter(k => k.verfuegbarVon).sort((a, b) => b.verfuegbarVon!.localeCompare(a.verfuegbarVon!))[0];
+  return fundament && letzter && letzter.verfuegbarVon! <= fundament ? { kran: letzter.name, ab: letzter.verfuegbarVon!, fundament } : null;
 }
 
 /** Grösste Min. Personen je Unternehmer unter den kranpflichtigen Arbeiten, die im Gantt vorkommen */

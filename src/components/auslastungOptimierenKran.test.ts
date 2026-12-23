@@ -41,6 +41,15 @@ describe("Auslastung optimieren mit Kranpersonal", () => {
       .toEqual(["A 2026-11-09–2026-11-10"]);
   });
 
+  it("Kranfundament und sein Vorgänger kommen in jeder Reihenfolge zuerst", () => {
+    const ts = [task("A", { mengen: { sch: 64 } }), task("A2", { mengen: { sch: 64 }, predecessorId: "A" }), task("V", { mengen: { sch: 32 } }),
+      task("F", { name: "Bodenplatte _ FU_Et. Kranfund.", mengen: { sch: 32 }, predecessorId: "V" })];
+    for (const r of ["kritischerPfad", "startdatum", "gantt"] as const) {
+      const neu = optimiereAuslastung(ts, stammdaten, KAL, "tage", kran([{ unternehmer: "Bau AG", personen: 4 }]), r);
+      expect([r, ...[...neu].sort((a, b) => a.start.localeCompare(b.start)).slice(0, 2).map(t => t.id)]).toEqual([r, "V", "F"]);
+    }
+  });
+
   it("Task mit zwei Kränen: das Personal beider Kräne arbeitet, auch im Tagesablauf", () => {
     // je Kran 4 Leute der Bau AG; beide Wände dürfen an beide Kräne → parallel statt nacheinander nur mit Kran 1
     const kraene = ["k1", "k2"].map(id => ({ id, name: id, personal: [{ id: "p", unternehmer: "Bau AG", personen: 4 }] })) as Kran[];
