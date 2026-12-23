@@ -9,6 +9,7 @@ import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { regelnAnwenden, regelWirkt, regelOptionen, auswahlText, vorText, bezugText, REGEL_FELD_LABEL } from "./ablaufRegeln";
 import type { RegelOptionen } from "./ablaufRegeln";
 import type { FestWiderspruch } from "./auslastungOptimierenKran";
+import { begriffeVon, enthaeltBegriff } from "./begriffe";
 
 const feldStil: React.CSSProperties = { fontSize: 11, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff" };
 const knopf: React.CSSProperties = { border: "1px solid var(--tc-border)", background: "#fff", cursor: "pointer", fontSize: 10, padding: "0 5px", lineHeight: "18px", color: "var(--tc-text-2)" };
@@ -84,10 +85,10 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
   };
   const unterste = optionen.ebenen.length ? optionen.ebenen[optionen.ebenen.length - 1].ebene : 1;
   // Vorlage «Geschoss nach Decke darunter»: alles in einer Gruppe (z.B. EG) erst nach der Decke der Gruppe darunter (UG) — Bauteilart
-  // der Decke vorbelegt, wenn eine Leistungsposition «Decke» heisst
+  // der Platten vorbelegt, wenn Leistungspositionen so heissen (Begriffe des Projekts)
   const geschossVorlage = (): Omit<AblaufRegel, "id"> => {
-    const decke = optionen.kuerzel.filter(k => /decke/i.test(k.label));
-    return { name: "Geschoss nach Decke darunter", aktiv: true, vor: [{ feld: "kuerzel", werte: decke.length === 1 ? [decke[0].wert] : [] }], nach: [],
+    const platten = optionen.kuerzel.filter(k => enthaeltBegriff(k.label, begriffeVon(sim).platten));
+    return { name: "Geschoss nach Decke darunter", aktiv: true, vor: [{ feld: "kuerzel", werte: platten.map(k => k.wert) }], nach: [],
       bezug: "darunter", ebene: unterste, wartetage: 0 };
   };
   useEffect(() => {
@@ -268,7 +269,7 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
           </button>
           {!regeln.some(r => r.nachKran) && <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "5px 10px" }}
             title="Decken in den Kranaussparungen erst schliessen, wenn alle Arbeiten mit Kran fertig sind — Name und Tage für den Abbau anpassen"
-            onClick={() => hinzufuegen({ name: "Kranaussparung nach dem Kranabbau", aktiv: true, vor: [], nach: [{ feld: "name", werte: ["Kranaussparung"] }], bezug: "ueberall", wartetage: 2, nachKran: true })}>
+            onClick={() => hinzufuegen({ name: "Kranaussparung nach dem Kranabbau", aktiv: true, vor: [], nach: [{ feld: "name", werte: begriffeVon(sim).kranaussparung }], bezug: "ueberall", wartetage: begriffeVon(sim).kranabbauTage, nachKran: true })}>
             + Vorlage «Kranaussparung»
           </button>}
         </div>

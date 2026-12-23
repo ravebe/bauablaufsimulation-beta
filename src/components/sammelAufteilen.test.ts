@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import type { Task } from "../types";
 import { vorgaengerListe } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
-import { aufteilbareGruppen, etappeNachLage, etappeUnbekannt, ladeBoxen, sammelAufteilen } from "./sammelAufteilen";
+import { aufteilbareGruppen, etappeNachLage, ladeBoxen, sammelAufteilen } from "./sammelAufteilen";
+import { etappeUnbekannt } from "./gruppieren";
 import type { Grundriss } from "./sammelAufteilen";
 import { gruppenJeTask } from "./gruppenReihenfolge";
 
@@ -21,7 +22,7 @@ const boxen = new Map<string, Grundriss>([["d11", r(5, 5, 10)], ["d12", r(5, 5, 
 describe("Sammelgruppen nach Lage aufteilen", () => {
   it("findet Sammelgruppen; nur «X» heisst Etappe unbekannt", () => {
     expect(aufteilbareGruppen(tasks())).toEqual(["X"]);
-    expect(["X", "Et. X", "alle", "Et. 1-14"].map(etappeUnbekannt)).toEqual([true, true, false, false]);
+    expect(["X", "Et. X", "alle", "Et. 1-14"].map(w => etappeUnbekannt(w))).toEqual([true, true, false, false]);
   });
 
   it("Decke im eigenen Geschoss, sonst darunter; ohne Lage keine Zuteilung", () => {

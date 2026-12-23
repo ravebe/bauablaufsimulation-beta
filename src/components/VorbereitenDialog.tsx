@@ -1,14 +1,16 @@
 // VorbereitenDialog.tsx — Werkzeuge → «Bauablauf vorbereiten»: zeigt, was einem sauberen Bauablauf im Weg steht, und behebt die gewählten
 // Punkte in einem Schritt (vorbereiten.ts, gruppieren.ts). Danach öffnet sich auf Wunsch gleich «Auslastung optimieren».
 import { useEffect, useMemo, useState } from "react";
-import type { SimProjekt } from "../types";
+import type { SimProjekt, Begriffe } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
-import { gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe, simGruppieren, werteSortieren } from "./gruppieren";
+import { nameTeile, gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe, etappeUnbekannt, unbekannteWerte, simGruppieren, werteSortieren } from "./gruppieren";
 import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, fundamentRegel, kranaussparungRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, plattenKuerzel } from "./vorbereiten";
 import type { Grundriss } from "./sammelAufteilen";
-import { aufteilbareGruppen, etappeNachLage, etappeUnbekannt, ladeBoxen } from "./sammelAufteilen";
+import { aufteilbareGruppen, etappeNachLage, ladeBoxen } from "./sammelAufteilen";
 import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
+import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
+import BegriffeEditor from "./BegriffeEditor";
 import { fmtZahl } from "./zahlFormat";
 
 interface Props { api: ApiInstance | null; sim: SimProjekt; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void }
@@ -34,16 +36,51 @@ function Haken({ an, setAn, children }: { an: boolean; setAn: (b: boolean) => vo
   );
 }
 
-export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehmen }: Props) {
+/** Reihenfolge der Gruppen einer Ebene. Kennt die App den Platz einer Gruppe nicht, wird gewarnt; mit den Pfeilen ordnen, dann bestätigen. */
+function EbenenReihenfolge({ ebene, werte, fremd, festgelegt, onFestlegen }: { ebene: number; werte: string[]; fremd: string[]; festgelegt: boolean; onFestlegen: (w: string[]) => void }) {
+  const [offen, setOffen] = useState(false);
+  const schieben = (i: number, um: number) => { const w = [...werte]; [w[i], w[i + um]] = [w[i + um], w[i]]; setOffen(true); onFestlegen(w); };
+  const klein: React.CSSProperties = { fontSize: 11, padding: "0 6px", height: 20 };
+  return (
+    <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>
+      Ebene {ebene}: {werte.join(" → ") || "keine Werte"}
+      {werte.length > 1 && !fremd.length && !offen && <button className="tc-btn-ghost" style={{ ...klein, marginLeft: 6 }} onClick={() => setOffen(true)}>{festgelegt ? "von Hand geordnet, ändern" : "ändern"}</button>}
+      {fremd.length > 0 && <div role="alert" style={{ marginTop: 4, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
+        Den Platz von {fremd.slice(0, 5).map(w => `«${w}»`).join(", ")}{fremd.length > 5 ? " …" : ""} kennt die App nicht, {fremd.length === 1 ? "sie steht" : "sie stehen"} wie im Gantt. Bitte prüfen: Geschosse von unten nach
+        oben, Etappen in der Baureihenfolge. Sonst wirken Regeln mit «Geschoss darunter» falsch.</div>}
+      {(offen || fremd.length > 0) && werte.length > 1 && <div style={{ marginTop: 4, display: "grid", gap: 2, maxHeight: 200, overflowY: "auto" }}>
+        {werte.map((w, i) => <div key={w} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button className="tc-btn-ghost" style={klein} disabled={i === 0} aria-label={`${w} nach vorne`} onClick={() => schieben(i, -1)}>↑</button>
+          <button className="tc-btn-ghost" style={klein} disabled={i === werte.length - 1} aria-label={`${w} nach hinten`} onClick={() => schieben(i, 1)}>↓</button>
+          <span style={{ color: fremd.includes(w) ? "#8a5a00" : "var(--tc-text-2)" }}>{i + 1}. {w}</span></div>)}
+      </div>}
+      {fremd.length > 0 ? <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 8px", marginTop: 4 }} onClick={() => onFestlegen(werte)}>Reihenfolge stimmt</button>
+        : offen && <button className="tc-btn-ghost" style={{ ...klein, marginTop: 4 }} onClick={() => setOffen(false)}>Liste schliessen</button>}
+    </div>
+  );
+}
+
+/** Hält die Begriffe des Projekts, solange der Dialog offen ist (gespeichert beim Übernehmen). Ändern sie sich, beginnen die Vorschläge
+ *  neu — ausser bei der Reihenfolge der Gruppen, die nur sortiert. */
+export default function VorbereitenDialog({ sim, ...rest }: Props) {
+  const [begriffe, setBegriffe] = useState(sim.begriffe);
+  const [begriffeOffen, setBegriffeOffen] = useState(false);
+  const mitBegriffen = useMemo(() => begriffe === sim.begriffe ? sim : { ...sim, begriffe }, [sim, begriffe]);
+  return <Inhalt key={JSON.stringify({ ...begriffe, reihenfolge: undefined })} {...rest} sim={mitBegriffen} setBegriffe={setBegriffe} begriffeOffen={begriffeOffen} setBegriffeOffen={setBegriffeOffen} />;
+}
+
+interface InhaltProps extends Props { setBegriffe: (b: Begriffe | undefined) => void; begriffeOffen: boolean; setBegriffeOffen: (b: boolean) => void }
+function Inhalt({ api, sim, onSchliessen, onUebernehmen, setBegriffe, begriffeOffen, setBegriffeOffen }: InhaltProps) {
+  const begriffe = useMemo(() => begriffeVon(sim), [sim]);
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN;
-  const quellen = useMemo(() => gruppenQuellen(sim.tasks), [sim.tasks]);
-  const vorschlag = useMemo(() => quellenVorschlag(sim.tasks), [sim.tasks]);
+  const quellen = useMemo(() => gruppenQuellen(sim.tasks, begriffe.trenner), [sim.tasks, begriffe]);
+  const vorschlag = useMemo(() => quellenVorschlag(sim.tasks, begriffe), [sim.tasks, begriffe]);
   const ebenenJetzt = useMemo(() => bauablaufReihenfolge(sim).stufen.filter(s => s.quelle === "gruppe").length, [sim]);
   const kran = useMemo(() => kranBefund(sim.tasks, sim.kraene ?? [], stammdaten), [sim.tasks, sim.kraene, stammdaten]);
   const leer = useMemo(() => leereTasks(sim.tasks), [sim.tasks]);
   const fehlend = useMemo(() => fehlendeKuerzel(sim.tasks, stammdaten), [sim.tasks, stammdaten]);
   const befunde = useMemo(() => mengenBefunde(sim.tasks, stammdaten), [sim.tasks, stammdaten]);
-  const preise = useMemo(() => fragwuerdigePreise(sim.tasks, stammdaten), [sim.tasks, stammdaten]);
+  const preise = useMemo(() => fragwuerdigePreise(sim.tasks, stammdaten, begriffe.preisFraglich), [sim.tasks, stammdaten, begriffe]);
   const fruehester = useMemo(() => sim.tasks.filter(t => !t.isGroup && t.start && !leer.includes(t)).map(t => t.start).sort()[0] ?? "", [sim.tasks, leer]);
 
   const [gruppieren, setGruppieren] = useState(ebenenJetzt === 0 && !!vorschlag[0]);
@@ -52,8 +89,8 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
   const [mengenAus, setMengenAus] = useState<string[]>([]); // abgewählte Befunde
   const [kraene, setKraene] = useState(true);
   const [unbenutzte, setUnbenutzte] = useState(true);
-  const [leerBehalten, setLeerBehalten] = useState<string[]>(() => { const weg = ueberholteTasks(sim.tasks); return leer.filter(t => !weg.has(t.id)).map(t => t.id); });
-  const [ersatz, setErsatz] = useState<Record<string, string>>(() => Object.fromEntries([...fehlend.keys()].map(k => [k, ersatzVorschlag(sim.tasks, stammdaten, k)])));
+  const [leerBehalten, setLeerBehalten] = useState<string[]>(() => { const weg = ueberholteTasks(sim.tasks, begriffe.trenner); return leer.filter(t => !weg.has(t.id)).map(t => t.id); });
+  const [ersatz, setErsatz] = useState<Record<string, string>>(() => Object.fromEntries([...fehlend.keys()].map(k => [k, ersatzVorschlag(sim.tasks, stammdaten, k, begriffe.trenner)])));
   const [sammelAus, setSammelAus] = useState<string[]>([]); // abgewählte Sammelgruppen
   const [festeDauer, setFesteDauer] = useState(true);
   const ohneAufwand = useMemo(() => tasksOhneAufwand(sim.tasks), [sim.tasks]);
@@ -65,15 +102,15 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
   const [altVorgaenger, setAltVorgaenger] = useState(true);
 
   const wahl = useMemo(() => gruppieren ? [ebene1, ebene2 === ebene1 ? "" : ebene2].filter(Boolean) : [], [gruppieren, ebene1, ebene2]);
-  const gruppen = useMemo(() => gruppiere(sim.tasks, wahl), [sim.tasks, wahl]);
-  const sammel = useMemo(() => gruppen.ebenen.length > 1 ? gruppen.ebenen[0].filter(istSammelgruppe) : [], [gruppen]);
+  const gruppen = useMemo(() => gruppiere(sim.tasks, wahl, begriffe), [sim.tasks, wahl, begriffe]);
+  const sammel = useMemo(() => gruppen.ebenen.length > 1 ? gruppen.ebenen[0].filter(w => istSammelgruppe(w, begriffe)) : [], [gruppen, begriffe]);
   const ebenenDanach = wahl.length ? gruppen.ebenen.filter(e => e.length).length : ebenenJetzt;
   const regelNoetig = useMemo(() => !!geschossRegel(sim, sim.tasks, ebenenDanach), [sim, ebenenDanach]);
   // Fundamente in mehreren Geschossen erst nach dem Gliedern sichtbar
   const fundamentNoetig = useMemo(() => { const g = wahl.length ? simGruppieren(sim, gruppen, []) : sim; return !!fundamentRegel(g, g.tasks, ebenenDanach); }, [sim, wahl, gruppen, ebenenDanach]);
   // Bauteile ohne Etappe: Lage aus dem Modell laden, sobald es solche gibt
   const gegliedert = wahl.length ? gruppen.tasks : sim.tasks;
-  const aufteilbar = useMemo(() => aufteilbareGruppen(gegliedert), [gegliedert]);
+  const aufteilbar = useMemo(() => aufteilbareGruppen(gegliedert, begriffe), [gegliedert, begriffe]);
   const [lageUm, setLageUm] = useState<string[]>([]); // von der Vorgabe (etappeUnbekannt) abweichend angeklickt
   const [boxen, setBoxen] = useState<Map<string, Grundriss> | null>(null);
   const [boxFehler, setBoxFehler] = useState("");
@@ -85,16 +122,16 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
       e => { if (aktiv) setBoxFehler(e instanceof Error ? e.message : String(e)); });
     return () => { aktiv = false; };
   }, [api, lageNoetig, sim.tasks]);
-  const zuteilung = useMemo(() => boxen && lageNoetig ? etappeNachLage(gegliedert, aufteilbar, plattenKuerzel(gegliedert, stammdaten), boxen) : null, [boxen, lageNoetig, gegliedert, aufteilbar, stammdaten]);
+  const zuteilung = useMemo(() => boxen && lageNoetig ? etappeNachLage(gegliedert, aufteilbar, plattenKuerzel(gegliedert, stammdaten, begriffe), boxen, begriffe) : null, [boxen, lageNoetig, gegliedert, aufteilbar, stammdaten, begriffe]);
   const verteilt = useMemo(() => {
     const lage = gruppenJeTask(gegliedert);
     return new Map(aufteilbar.map(s => {
       const guids = gegliedert.filter(t => !t.isGroup && lage.get(t.id)?.get(1) === s && lage.get(t.id)?.get(2)).flatMap(t => t.objektGuids), je = new Map<string, number>();
       for (const g of guids) { const e = zuteilung?.get(g); if (e) je.set(e, (je.get(e) ?? 0) + 1); }
-      return [s, { total: guids.length, treffer: [...je.values()].reduce((a, b) => a + b, 0), je: werteSortieren([...je.keys()]).map(e => `${e}: ${je.get(e)}`) }];
+      return [s, { total: guids.length, treffer: [...je.values()].reduce((a, b) => a + b, 0), je: werteSortieren([...je.keys()], begriffe).map(e => `${e}: ${je.get(e)}`) }];
     }));
-  }, [gegliedert, aufteilbar, zuteilung]);
-  const aufteilenAn = (s: string) => !!verteilt.get(s)?.treffer && etappeUnbekannt(s) !== lageUm.includes(s);
+  }, [gegliedert, aufteilbar, zuteilung, begriffe]);
+  const aufteilenAn = (s: string) => !!verteilt.get(s)?.treffer && etappeUnbekannt(s, begriffe) !== lageUm.includes(s);
   const aufteilenListe = aufteilbar.filter(aufteilenAn).join("|");
   const aufteilen = useMemo(() => boxen && aufteilenListe ? { gruppen: aufteilenListe.split("|"), boxen } : undefined, [boxen, aufteilenListe]);
   const optionen = useMemo(() => ({ aufteilen, gruppen: wahl, sammel: sammel.filter(s => !sammelAus.includes(s)), festeDauer, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
@@ -121,12 +158,13 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
         <div style={{ padding: "0 16px 8px", fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5, overflowY: "auto" }}>
           <Abschnitt titel="1. Gliederung">
             {ebenenJetzt > 0 && <div>Das Gantt hat schon {n(ebenenJetzt, "Gruppenebene", "Gruppenebenen")}.</div>}
-            {quellen.length === 0 ? <div>Die Task-Namen enthalten keine Teile mit «_» und keine Spalten oder Attribute, nach denen gegliedert werden kann.</div> : <>
+            {quellen.length === 0 ? <div>Die Task-Namen enthalten keine Teile mit «{begriffe.trenner}» und keine Spalten oder Attribute, nach denen gegliedert werden kann.</div> : <>
               <Haken an={gruppieren} setAn={setGruppieren}>{ebenenJetzt > 0 ? "Neu gliedern (ersetzt die bisherigen Gruppen)" : "Tasks in Gruppen gliedern — ohne Gruppen wirken Regeln wie «in derselben Gruppe» nicht"}</Haken>
               {gruppieren && <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 8px", paddingLeft: 20, alignItems: "center" }}>
                 <span>Ebene 1</span>{quellenWahl(ebene1, setEbene1, "wählen …")}
                 <span>Ebene 2</span>{quellenWahl(ebene2, setEbene2, "keine")}
-                {gruppen.ebenen.map((e, i) => <div key={i} style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>Ebene {i + 1}: {e.join(" → ") || "keine Werte"}</div>)}
+                {gruppen.ebenen.map((e, i) => <EbenenReihenfolge key={i} ebene={i + 1} werte={e} fremd={unbekannteWerte(e, begriffe)} festgelegt={e.some(w => begriffe.reihenfolge.includes(w))}
+                  onFestlegen={w => setBegriffe(reihenfolgeFestlegen(sim.begriffe, w))} />)}
                 {wahl.length > 0 && gruppen.ohne.length > 0 && <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--tc-text-3)" }}>
                   {n(gruppen.ohne.length, "Task", "Tasks")} ohne Gruppe, zuoberst: {gruppen.ohne.slice(0, 5).map(t => t.name).join(", ")}{gruppen.ohne.length > 5 ? " …" : ""}</div>}
                 {sammel.filter(s => !aufteilenAn(s) || verteilt.get(s)!.treffer < verteilt.get(s)!.total).map(s => <div key={s} style={{ gridColumn: "1 / -1" }}><Haken an={!sammelAus.includes(s)} setAn={() => setSammelAus(l => umschalten(l, s))}>
@@ -142,6 +180,11 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
                   : <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>«{s}» ({n(v.total, "Bauteil", "Bauteile")}): {boxFehler ? `Lage im Modell nicht lesbar (${boxFehler})` : !api || boxen ? "Lage im Modell nicht bekannt — ist das Modell im Viewer geladen?" : "Lage im Modell wird geladen …"}</div>}
               </div>); })}
           </Abschnitt>
+
+          <details open={begriffeOffen} style={{ padding: "0 0 8px" }}>
+            <summary style={{ cursor: "pointer" }} onClick={e => { e.preventDefault(); setBegriffeOffen(!begriffeOffen); }}>Begriffe im Modell anpassen{sim.begriffe ? " (angepasst)" : ""}</summary>
+            {begriffeOffen && <BegriffeEditor wert={sim.begriffe} onChange={setBegriffe} />}
+          </details>
 
           <Abschnitt titel="2. Mengen" erledigt={befunde.length ? undefined : "keine Auffälligkeiten"}>
             {befunde.map(b => (
@@ -164,7 +207,7 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
             {leer.length > 0 && <details style={{ paddingLeft: 20, fontSize: 11 }}><summary>Einzeln wählen — nicht angehakt sind Tasks, die noch gebraucht werden könnten</summary>
               {leer.map(t => <Haken key={t.id} an={!leerBehalten.includes(t.id)} setAn={() => setLeerBehalten(l => umschalten(l, t.id))}>{t.name}</Haken>)}</details>}
             {ohneAufwand.length > 0 && <Haken an={festeDauer} setAn={setFesteDauer}>{n(ohneAufwand.length, "Task", "Tasks")} mit Bauteilen, aber ohne Leistungsposition: bisherige Dauer fest
-              eintragen — sonst bleiben sie beim Optimieren stehen und erscheinen im Modell zu früh ({[...new Set(ohneAufwand.map(t => t.name.split("_")[0].trim()))].slice(0, 5).join(", ")})</Haken>}
+              eintragen — sonst bleiben sie beim Optimieren stehen und erscheinen im Modell zu früh ({[...new Set(ohneAufwand.map(t => nameTeile(t.name, begriffe.trenner)[0] ?? t.name))].slice(0, 5).join(", ")})</Haken>}
             {[...fehlend].map(([k, anzahl]) => (
               <div key={k}>{k} fehlt in Tab Ressourcen ({n(anzahl, "Task", "Tasks")}), rechnen wie{" "}
                 <select style={feld} value={ersatz[k] ?? ""} onChange={e => setErsatz(x => ({ ...x, [k]: e.target.value }))}>
@@ -178,7 +221,7 @@ export default function VorbereitenDialog({ api, sim, onSchliessen, onUebernehme
           <Abschnitt titel="5. Reihenfolge">
             {regelNoetig && <Haken an={regel} setAn={setRegel}>Regel «Geschoss nach Platte darunter» anlegen: Arbeiten beginnen erst, wenn Decke bzw. Bodenplatte darunter fertig ist</Haken>}
             {fundamentNoetig && <Haken an={fundRegel} setAn={setFundRegel}>Regel «Fundamente nach Fundamenten darunter» anlegen: z.B. Frostriegel im UG erst nach den Fundamenten derselben Etappe</Haken>}
-            {kranRegelNoetig && <Haken an={kranRegel} setAn={setKranRegel}>Regel «Kranaussparung nach dem Kranabbau» anlegen: Decken in den Kranaussparungen erst schliessen, wenn alle Arbeiten mit Kran fertig sind (+ 2 Tage Abbau)</Haken>}
+            {kranRegelNoetig && <Haken an={kranRegel} setAn={setKranRegel}>Regel «Kranaussparung nach dem Kranabbau» anlegen: Decken in den Kranaussparungen erst schliessen, wenn alle Arbeiten mit Kran fertig sind (+ {begriffe.kranabbauTage} Tage Abbau)</Haken>}
             <Haken an={altVorgaenger} setAn={setAltVorgaenger}>Automatische Vorgänger neu bestimmen und Vorgänger von Hand entfernen, die einer Regel widersprechen</Haken>
             {ergebnis.widersprueche.length > 0 && <details style={{ paddingLeft: 20, fontSize: 11 }}><summary>{n(ergebnis.widersprueche.length, "Vorgänger", "Vorgänger")} von Hand {ergebnis.widersprueche.length === 1 ? "entfällt" : "entfallen"}</summary>
               {ergebnis.widersprueche.map((w, i) => <div key={i}>«{w.task}» wartete auf «{w.vorgaenger}»</div>)}</details>}

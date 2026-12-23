@@ -8,6 +8,7 @@ import { LEERER_KALENDER } from "./kalenderHelpers";
 import { optimiereImHintergrund } from "./optimierLauf";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { durchschnittlicheAuslastung } from "./kranHelpers";
+import { begriffeVon } from "./begriffe";
 import { fmtZahl } from "./zahlFormat";
 
 const WAHL: [OptimierReihenfolge, string, string][] = [
@@ -36,7 +37,7 @@ export default function ReihenfolgeWahl({ sim, gruppen, luecken, abBeginn, reihe
     const fertig: Partial<Record<OptimierReihenfolge, Ergebnis>> = {};
     for (const [r] of WAHL) void (async () => {
       const e = await optimiereImHintergrund({ tasks: sim.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene,
-        reihenfolge: r, luecken: l, optionen: { gruppen: g, abBeginn: ab, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal } }, abbruch.signal);
+        reihenfolge: r, luecken: l, optionen: { gruppen: g, abBeginn: ab, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament } }, abbruch.signal);
       if (!e || abbruch.signal.aborted || e.abgebrochen) return;
       fertig[r] = { ende: e.tasks.reduce((m, t) => !t.isGroup && t.end > m ? t.end : m, ""),
         auslastung: durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, sim.unternehmerPersonal) };

@@ -11,6 +11,8 @@ import { formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
 import { gruppiere, simGruppieren, nameTeile } from "./gruppieren";
 import { regelnAnwenden, bleibtStehen } from "./ablaufRegeln";
 import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
+import { STANDARD_BEGRIFFE, begriffeVon, enthaeltBegriff } from "./begriffe";
+import type { AlleBegriffe } from "./begriffe";
 import type { Grundriss } from "./sammelAufteilen";
 import { etappeNachLage, sammelAufteilen } from "./sammelAufteilen";
 
@@ -153,10 +155,10 @@ export function leereTasks(tasks: Task[]): Task[] {
 
 /** Leere Tasks, die bedenkenlos weg können: ohne gegliederten Namen (Versuche wie «ASD»), oder ein Task gleichen Bauteils und Geschosses mit
  *  anderer Etappe hat die Bauteile (nach einer Modelländerung neu erzeugt, z.B. «Dorn_02 _ 2. OG_Et. X» → «Dorn_02 _ 2. OG_X») */
-export function ueberholteTasks(tasks: Task[]): Set<string> {
-  const stamm = (t: Task) => nameTeile(t.name).slice(0, -1).join("_").toLowerCase();
-  const mitBauteilen = new Set(echteTasks(tasks).filter(t => t.objektGuids.length && nameTeile(t.name).length > 2).map(stamm));
-  return new Set(leereTasks(tasks).filter(t => nameTeile(t.name).length < 2 || (nameTeile(t.name).length > 2 && mitBauteilen.has(stamm(t)))).map(t => t.id));
+export function ueberholteTasks(tasks: Task[], trenner = STANDARD_BEGRIFFE.trenner): Set<string> {
+  const teile = (t: Task) => nameTeile(t.name, trenner), stamm = (t: Task) => teile(t).slice(0, -1).join("_").toLowerCase();
+  const mitBauteilen = new Set(echteTasks(tasks).filter(t => t.objektGuids.length && teile(t).length > 2).map(stamm));
+  return new Set(leereTasks(tasks).filter(t => teile(t).length < 2 || (teile(t).length > 2 && mitBauteilen.has(stamm(t)))).map(t => t.id));
 }
 
 /** Tasks mit Bauteilen, aber ohne Leistungsposition und feste Dauer (z.B. Dorne, Stützenplatten): Ablaufregeln und Optimieren lassen sie
@@ -166,9 +168,9 @@ export function tasksOhneAufwand(tasks: Task[]): Task[] {
 }
 
 /** Vorschlag für eine fehlende Leistungsposition: die häufigste der Tasks mit demselben Bauteil im Namen («Wand Beton tragend») */
-export function ersatzVorschlag(tasks: Task[], stammdaten: Stammdaten, kuerzel: string): string {
-  const vorhanden = new Set(alleKuerzel(stammdaten)), bauteil = (t: Task) => nameTeile(t.name)[0]?.toLowerCase() ?? "";
-  const namen = new Set(echteTasks(tasks).filter(t => t.bauteilKuerzel === kuerzel && nameTeile(t.name).length > 1).map(bauteil)), n = new Map<string, number>();
+export function ersatzVorschlag(tasks: Task[], stammdaten: Stammdaten, kuerzel: string, trenner = STANDARD_BEGRIFFE.trenner): string {
+  const vorhanden = new Set(alleKuerzel(stammdaten)), bauteil = (t: Task) => nameTeile(t.name, trenner)[0]?.toLowerCase() ?? "";
+  const namen = new Set(echteTasks(tasks).filter(t => t.bauteilKuerzel === kuerzel && nameTeile(t.name, trenner).length > 1).map(bauteil)), n = new Map<string, number>();
   for (const t of echteTasks(tasks)) if (t.bauteilKuerzel && vorhanden.has(t.bauteilKuerzel) && namen.has(bauteil(t))) n.set(t.bauteilKuerzel, (n.get(t.bauteilKuerzel) ?? 0) + 1);
   return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
 }
@@ -180,28 +182,33 @@ export function fehlendeKuerzel(tasks: Task[], stammdaten: Stammdaten): Map<stri
   return erg;
 }
 
-/** Leer oder Platzhalter bis 2 CHF; Bewehrung in kg kostet wirklich so wenig */
-export const preisFraglich = (g: { einheit: string }, r: Rate): boolean => !/^kg$/i.test(g.einheit.trim()) && (r.chfProEinheit ?? 0) <= 2;
+/** Leer oder Platzhalter (bis 2 CHF, je Projekt einstellbar); Bewehrung in kg kostet wirklich so wenig */
+export const preisFraglich = (g: { einheit: string }, r: Rate, bis = STANDARD_BEGRIFFE.preisFraglich): boolean => !/^kg$/i.test(g.einheit.trim()) && (r.chfProEinheit ?? 0) <= bis;
 
-/** Verwendete Positionen ohne brauchbaren Einheitspreis (leer oder höchstens 2 CHF, ausser Bewehrung in kg) — nur Hinweis */
-export function fragwuerdigePreise(tasks: Task[], stammdaten: Stammdaten): { kuerzel: string; bezeichnung: string; preis: number | null }[] {
+/** Verwendete Positionen ohne brauchbaren Einheitspreis (leer oder Platzhalter, ausser Bewehrung in kg) — nur Hinweis */
+export function fragwuerdigePreise(tasks: Task[], stammdaten: Stammdaten, bis?: number): { kuerzel: string; bezeichnung: string; preis: number | null }[] {
   const erg: { kuerzel: string; bezeichnung: string; preis: number | null }[] = [];
   for (const g of stammdaten.gewerke) for (const r of g.raten) {
-    if (!preisFraglich(g, r)) continue;
+    if (!preisFraglich(g, r, bis)) continue;
     if (tasks.some(t => t.bauteilKuerzel === r.kuerzel && (t.mengen?.[g.key] ?? 0) > 0)) erg.push({ kuerzel: r.kuerzel, bezeichnung: r.bezeichnung, preis: r.chfProEinheit });
   }
   return erg;
 }
 
-/** Bauteilarten mit Decken bzw. Bodenplatten laut Bezeichnung in Tab Ressourcen */
-export function plattenKuerzel(tasks: Task[], stammdaten: Stammdaten): string[] {
+/** Verwendete Bauteilarten, in deren Bezeichnung (Tab Ressourcen) einer der Begriffe vorkommt */
+const kuerzelMit = (tasks: Task[], stammdaten: Stammdaten, begriffe: string[]): string[] => {
   const verwendet = new Set(tasks.map(t => t.bauteilKuerzel));
-  return [...new Set(stammdaten.gewerke.flatMap(g => g.raten).filter(r => /decke|bodenplatte/i.test(r.bezeichnung) && verwendet.has(r.kuerzel)).map(r => r.kuerzel))];
+  return [...new Set(stammdaten.gewerke.flatMap(g => g.raten).filter(r => enthaeltBegriff(r.bezeichnung, begriffe) && verwendet.has(r.kuerzel)).map(r => r.kuerzel))];
+};
+
+/** Bauteilarten, die das Geschoss darüber tragen (Decken, Bodenplatten) */
+export function plattenKuerzel(tasks: Task[], stammdaten: Stammdaten, b: AlleBegriffe = STANDARD_BEGRIFFE): string[] {
+  return kuerzelMit(tasks, stammdaten, b.platten);
 }
 
 /** Regel «alles im Geschoss erst nach Decke/Bodenplatte darunter» — null, wenn eine Regel das schon für alle Tasks sichert */
 export function geschossRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
-  const platten = plattenKuerzel(tasks, sim.stammdaten ?? LEERE_STAMMDATEN);
+  const platten = plattenKuerzel(tasks, sim.stammdaten ?? LEERE_STAMMDATEN, begriffeVon(sim));
   if (!platten.length || ebene < 1) return null;
   const vorhanden = (sim.ablaufRegeln ?? []).some(r => r.aktiv && r.bezug === "darunter" && r.ebene === ebene && r.nach.every(b => b.nicht)
     && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p)));
@@ -214,8 +221,7 @@ export function geschossRegel(sim: SimProjekt, tasks: Task[], ebene: number): Ab
  *  auf alle Fundamente der Etappe; «Geschoss nach Platte darunter» darf für sie darum nicht gelten (sonst Zirkelbezug). */
 export function fundamentRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
   if (ebene < 2) return null;
-  const verwendet = new Set(tasks.map(t => t.bauteilKuerzel));
-  const fund = [...new Set((sim.stammdaten ?? LEERE_STAMMDATEN).gewerke.flatMap(g => g.raten).filter(r => /fundament/i.test(r.bezeichnung) && verwendet.has(r.kuerzel)).map(r => r.kuerzel))];
+  const fund = kuerzelMit(tasks, sim.stammdaten ?? LEERE_STAMMDATEN, begriffeVon(sim).fundamente);
   if (!fund.length) return null;
   const lage = gruppenJeTask(tasks), jeEtappe = new Map<string, Set<string>>();
   for (const t of echteTasks(tasks)) {
@@ -236,16 +242,14 @@ const ohneFundamente = (r: AblaufRegel, fund: string[], ebene: number, platten: 
   r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0 && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p))
     ? { ...r, nach: [{ feld: "kuerzel", werte: fund, nicht: true }] } : r;
 
-const KRANAUSSPARUNG = ["Kranaussparung", "Kranöffnung"];
-
 /** Regel «Kranaussparung nach dem Kranabbau»: die Decken in den Aussparungen der Kräne erst schliessen, wenn keine Arbeit mehr einen Kran
- *  braucht — null, wenn es sie schon gibt oder keine Aussparungen vorkommen. Zwei Kalendertage für den Abbau sind eine Annahme. */
+ *  braucht — null, wenn es sie schon gibt oder keine Aussparungen vorkommen. Die Tage für den Abbau (Standard 2) sind eine Annahme. */
 export function kranaussparungRegel(sim: SimProjekt, tasks: Task[]): AblaufRegel | null {
   if ((sim.ablaufRegeln ?? []).some(r => r.aktiv && r.nachKran)) return null;
   const echte = echteTasks(tasks).filter(t => !bleibtStehen(t));
-  const werte = KRANAUSSPARUNG.filter(w => echte.some(t => t.name.toLowerCase().includes(w.toLowerCase())));
+  const b = begriffeVon(sim), werte = b.kranaussparung.filter(w => echte.some(t => enthaeltBegriff(t.name, [w])));
   return werte.length ? { id: `regel-${crypto.randomUUID()}`, name: "Kranaussparung nach dem Kranabbau", aktiv: true,
-    vor: [], nach: [{ feld: "name", werte }], bezug: "ueberall", wartetage: 2, nachKran: true } : null;
+    vor: [], nach: [{ feld: "name", werte }], bezug: "ueberall", wartetage: b.kranabbauTage, nachKran: true } : null;
 }
 
 // === Alles zusammen ===
@@ -283,7 +287,7 @@ const ohneAutomatische = (t: Task): Task => {
 };
 
 export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): VorbereitenErgebnis {
-  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kraene = sim.kraene ?? [];
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kraene = sim.kraene ?? [], begriffe = begriffeVon(sim);
   const weg = new Set(o.loeschen);
   let tasks = sim.tasks.filter(t => !weg.has(t.id));
   if (weg.size) tasks = tasks.map(t => vorgaengerListe(t).some(v => weg.has(v.id)) ? mitVorgaengern(t, vorgaengerListe(t).filter(v => !weg.has(v.id))) : t);
@@ -295,16 +299,16 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
   tasks = mengenKorrigieren(tasks, mengenBefunde(tasks, stammdaten).filter(b => o.mengen.includes(b.id)));
   let neu: SimProjekt = { ...sim, tasks, ...(o.baubeginn ? { baubeginn: o.baubeginn } : {}) };
   let ebenen = bauablaufReihenfolge(neu).stufen.filter(s => s.quelle === "gruppe").length;
-  if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen); neu = simGruppieren(neu, g, o.sammel); ebenen = g.ebenen.filter(e => e.length).length; }
+  if (o.gruppen.some(Boolean)) { const g = gruppiere(tasks, o.gruppen, begriffe); neu = simGruppieren(neu, g, o.sammel); ebenen = g.ebenen.filter(e => e.length).length; }
   if (o.aufteilen?.gruppen.length && ebenen > 1) {
     const { gruppen, boxen } = o.aufteilen;
-    neu = { ...neu, tasks: sammelAufteilen(neu.tasks, gruppen, etappeNachLage(neu.tasks, gruppen, plattenKuerzel(neu.tasks, stammdaten), boxen)) };
+    neu = { ...neu, tasks: sammelAufteilen(neu.tasks, gruppen, etappeNachLage(neu.tasks, gruppen, plattenKuerzel(neu.tasks, stammdaten, begriffe), boxen, begriffe), begriffe) };
   }
   if (o.kraene) neu = { ...neu, tasks: kraeneZuteilen(neu.tasks, kraene, stammdaten, o.unbenutzteKraene) };
   if (o.geschossRegel) { const r = geschossRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.fundamentRegel) {
     const r = fundamentRegel(neu, neu.tasks, ebenen);
-    if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []).map(x => ohneFundamente(x, r.vor[0].werte, ebenen, plattenKuerzel(neu.tasks, stammdaten))), r] };
+    if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []).map(x => ohneFundamente(x, r.vor[0].werte, ebenen, plattenKuerzel(neu.tasks, stammdaten, begriffe))), r] };
   }
   if (o.kranaussparungRegel) { const r = kranaussparungRegel(neu, neu.tasks); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };

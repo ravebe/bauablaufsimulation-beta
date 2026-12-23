@@ -19,6 +19,7 @@
 import type { Task, Kran, TagesLauf, GruppenReihenfolge, UnternehmerPersonal } from "../types";
 import { rangJeTask, vergleicheRang, gruppenJeTask } from "./gruppenReihenfolge";
 import { istGruppe, vorgaengerListe, mitVorgaengern, terminSchluessel } from "../types";
+import { STANDARD_BEGRIFFE, enthaeltBegriff } from "./begriffe";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { dauerBerechnetTask, hatKalkulationsWerte, schritteFuerTask } from "./stammdatenHelpers";
 import type { Kalender } from "./kalenderHelpers";
@@ -40,12 +41,13 @@ const EPS = 1e-6;
  *  Gruppen und Bauteilart (gruppenReihenfolge.ts, OptimierOptionen.gruppen), bei Gleichstand der kritische Pfad. */
 export type OptimierReihenfolge = "kritischerPfad" | "startdatum" | "gantt" | "gruppen";
 
-export const istKranfundament = (t: Task): boolean => /kranfund/i.test(t.name);
+/** Kranfundament laut Task-Namen (Begriffe des Projekts) */
+export const istKranfundament = (t: Task, begriffe: string[] = STANDARD_BEGRIFFE.kranfundament): boolean => enthaeltBegriff(t.name, begriffe);
 
 /** Kranfundamente und alles, worauf sie warten: ohne sie steht der Kran nicht — sie bekommen in jeder Reihenfolge zuerst Personal */
-export function kranfundamentKette(tasks: Task[]): Set<string> {
+export function kranfundamentKette(tasks: Task[], begriffe?: string[]): Set<string> {
   const byId = new Map(tasks.map(t => [t.id, t])), erg = new Set<string>();
-  const stapel = tasks.filter(t => !t.isGroup && istKranfundament(t)).map(t => t.id);
+  const stapel = tasks.filter(t => !t.isGroup && istKranfundament(t, begriffe)).map(t => t.id);
   while (stapel.length) {
     const t = byId.get(stapel.pop()!);
     if (!t || erg.has(t.id)) continue;
@@ -116,6 +118,7 @@ function laufAnhaengen(z: TaskZ, tag: number, l: TagesLauf) {
 /*  unternehmer: Personal je Unternehmer (SimProjekt.unternehmerPersonal) — Grenze bzw. «wie Leistungsposition», siehe ablaufKern.ts */
 export interface OptimierOptionen { nur?: Set<string>; untergrenze?: Set<string>; gruppen?: GruppenReihenfolge; abBeginn?: boolean; baubeginn?: string;
   unternehmer?: UnternehmerPersonal[];
+  /** Begriffe.kranfundament des Projekts — fehlt = Standard */ kranfundament?: string[];
   bericht?: { gelockert: string[]; widersprueche?: FestWiderspruch[] };
   /** Höchstens so lange rechnen (ms, Standard ZEITLIMIT_MS) — sonst Abbruch: Tasks unverändert, status.abgebrochen = true. Schützt
    *  die Oberfläche vor dem Einfrieren (z.B. sehr grosses Projekt oder Daten, mit denen ein Task nie Personal bekommt). */
@@ -327,7 +330,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
     : reihenfolge === "startdatum"
     ? (a: TaskZ, b: TaskZ) => vergleicheZeitpunkte(startZeitpunkt(a.t), startZeitpunkt(b.t)) || a.i - b.i
     : (a: TaskZ, b: TaskZ) => b.restkette - a.restkette || vergleicheZeitpunkte(startZeitpunkt(a.t), startZeitpunkt(b.t)) || a.i - b.i;
-  const zuerst = kranfundamentKette([...zustand.values()].map(z => z.t));
+  const zuerst = kranfundamentKette([...zustand.values()].map(z => z.t), optionen.kranfundament);
   const prio = (a: TaskZ, b: TaskZ) => Number(zuerst.has(b.t.id)) - Number(zuerst.has(a.t.id)) || nachReihenfolge(a, b);
   const aufgabe = (z: TaskZ): KernAufgabe<TaskZ> => ({ ref: z, phasen: z.schritte[z.schritt], kranIds: kraeneDesTasks(z.t, kraene) });
   const maxSlots = 60 * 260 * N; // Schutz: 60 Jahre

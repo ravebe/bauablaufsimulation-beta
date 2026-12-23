@@ -3,43 +3,46 @@
 // Ablaufregeln («in derselben Gruppe», «Gruppe darunter») und die Reihenfolge «Nach Gruppen» nicht wirken.
 import type { Task, SimProjekt, GruppenReihenfolge, PrioStufe } from "../types";
 import { istGruppe, vorgaengerListe, mitVorgaengern } from "../types";
-import { gruppenReihenfolgeAbgleichen } from "./gruppenReihenfolge";
+import { gruppenReihenfolgeAbgleichen, werteAbgleichen } from "./gruppenReihenfolge";
+import { STANDARD_BEGRIFFE, alsMuster, enthaeltBegriff } from "./begriffe";
+import type { AlleBegriffe } from "./begriffe";
 
 /** Woher der Gruppenname kommt; id: "name:3" (3. Teil des Namens), "spalte:Etappe", "attr:Pset||Etappe" */
 export interface GruppenQuelle { id: string; label: string; beispiele: string[]; anzahl: number }
 
-/** Teile des Task-Namens, getrennt mit «_» (Leerzeichen am Rand zählen nicht) */
-export const nameTeile = (name: string): string[] => name.split("_").map(s => s.trim()).filter(Boolean);
+/** Teile des Task-Namens, getrennt mit dem Trenner des Projekts, z.B. «_» (Leerzeichen am Rand zählen nicht) */
+export const nameTeile = (name: string, trenner = STANDARD_BEGRIFFE.trenner): string[] => (trenner ? name.split(trenner) : [name]).map(s => s.trim()).filter(Boolean);
 
 const blaetter = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
 
 /** Wert eines Tasks für eine Quelle ("" = keiner) */
-export function quellenWert(t: Task, quelle: string): string {
+export function quellenWert(t: Task, quelle: string, trenner = STANDARD_BEGRIFFE.trenner): string {
   const i = quelle.indexOf(":"), art = quelle.slice(0, i), rest = quelle.slice(i + 1);
-  if (art === "name") { const teile = nameTeile(t.name); return teile.length > 1 ? teile[Number(rest)] ?? "" : ""; }
+  if (art === "name") { const teile = nameTeile(t.name, trenner); return teile.length > 1 ? teile[Number(rest)] ?? "" : ""; }
   if (art === "spalte") return (t.extraSpalten?.[rest] ?? "").trim();
   if (art === "attr") return (t.attrGruppe?.[rest] ?? "").trim();
   return "";
 }
 
 /** Alle Quellen, die mindestens zwei Tasks einen Wert geben */
-export function gruppenQuellen(tasks: Task[]): GruppenQuelle[] {
+export function gruppenQuellen(tasks: Task[], trenner = STANDARD_BEGRIFFE.trenner): GruppenQuelle[] {
   const liste = blaetter(tasks);
   const labels = new Map<string, string>();
-  const maxTeile = liste.reduce((m, t) => Math.max(m, nameTeile(t.name).length), 0);
+  const maxTeile = liste.reduce((m, t) => Math.max(m, nameTeile(t.name, trenner).length), 0);
   if (maxTeile > 1) for (let i = 0; i < maxTeile; i++) labels.set(`name:${i}`, `Task-Name, Teil ${i + 1}`);
   for (const t of liste) {
     for (const k of Object.keys(t.extraSpalten ?? {})) labels.set(`spalte:${k}`, `Gantt-Spalte ${k}`);
     for (const k of Object.keys(t.attrGruppe ?? {})) labels.set(`attr:${k}`, `Attribut ${k.split("||").pop()}`);
   }
   return [...labels].map(([id, label]) => {
-    const werte = liste.map(t => quellenWert(t, id)).filter(Boolean);
+    const werte = liste.map(t => quellenWert(t, id, trenner)).filter(Boolean);
     return { id, label, beispiele: [...new Set(werte)].slice(0, 3), anzahl: werte.length };
   }).filter(q => q.anzahl > 1);
 }
 
-/** Lage eines Geschosses von unten nach oben — null = kein Geschossname */
-export function geschossRang(wert: string): number | null {
+/** Lage eines Geschosses von unten nach oben — null = kein Geschossname. Die üblichen Kürzel (UG, EG, OG …) gelten immer, Wörter mit
+ *  Nummer («Level 2», «3. Stock», «Ebene -1») aus den Begriffen des Projekts */
+export function geschossRang(wert: string, b: AlleBegriffe = STANDARD_BEGRIFFE): number | null {
   const w = wert.toLowerCase().replace(/\s+/g, " ").trim();
   let m: RegExpMatchArray | null;
   if (/^(fu|fundament\w*|fundation|bodenplatte)$/.test(w)) return -100;
@@ -48,38 +51,64 @@ export function geschossRang(wert: string): number | null {
   if ((m = w.match(/^(\d+)?\.? ?(og|obergeschoss)$/))) return Number(m[1] ?? 1);
   if (/^(dg|dachgeschoss|attika\w*)$/.test(w)) return 100;
   if (/^(technik\w*|dach|dachaufbau\w*)$/.test(w)) return 101;
+  const muster = alsMuster(b.geschosse);
+  if (muster && (m = w.match(new RegExp(`^(?:${muster})[. ]*(-?\\d+)$`, "i")) ?? w.match(new RegExp(`^(-?\\d+)[. ]*(?:${muster})$`, "i")))) return Number(m[1]);
   return null;
 }
 
 /** Etappe 1, 2, … 10 — null = keine nummerierte Etappe */
-const etappenNr = (w: string): number | null => {
-  if (/^(et\.?|etappe)? ?kranfund/i.test(w)) return 0; // der Kran steht vor allem andern
-  const m = w.match(/^(?:et|etappe|bauetappe|abschnitt|bauabschnitt|ba|los)\b\.? ?(\d+)/i);
+const etappenNr = (w: string, b: AlleBegriffe): number | null => {
+  if (enthaeltBegriff(w, b.kranfundament)) return 0; // der Kran steht vor allem andern
+  const muster = alsMuster(b.etappen), m = muster ? w.match(new RegExp(`^(?:${muster})[. ]*(\\d+)`, "i")) : null;
   return m ? Number(m[1]) : null;
 };
 
-/** Etappe, die für alle steht: «X», «Et. X», «alle», «diverse» oder ein Bereich wie «Et. 1- 14» */
-export const istSammelgruppe = (w: string): boolean => /^((et|etappe|bauetappe|abschnitt|ba)\b\.? ?)?(x+|alle|divers\w*|übrige\w*|\d+ ?[-–] ?\d+)$/i.test(w.trim());
+/** Etappenname ohne das Wort davor: «Et. X» → «X» */
+const ohneEtappenwort = (w: string, b: AlleBegriffe): string => {
+  const muster = alsMuster(b.etappen);
+  return (muster ? w.trim().replace(new RegExp(`^(?:${muster})(?:\\. ?| )(?=\\S)`, "i"), "") : w).trim().toLowerCase();
+};
 
-/** Reihenfolge der Gruppen einer Ebene: Geschosse von unten nach oben, Etappen nach Nummer, übrige danach wie im Gantt */
-export function werteSortieren(werte: string[]): string[] {
-  const rang = (w: string) => geschossRang(w) ?? etappenNr(w);
-  return werte.map((w, i) => ({ w, i, r: rang(w) })).sort((a, b) =>
-    a.r !== null && b.r !== null ? a.r - b.r || a.i - b.i : a.r !== null ? -1 : b.r !== null ? 1 : a.i - b.i).map(x => x.w);
+/** Platzhalter wie «X» oder «Et. X»: im Modell fehlt die Etappe */
+export const etappeUnbekannt = (w: string, b: AlleBegriffe = STANDARD_BEGRIFFE): boolean => {
+  const rest = ohneEtappenwort(w, b), muster = alsMuster(b.ohneEtappe);
+  return !!muster && new RegExp(`^(?:${muster})+$`, "i").test(rest);
+};
+
+/** Etappe, die für alle steht: «X», «Et. X», «alle», «diverse» oder ein Bereich wie «Et. 1- 14» */
+export const istSammelgruppe = (w: string, b: AlleBegriffe = STANDARD_BEGRIFFE): boolean => {
+  if (etappeUnbekannt(w, b)) return true;
+  const rest = ohneEtappenwort(w, b);
+  return /^\d+ ?[-–] ?\d+$/.test(rest) || b.alleEtappen.some(a => !!a.trim() && new RegExp(`^${alsMuster([a])}[\\p{L}]*$`, "iu").test(rest));
+};
+
+const gruppenRang = (w: string, b: AlleBegriffe) => geschossRang(w, b) ?? etappenNr(w, b);
+
+/** Reihenfolge der Gruppen einer Ebene: Geschosse von unten nach oben, Etappen nach Nummer, übrige danach wie im Gantt. Eine von Hand
+ *  festgelegte Reihenfolge (Begriffe → reihenfolge) geht vor; Werte, die darin fehlen, kommen an ihre übliche Stelle */
+export function werteSortieren(werte: string[], b: AlleBegriffe = STANDARD_BEGRIFFE): string[] {
+  const ueblich = werte.map((w, i) => ({ w, i, r: gruppenRang(w, b) })).sort((x, y) =>
+    x.r !== null && y.r !== null ? x.r - y.r || x.i - y.i : x.r !== null ? -1 : y.r !== null ? 1 : x.i - y.i).map(x => x.w);
+  return b.reihenfolge.some(w => werte.includes(w)) ? werteAbgleichen(b.reihenfolge, ueblich) : ueblich;
 }
 
+/** Gruppen einer Ebene, deren Platz in der Reihenfolge die App nicht kennt — sie stehen nur so, wie sie im Gantt vorkommen.
+ *  Kranaussparungen kommen ohnehin zuletzt (Regel «nach dem Kranabbau») */
+export const unbekannteWerte = (werte: string[], b: AlleBegriffe = STANDARD_BEGRIFFE): string[] =>
+  werte.length < 2 ? [] : werte.filter(w => gruppenRang(w, b) === null && !istSammelgruppe(w, b) && !enthaeltBegriff(w, b.kranaussparung) && !b.reihenfolge.includes(w));
+
 /** Vorschlag [Ebene 1, Ebene 2]: Quelle, deren Werte mehrheitlich Etappen bzw. Geschosse sind ("" = nicht gefunden) */
-export function quellenVorschlag(tasks: Task[]): [string, string] {
+export function quellenVorschlag(tasks: Task[], b: AlleBegriffe = STANDARD_BEGRIFFE): [string, string] {
   const liste = blaetter(tasks);
   const beste = (passt: (w: string) => boolean) => {
     let id = "", max = 0;
-    for (const q of gruppenQuellen(tasks)) {
-      const treffer = liste.filter(t => passt(quellenWert(t, q.id))).length;
+    for (const q of gruppenQuellen(tasks, b.trenner)) {
+      const treffer = liste.filter(t => passt(quellenWert(t, q.id, b.trenner))).length;
       if (treffer > max && treffer * 2 > q.anzahl) { id = q.id; max = treffer; }
     }
     return id;
   };
-  const etappe = beste(w => etappenNr(w) !== null), geschoss = beste(w => geschossRang(w) !== null);
+  const etappe = beste(w => etappenNr(w, b) !== null), geschoss = beste(w => geschossRang(w, b) !== null);
   return etappe ? [etappe, geschoss] : [geschoss, ""];
 }
 
@@ -96,16 +125,16 @@ export interface GruppierErgebnis {
 
 /** Gliedert die Tasks neu nach den Quellen (1–2 Ebenen). Bisherige Gruppen werden ersetzt; hat eine neue Gruppe denselben Namen und
  *  dieselben Gruppen darüber, bleibt ihre Zeile (samt Vorgängern) erhalten. Tasks behalten Termine, Vorgänger, Bauteile und Mengen. */
-export function gruppiere(tasks: Task[], quellen: string[]): GruppierErgebnis {
+export function gruppiere(tasks: Task[], quellen: string[], b: AlleBegriffe = STANDARD_BEGRIFFE): GruppierErgebnis {
   const aktive = quellen.filter(Boolean);
   const liste = blaetter(tasks);
   if (!aktive.length) return { tasks, ebenen: [], ohne: liste, aufgeloest: 0, vorgaengerWeg: 0 };
   const pfadJe = new Map(liste.map(t => {
     const p: string[] = [];
-    for (const q of aktive) { const w = quellenWert(t, q); if (!w) break; p.push(w); }
+    for (const q of aktive) { const w = quellenWert(t, q, b.trenner); if (!w) break; p.push(w); }
     return [t.id, p];
   }));
-  const ebenen = aktive.map((_, e) => werteSortieren([...new Set(liste.map(t => pfadJe.get(t.id)![e]).filter((w): w is string => !!w))]));
+  const ebenen = aktive.map((_, e) => werteSortieren([...new Set(liste.map(t => pfadJe.get(t.id)![e]).filter((w): w is string => !!w))], b));
 
   // bisherige Gruppenzeilen nach ihrem Pfad — zum Wiederverwenden
   const schluessel = (p: string[]) => JSON.stringify(p);

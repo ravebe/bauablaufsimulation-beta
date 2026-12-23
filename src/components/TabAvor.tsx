@@ -13,6 +13,7 @@ import { kranstundenProKranUndBucket, zeitraeumeUeberKapazitaet, kranPersonalMax
 import { KranLueckenHinweis } from "./KranPersonalEditor";
 import Tagesablauf from "./Tagesablauf";
 import { optimiereImHintergrund } from "./optimierLauf";
+import { begriffeVon } from "./begriffe";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { personenstundenProKranUndBucket, personalRichtwertJeBucket } from "./kapazitaetsCheckHelpers";
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
@@ -104,7 +105,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
   const ganttAuslastung = useMemo(() => {
     const gantt = durchschnittlicheAuslastung(tasks, kraene, stammdaten, kalender, unternehmer);
     return gantt == null ? null : { gantt };
-  }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, sim?.autoNachfuehren, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.unternehmerPersonal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, sim?.autoNachfuehren, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.unternehmerPersonal, sim?.begriffe]); // eslint-disable-line react-hooks/exhaustive-deps
   // «→ optimiert» kommt aus dem Hintergrund nach (optimierLauf.ts); gilt nur für genau den Stand, für den es gerechnet wurde
   const [optimierteAuslastung, setOptimierteAuslastung] = useState<{ zu: object; wert: number | null } | null>(null);
   useEffect(() => {
@@ -114,7 +115,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
       const e = await optimiereImHintergrund({ tasks, stammdaten, kalender, einheit: sim?.zeiteinheit ?? "tage", simEinheit: sim?.zeiteinheit, kraene,
         reihenfolge: sim?.autoNachfuehren?.reihenfolge ?? "gruppen", luecken: sim?.autoNachfuehren?.luecken ?? true,
         // nur Vorschau für die Kennzahl: kurzes Zeitlimit, bei Abbruch ohne «→ optimiert»
-        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: sim?.autoNachfuehren?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, zeitLimitMs: 2000 } }, abbruch.signal);
+        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: sim?.autoNachfuehren?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament, zeitLimitMs: 2000 } }, abbruch.signal);
       if (!e || abbruch.signal.aborted) return;
       setOptimierteAuslastung({ zu: ganttAuslastung, wert: e.abgebrochen ? null : durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, unternehmer) });
     })();
