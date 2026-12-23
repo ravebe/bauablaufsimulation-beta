@@ -88,9 +88,9 @@ function Warnung({ w, fehlend, total, onAbbrechen, onNochmals, onWeiter }: { w: 
   );
 }
 
-function pruefText(p: Pruefpunkt): { titel: string; text: string } {
+function pruefText(p: Pruefpunkt, altLabel: string): { titel: string; text: string } {
   const kopf = `${p.name}, ${p.gewerk}: `;
-  if (p.art === "keinWert") return { titel: `${kopf}${mitEinheit(p.alt, p.einheit)} → kein Wert`, text: `${p.info ?? "Die neue Version liefert keinen Wert"}. Die Menge wäre leer und fehlt im Ertrag.` };
+  if (p.art === "keinWert") return { titel: `${kopf}${mitEinheit(p.alt, p.einheit)} → kein Wert`, text: `${p.info ?? "Die neue Version liefert keinen Wert"}. Die Menge wäre leer und fehlt im Ertrag.${p.nichtVomModell ? ` Auch ${altLabel} liefert keinen Wert: Die bisherige Menge stammt aus einer früheren Berechnung.` : ""}` };
   if (p.art === "teilweise") return { titel: `${kopf}${mitEinheit(p.alt, p.einheit)} → ${mitEinheit(p.neu, p.einheit)}`, text: `Nicht alle Bauteile haben einen Wert. ${p.info ?? ""}` };
   return { titel: `${kopf}${mitEinheit(p.neu, p.einheit)} bleibt`, text: `Wird nicht berechnet, aber ${n(p.bauteileWeg, "Bauteil ist", "Bauteile sind")} weggefallen.` };
 }
@@ -158,7 +158,7 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
 
       {bericht.pruefen.length > 0 && <section style={{ background: "#fff7e6", border: "1px solid #f5d9a8", padding: "8px 12px", display: "grid", gap: 6 }}>
         <div style={{ fontWeight: 700, color: "#7a4e00" }}>Bitte prüfen ({bericht.pruefen.length})</div>
-        {(allePruefen ? bericht.pruefen : bericht.pruefen.slice(0, PRUEF_MAX)).map((p, i) => { const t = pruefText(p); return (
+        {(allePruefen ? bericht.pruefen : bericht.pruefen.slice(0, PRUEF_MAX)).map((p, i) => { const t = pruefText(p, w.altLabel); return (
           <div key={i} style={{ overflowWrap: "anywhere" }}><div style={{ fontWeight: 600 }}>{t.titel}</div><div style={{ fontSize: 11, color: "#6b4500" }}>{t.text}</div></div>); })}
         {bericht.pruefen.length > PRUEF_MAX && <button className="tc-btn-ghost" style={{ justifySelf: "start", height: 24, fontSize: 11, color: "#6b4500" }} onClick={() => setAllePruefen(a => !a)}>
           {allePruefen ? "Weniger zeigen" : `${bericht.pruefen.length - PRUEF_MAX} weitere zeigen`}</button>}
@@ -167,7 +167,8 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
       <section>
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}><span style={{ fontWeight: 700 }}>Geänderte Mengen</span>
           <span style={klein}>{bericht.aenderungen.length} von {n(bericht.tasksTotal, "Task", "Tasks")}</span></div>
-        {bericht.aenderungen.length === 0 ? <div style={{ color: grau }}>Keine Menge weicht ab.</div> : schmal ? <Karten liste={bericht.aenderungen} /> : <Tabelle liste={bericht.aenderungen} />}
+        {bericht.aenderungen.some(t => t.zeilen.some(z => z.nichtVomModell)) && <div style={{ ...klein, marginBottom: 4 }}>* kommt nicht vom Modellwechsel: {w.altLabel} liefert dieselbe neue Menge. Der alte Wert stammt aus einer früheren Berechnung.</div>}
+        {bericht.aenderungen.length === 0 ? <div style={{ color: grau }}>{bericht.pruefen.some(p => p.art === "keinWert") ? "Keine weitere Menge weicht ab." : "Keine Menge weicht ab."}</div> : schmal ? <Karten liste={bericht.aenderungen} /> : <Tabelle liste={bericht.aenderungen} />}
       </section>
     </Rahmen>
   );
@@ -182,7 +183,7 @@ function Tabelle({ liste }: { liste: TaskAenderung[] }) {
       <thead><tr><th style={{ ...th, textAlign: "left" }}>Task</th><th style={{ ...th, textAlign: "left" }}>Position</th><th style={th}>alt</th><th style={th}>neu</th><th style={th}>Diff.</th><th style={th}>Dauer</th></tr></thead>
       <tbody>{liste.flatMap(t => t.zeilen.map((z, i) => (
         <tr key={`${t.taskId}|${i}`}>
-          <th scope="row" style={{ ...td, ...links, fontWeight: 600 }}>{t.name}</th><td style={{ ...td, ...links }}>{z.gewerk}</td>
+          <th scope="row" style={{ ...td, ...links, fontWeight: 600 }}>{t.name}</th><td style={{ ...td, ...links }}>{z.gewerk}{z.nichtVomModell && " *"}</td>
           <td style={{ ...td, color: grau }}>{mitEinheit(z.alt, z.einheit)}</td><td style={{ ...td, fontWeight: 600 }}>{mitEinheit(z.neu, z.einheit)}</td>
           <td style={td}>{fmtZahlMitVorzeichen((z.neu ?? 0) - (z.alt ?? 0))}</td><td style={td}>{i === 0 ? dauerText(t) : ""}</td>
         </tr>)))}</tbody>
@@ -197,7 +198,7 @@ function Karten({ liste }: { liste: TaskAenderung[] }) {
       {liste.map((t, k) => (
         <div key={t.taskId} style={{ padding: "6px 10px", display: "grid", gap: 2, borderTop: k ? "1px solid var(--tc-border-light)" : undefined }}>
           <div style={reihe}><b style={{ overflowWrap: "anywhere" }}>{t.name}</b><span style={{ whiteSpace: "nowrap" }}>{dauerText(t) === "gleich" ? "Dauer gleich" : dauerText(t)}</span></div>
-          {t.zeilen.map((z, i) => <div key={i} style={reihe}><span>{z.gewerk}</span>
+          {t.zeilen.map((z, i) => <div key={i} style={reihe}><span>{z.gewerk}{z.nichtVomModell && " *"}</span>
             <span style={{ textAlign: "right" }}><span style={{ color: grau }}>{mitEinheit(z.alt, z.einheit)} → </span><b>{mitEinheit(z.neu, z.einheit)}</b> ({fmtZahlMitVorzeichen((z.neu ?? 0) - (z.alt ?? 0))})</span></div>)}
         </div>))}
     </div>

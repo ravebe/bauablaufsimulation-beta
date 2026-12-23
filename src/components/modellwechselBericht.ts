@@ -12,7 +12,9 @@ const SCHWELLE = 0.001;
 /** Ab diesem Anteil fehlender Bauteile zuerst warnen: das Modell ist vermutlich nicht fertig geladen oder hat neue IFC-GUIDs */
 export const WARNUNG_AB_ANTEIL = 0.2;
 
-export interface MengenZeile { gewerk: string; einheit: string; alt: number | null; neu: number | null }
+export interface MengenZeile { gewerk: string; einheit: string; alt: number | null; neu: number | null;
+  /** die bisherige Version liefert dasselbe wie die neue: «alt» stammt aus einer früheren Berechnung (z.B. andere Formel) */
+  nichtVomModell?: boolean }
 export interface TaskAenderung { taskId: string; name: string; dauerAlt: number; dauerNeu: number; zeilen: MengenZeile[] }
 export interface Pruefpunkt extends MengenZeile {
   taskId: string; name: string;
@@ -37,8 +39,9 @@ export function weichtAb(alt: number | null, neu: number | null): boolean {
   return Math.abs(neu - alt) > SCHWELLE * Math.max(Math.abs(alt), Math.abs(neu));
 }
 
-/** Tasks vor dem Wechsel gegen Tasks mit neu berechneten Mengen (gleiche Task-IDs) */
-export function mengenBericht(vorher: Task[], nachher: Task[], stammdaten: Stammdaten, zeiteinheit: Zeiteinheit = "tage"): MengenBericht {
+/** Tasks vor dem Wechsel gegen Tasks mit neu berechneten Mengen (gleiche Task-IDs); bisherGerechnet: dieselben aus der bisherigen Version */
+export function mengenBericht(vorher: Task[], nachher: Task[], stammdaten: Stammdaten, zeiteinheit: Zeiteinheit = "tage", bisherGerechnet: Task[] = []): MengenBericht {
+  const bisherVon = new Map(bisherGerechnet.map(t => [t.id, t]));
   const neuVon = new Map(nachher.map(t => [t.id, t]));
   const aenderungen: TaskAenderung[] = [], pruefen: Pruefpunkt[] = [];
   const liste = echteTasks(vorher);
@@ -50,6 +53,8 @@ export function mengenBericht(vorher: Task[], nachher: Task[], stammdaten: Stamm
     for (const g of stammdaten.gewerke) {
       const alt = a.mengen?.[g.key] ?? null, neu = n.mengen?.[g.key] ?? null;
       const zeile: MengenZeile = { gewerk: g.label, einheit: g.einheit, alt, neu };
+      const bisher = bisherVon.get(a.id);
+      if (bisher && weichtAb(alt, neu) && !weichtAb(bisher.mengen?.[g.key] ?? null, neu)) zeile.nichtVomModell = true;
       const punkt = (art: Pruefpunkt["art"]) => pruefen.push({ ...zeile, taskId: a.id, name: a.name, art, info: n.mengenInfo?.[g.key], bauteileWeg });
       if (alt !== null && neu === null) { punkt("keinWert"); continue; }
       const berechnet = n.mengenQuelle?.[g.key] === "auto" || n.mengenQuelle?.[g.key] === "fehler" || !!n.mengenObjekte?.[g.key];
