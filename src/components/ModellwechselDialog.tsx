@@ -16,14 +16,15 @@ const dauerText = (t: TaskAenderung) => {
   return Math.abs(d) < 0.005 ? "gleich" : `${fmtZahlMitVorzeichen(d)} ${Math.abs(d) === 1 ? "Tag" : "Tage"}`;
 };
 
-function useSchmal(): boolean {
-  const [schmal, setSchmal] = useState(() => window.innerWidth < 560);
+function useFenster(): { schmal: boolean; niedrig: boolean } {
+  const messen = () => ({ schmal: window.innerWidth < 560, niedrig: window.innerHeight < 640 });
+  const [fenster, setFenster] = useState(messen);
   useEffect(() => {
-    const h = () => setSchmal(window.innerWidth < 560);
+    const h = () => setFenster(messen());
     window.addEventListener("resize", h);
     return () => window.removeEventListener("resize", h);
   }, []);
-  return schmal;
+  return fenster;
 }
 
 function Rahmen({ titel, w, onSchliessen, fuss, breite, children }: { titel: string; w: Modellwechsel; onSchliessen: () => void; fuss: React.ReactNode; breite: number; children: React.ReactNode }) {
@@ -102,7 +103,7 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
   const [liste, setListe] = useState(false);
   const [allePruefen, setAllePruefen] = useState(false);
   const [gezeigt, setGezeigt] = useState<"" | "ok" | "fehler">("");
-  const schmal = useSchmal();
+  const { schmal, niedrig } = useFenster();
   const { bauteile: b, bericht, neue } = plan;
   const fehlend = b.fehlend + b.fehlendAusgeschlossen;
   const leere = b.fehlendJeTask.filter(t => t.leer).length;
@@ -123,8 +124,8 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
   };
   const marge: Betrag = { alt: bericht.ertrag.alt - bericht.lohn.alt, neu: bericht.ertrag.neu - bericht.lohn.neu };
 
-  return (
-    <Rahmen titel="Modellwechsel prüfen" w={w} breite={680} onSchliessen={onAbbrechen} fuss={<>
+  // im niedrigen Panel scrollen Summen und Haken mit — sonst bliebe für den Bericht selbst kaum Platz
+  const summen = <>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{kachel("Ertrag", bericht.ertrag)}{kachel("Lohnkosten", bericht.lohn)}{kachel("Marge", marge)}</div>
       <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
         <input type="checkbox" checked={mitMengen} style={{ margin: "2px 0 0" }} onChange={e => setMitMengen(e.target.checked)} />
@@ -133,6 +134,11 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
             : w.autoNachfuehren && mengenAnders ? "«Automatisch nachführen» ist an: Beim Übernehmen verschieben sich auch Termine."
               : "Von Hand gesetzte Mengen bleiben."}</span></span>
       </label>
+  </>;
+
+  return (
+    <Rahmen titel="Modellwechsel prüfen" w={w} breite={680} onSchliessen={onAbbrechen} fuss={<>
+      {!niedrig && summen}
       <div style={{ display: "flex", gap: 6 }}>
         <button className="tc-btn-primary" style={{ flex: 1 }} onClick={() => onUebernehmen(mitMengen)}>Übernehmen</button>
         <button className="tc-btn-secondary" onClick={onAbbrechen}>Abbrechen</button>
@@ -170,6 +176,7 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
         {bericht.aenderungen.some(t => t.zeilen.some(z => z.nichtVomModell)) && <div style={{ ...klein, marginBottom: 4 }}>* kommt nicht vom Modellwechsel: {w.altLabel} liefert dieselbe neue Menge. Der alte Wert stammt aus einer früheren Berechnung.</div>}
         {bericht.aenderungen.length === 0 ? <div style={{ color: grau }}>{bericht.pruefen.some(p => p.art === "keinWert") ? "Keine weitere Menge weicht ab." : "Keine Menge weicht ab."}</div> : schmal ? <Karten liste={bericht.aenderungen} /> : <Tabelle liste={bericht.aenderungen} />}
       </section>
+      {niedrig && summen}
     </Rahmen>
   );
 }
