@@ -62,6 +62,23 @@ describe("Modellwechsel", () => {
     expect(p.bericht.lohn.neu - p.bericht.lohn.alt).toBe((8 - 5) * 100);
   });
 
+  it("kennzeichnet Unterschiede, die schon die bisherige Version hätte (alte Berechnung)", async () => {
+    const s = sim();
+    s.tasks[0] = task("a", ["m:::1"], auto(99)); // v1 und v2 liefern beide 8
+    s.tasks.push(task("los", ["m:::5"], auto(7)));
+    const { p } = await plan(s);
+    expect(p.bericht.aenderungen.map(t => [t.taskId, !!t.zeilen[0].nichtVomModell])).toEqual([["a", true], ["b", false], ["los", true]]);
+    expect(p.bericht.pruefen.find(x => x.taskId === "d")?.nichtVomModell).toBeUndefined(); // v1 hat hier einen Wert
+  });
+
+  it("wartet, wenn der Viewer die Objektliste nach dem Laden noch leer liefert", async () => {
+    const { api } = fakeApi(V);
+    const echt = api.viewer.getObjects;
+    let leer = 0;
+    (api.viewer as unknown as { getObjects: unknown }).getObjects = async (...a: unknown[]) => leer++ % 4 < 2 ? [] : (echt as (...x: unknown[]) => unknown)(...a);
+    expect((await modellwechselVorbereiten(api, sim(), "m", "v2", still, ohneWarten)).neue).toEqual(["m:::3"]);
+  });
+
   it("übernimmt alles auf einmal: Tasks, Ausschlüsse, Version und Mengen", async () => {
     const neu = modellwechselUebernehmen(sim(), (await plan()).p, true);
     expect(neu.tasks.map(t => t.objektGuids)).toEqual([["m:::2"], ["m:::1"], ["m:::4"], ["m:::6"], ["x:::1"]]);
