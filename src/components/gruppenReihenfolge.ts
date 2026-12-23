@@ -50,7 +50,7 @@ const stufenSchluessel = (s: PrioStufe) => s.quelle === "gruppe" ? `gruppe|${s.e
 /** Werte abgleichen: gespeicherte (noch vorhandene) in ihrer Reihenfolge; ein neuer Wert kommt an seine Stelle laut Gantt — direkt
  *  nach dem Wert, der im Gantt vor ihm steht, ohne einen solchen ganz nach vorne (z.B. eine neue Gruppe «Tiefbau» zuoberst im Gantt
  *  → vorne, eine neue «Etappe C» nach Etappe B → hinter B). */
-function werteAbgleichen(gespeichert: string[], gantt: string[], ansEnde: Set<string> = new Set()): string[] {
+export function werteAbgleichen(gespeichert: string[], gantt: string[], ansEnde: Set<string> = new Set()): string[] {
   const erg = gespeichert.filter(w => gantt.includes(w));
   gantt.forEach((w, i) => {
     if (erg.includes(w)) return;

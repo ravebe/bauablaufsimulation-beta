@@ -3,7 +3,7 @@
 // «Schnellstes Bauende» = frühestes Ende. Beide meiden Wochen über der Kran-Kapazität.
 //  - Personal: je Unternehmer unter allen Kränen gleich viele Personen mehr oder weniger. Nie weniger als die grösste Kolonne
 //    (Min. Personen) seiner kranpflichtigen Arbeiten, je Kran höchstens der Richtwert bzw. das heutige Personal, wenn es grösser ist.
-//  - Verfügbarkeit ab: ein Kran darf früher kommen, sobald alle Kranfundamente («Kranfund» im Task-Namen) gebaut und ausgehärtet
+//  - Verfügbarkeit ab: ein Kran darf früher kommen, sobald alle Kranfundamente (Begriffe des Projekts, z.B. «Kranfund» im Task-Namen) gebaut und ausgehärtet
 //    sind. Ohne solche Tasks bleibt der Beginn, wie er ist.
 //  - Verfügbarkeit bis: Kräne mit einem Enddatum bleiben genau bis zum Bauende.
 import type { SimProjekt, Task, Kran, UnternehmerPersonal, GruppenReihenfolge } from "../types";
@@ -12,11 +12,11 @@ import { LEERE_STAMMDATEN, istMengeKranpflichtig } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { optimiereImHintergrund } from "./optimierLauf";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
+import { STANDARD_BEGRIFFE, begriffeVon } from "./begriffe";
+import type { AlleBegriffe } from "./begriffe";
 import { istKranfundament } from "./auslastungOptimierenKran";
 import { durchschnittlicheAuslastung, isoPlus, kranstundenProKranUndBucket, personalJeUnternehmerAusKraenen, zeitraeumeUeberKapazitaet, RICHTWERT_PERSONEN_PRO_KRAN } from "./kranHelpers";
 
-/** So viele Kalendertage nach dem letzten Kranfundament darf der Kran stehen (Aushärten und Montage) */
-export const KRANFUNDAMENT_TAGE = 14;
 /** Höchstens so viele Varianten rechnen (jede ist ein ganzes Optimieren) */
 const MAX_LAEUFE = 24;
 
@@ -30,16 +30,16 @@ export interface KranVorschlagOptionen { reihenfolge: OptimierReihenfolge; lueck
 const echte = (ts: Task[]) => ts.filter(t => !t.isGroup && t.end);
 const bauende = (ts: Task[]) => echte(ts).reduce((m, t) => t.end > m ? t.end : m, "");
 
-/** Frühester Tag, an dem ein Kran auf seinem Fundament stehen kann — null ohne Kranfundament im Gantt */
-export function kranFruehestens(tasks: Task[]): string | null {
-  const ende = bauende(tasks.filter(istKranfundament));
-  return ende ? isoPlus(ende, KRANFUNDAMENT_TAGE) : null;
+/** Frühester Tag, an dem ein Kran auf seinem Fundament stehen kann (Tage zum Aushärten und Montieren aus den Begriffen) — null ohne Kranfundament im Gantt */
+export function kranFruehestens(tasks: Task[], b: AlleBegriffe = STANDARD_BEGRIFFE): string | null {
+  const ende = bauende(tasks.filter(t => istKranfundament(t, b.kranfundament)));
+  return ende ? isoPlus(ende, b.kranfundamentTage) : null;
 }
 
 /** Der zuletzt aufgestellte Kran, wenn er schon arbeitet, bevor das letzte Kranfundament fertig ist — sonst null. Welcher Kran auf
  *  welchem Fundament steht, sagt das Gantt nicht; frühere Kräne können darum nicht geprüft werden. */
-export function kranVorFundament(tasks: Task[], kraene: Kran[]): { kran: string; ab: string; fundament: string } | null {
-  const fundament = bauende(tasks.filter(istKranfundament));
+export function kranVorFundament(tasks: Task[], kraene: Kran[], b: AlleBegriffe = STANDARD_BEGRIFFE): { kran: string; ab: string; fundament: string } | null {
+  const fundament = bauende(tasks.filter(t => istKranfundament(t, b.kranfundament)));
   const letzter = kraene.filter(k => k.verfuegbarVon).sort((a, b) => b.verfuegbarVon!.localeCompare(a.verfuegbarVon!))[0];
   return fundament && letzter && letzter.verfuegbarVon! <= fundament ? { kran: letzter.name, ab: letzter.verfuegbarVon!, fundament } : null;
 }
@@ -77,14 +77,14 @@ export function unternehmerNachziehen(liste: UnternehmerPersonal[] | undefined, 
  *  (optimierLauf.ts). */
 export async function kraeneVorschlagen(sim: SimProjekt, o: KranVorschlagOptionen, fortschritt: (n: number) => boolean = () => true,
   signal?: AbortSignal): Promise<KranVariante[] | null> {
-  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, heute = sim.kraene ?? [];
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, heute = sim.kraene ?? [], begriffe = begriffeVon(sim);
   let gerechnet = 0, abgebrochen = false;
   const rechnen = async (art: KranVariante["art"], kraene: Kran[]): Promise<KranVariante | null> => {
     if (!abgebrochen && !fortschritt(gerechnet++)) abgebrochen = true;
     if (abgebrochen) return null;
     const unternehmer = kraene === heute ? sim.unternehmerPersonal : unternehmerNachziehen(sim.unternehmerPersonal, heute, kraene);
     const e = await optimiereImHintergrund({ tasks: sim.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene,
-      reihenfolge: o.reihenfolge, luecken: o.luecken, optionen: { gruppen: o.gruppen, abBeginn: o.abBeginn, baubeginn: sim.baubeginn, unternehmer } }, signal);
+      reihenfolge: o.reihenfolge, luecken: o.luecken, optionen: { gruppen: o.gruppen, abBeginn: o.abBeginn, baubeginn: sim.baubeginn, unternehmer, kranfundament: begriffe.kranfundament } }, signal);
     if (!e) abgebrochen = true;
     if (!e || e.abgebrochen) return null;
     const tasks = e.tasks;
@@ -98,7 +98,7 @@ export async function kraeneVorschlagen(sim: SimProjekt, o: KranVorschlagOptione
 
   const kolonnen = groessteKolonnen(sim.tasks, stammdaten);
   const namen = [...new Set(heute.flatMap(k => (k.personal ?? []).map(p => p.unternehmer.trim())))].filter(u => kolonnen.has(u));
-  const frueh = kranFruehestens(basis.tasks);
+  const frueh = kranFruehestens(basis.tasks, begriffe);
   const kannFrueher = !!frueh && heute.some(k => k.verfuegbarVon && k.verfuegbarVon > frueh);
   type Punkt = { delta: number[]; frueher: boolean };
   /** Kräne zu einem Punkt der Suche — null, wenn eine Kolonne nicht mehr besetzt werden kann oder zu viele Leute unter einem Kran sind */
@@ -166,7 +166,7 @@ export async function kraeneVorschlagen(sim: SimProjekt, o: KranVorschlagOptione
       const kraene = kraeneFuer(p, ab)!.map((k, i) => heute[i].verfuegbarBis ? mitZeitraum(k, k.verfuegbarVon, v.ende) : k);
       const w = await rechnen(art, kraene);
       if (!w) break;
-      const spaeter = p.frueher ? kranFruehestens(w.tasks) : null;
+      const spaeter = p.frueher ? kranFruehestens(w.tasks, begriffe) : null;
       v = w;
       if (spaeter && ab && spaeter > ab) { ab = spaeter; continue; }
       if (w.kraene.every(k => !k.verfuegbarBis || k.verfuegbarBis >= w.ende)) break;

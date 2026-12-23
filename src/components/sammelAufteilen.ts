@@ -7,6 +7,8 @@ import type { ApiInstance } from "../hooks/useApi";
 import { mitTimeout } from "../hooks/mitTimeout";
 import { gruppenJeTask } from "./gruppenReihenfolge";
 import { istSammelgruppe, werteSortieren } from "./gruppieren";
+import { STANDARD_BEGRIFFE } from "./begriffe";
+import type { AlleBegriffe } from "./begriffe";
 
 /** Grundriss eines Bauteils (Meter, Modellkoordinaten) */
 export interface Grundriss { x1: number; y1: number; x2: number; y2: number }
@@ -14,17 +16,14 @@ export interface Grundriss { x1: number; y1: number; x2: number; y2: number }
 const blaetter = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
 
 /** Sammelgruppen auf Ebene 1 mit Bauteilen, die in einer Ebene 2 (Geschoss) liegen */
-export function aufteilbareGruppen(tasks: Task[]): string[] {
+export function aufteilbareGruppen(tasks: Task[], b: AlleBegriffe = STANDARD_BEGRIFFE): string[] {
   const lage = gruppenJeTask(tasks), erg = new Set<string>();
   for (const t of blaetter(tasks)) {
     const g = lage.get(t.id), e = g?.get(1);
-    if (e && g?.get(2) && t.objektGuids.length && istSammelgruppe(e)) erg.add(e);
+    if (e && g?.get(2) && t.objektGuids.length && istSammelgruppe(e, b)) erg.add(e);
   }
   return [...erg];
 }
-
-/** «X» heisst: im Modell fehlt die Etappe. «alle» oder «Et. 1-14» ist dagegen eine Aussage — nicht ungefragt aufteilen */
-export const etappeUnbekannt = (gruppe: string): boolean => /(^|\s)x+$/i.test(gruppe.trim());
 
 /** Grundrisse der Bauteile aus dem Viewer ("modelId:::runtimeId" → Rechteck). Bauteile ohne Geometrie fehlen. */
 export async function ladeBoxen(api: ApiInstance, guids: string[]): Promise<Map<string, Grundriss>> {
@@ -51,13 +50,13 @@ const mitte = (r: Grundriss) => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 })
 
 /** Etappe je Bauteil der Sammelgruppen: die Decke desselben Geschosses, sonst der nächsten darunter, über deren Grundriss es liegt. Bei
  *  schräg liegenden Gebäuden überlappen sich die Rechtecke — dann (und ohne Decke) entscheiden die nächsten Bauteile. */
-export function etappeNachLage(tasks: Task[], gruppen: string[], platten: string[], boxen: Map<string, Grundriss>): Map<string, string> {
+export function etappeNachLage(tasks: Task[], gruppen: string[], platten: string[], boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE): Map<string, string> {
   const lage = gruppenJeTask(tasks), alle = blaetter(tasks);
-  const geschosse = werteSortieren([...new Set(alle.map(t => lage.get(t.id)?.get(2)).filter((g): g is string => !!g))]);
+  const geschosse = werteSortieren([...new Set(alle.map(t => lage.get(t.id)?.get(2)).filter((g): g is string => !!g))], b);
   const jeGeschoss = new Map<string, { etappe: string; platte: boolean; r: Grundriss }[]>();
   for (const t of alle) {
     const etappe = lage.get(t.id)?.get(1), geschoss = lage.get(t.id)?.get(2);
-    if (!etappe || !geschoss || istSammelgruppe(etappe)) continue;
+    if (!etappe || !geschoss || istSammelgruppe(etappe, b)) continue;
     const liste = jeGeschoss.get(geschoss) ?? [];
     for (const g of t.objektGuids) { const r = boxen.get(g); if (r) liste.push({ etappe, platte: platten.includes(t.bauteilKuerzel ?? ""), r }); }
     jeGeschoss.set(geschoss, liste);
@@ -95,7 +94,7 @@ export function etappeNachLage(tasks: Task[], gruppen: string[], platten: string
 
 /** Tasks der Sammelgruppen je Etappe aufteilen und in deren Geschoss einordnen (fehlt es dort, wird die Gruppe angelegt). Mengen nach
  *  Anzahl Bauteile, die Summe bleibt gleich. Bauteile ohne Zuteilung bleiben im bisherigen Task, leere Gruppen fallen weg. */
-export function sammelAufteilen(tasks: Task[], gruppen: string[], zuteilung: Map<string, string>): Task[] {
+export function sammelAufteilen(tasks: Task[], gruppen: string[], zuteilung: Map<string, string>, b: AlleBegriffe = STANDARD_BEGRIFFE): Task[] {
   const lage = gruppenJeTask(tasks);
   const teile: { task: Task; etappe: string; geschoss: string }[] = [];
   const ersatz = new Map<string, string[]>(); // aufgeteilter Task → IDs aller Teile
@@ -122,8 +121,8 @@ export function sammelAufteilen(tasks: Task[], gruppen: string[], zuteilung: Map
         ...(t.berechneteDauerManuell != null ? { berechneteDauerManuell: Math.max(Math.min(1, t.berechneteDauerManuell), Math.round(t.berechneteDauerManuell * anteil)) } : {}) };
       ids.push(neu.id);
       if (!etappe) { bleibt.set(t.id, neu); return; }
-      const mitName = t.name.split("_").some(s => s.trim() === gruppe);
-      neu.name = mitName ? t.name.split("_").map(s => s.trim() === gruppe ? s.replace(gruppe, () => etappe) : s).join("_") : `${t.name} (${etappe})`;
+      const teileRoh = b.trenner ? t.name.split(b.trenner) : [t.name], mitName = teileRoh.some(s => s.trim() === gruppe);
+      neu.name = mitName ? teileRoh.map(s => s.trim() === gruppe ? s.replace(gruppe, () => etappe) : s).join(b.trenner) : `${t.name} (${etappe})`;
       if (t.extraSpalten) neu.extraSpalten = Object.fromEntries(Object.entries(t.extraSpalten).map(([k, w]) => [k, w.trim() === gruppe ? etappe : w]));
       teile.push({ task: neu, etappe, geschoss });
     });
@@ -131,7 +130,7 @@ export function sammelAufteilen(tasks: Task[], gruppen: string[], zuteilung: Map
   }
   if (!ersatz.size) return tasks;
 
-  const reihenfolge = werteSortieren([...new Set([...lage.values()].map(g => g.get(2)).filter((g): g is string => !!g))]);
+  const reihenfolge = werteSortieren([...new Set([...lage.values()].map(g => g.get(2)).filter((g): g is string => !!g))], b);
   let erg = tasks.filter(t => !ersatz.has(t.id) || bleibt.has(t.id)).map(t => bleibt.get(t.id) ?? t);
   /** erste Zeile nach dem Block der Gruppe in Zeile i */
   const blockEnde = (i: number) => { const l = erg[i].outlineLevel ?? 1; let j = i + 1; while (j < erg.length && (erg[j].outlineLevel ?? 1) > l) j++; return j; };

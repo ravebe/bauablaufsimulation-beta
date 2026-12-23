@@ -5,12 +5,13 @@ import { useMemo } from "react";
 import type { SimProjekt } from "../types";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { mengenBefunde, fragwuerdigePreise } from "./vorbereiten";
+import { begriffeVon } from "./begriffe";
 import { fmtZahl } from "./zahlFormat";
 
 export default function PlausiHinweis({ sim, preise = false }: { sim: SimProjekt; preise?: boolean }) {
   const { tasks, stammdaten = LEERE_STAMMDATEN } = sim;
   const mengen = useMemo(() => mengenBefunde(tasks, stammdaten), [tasks, stammdaten]);
-  const ohnePreis = useMemo(() => preise ? fragwuerdigePreise(tasks, stammdaten) : [], [preise, tasks, stammdaten]);
+  const ohnePreis = useMemo(() => preise ? fragwuerdigePreise(tasks, stammdaten, begriffeVon(sim).preisFraglich) : [], [preise, tasks, stammdaten, sim]);
   if (!mengen.length && !ohnePreis.length) return null;
   return (
     <div role="note" style={{ marginBottom: 12, padding: "6px 10px", border: "1px solid #f0d9a8", background: "#fff6e3", color: "#7a5a10", fontSize: 11, lineHeight: 1.5 }}>

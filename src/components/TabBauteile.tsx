@@ -12,9 +12,10 @@ import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
 import { pruefeZeitplanBereitschaft, berechneZeitplanUebernahme, optimierteTasks, zeitplanAbweichendeTasks } from "./zeitplanUebernahmeHelpers";
 import { projektzeitraum } from "./avorHelpers";
 import ReihenfolgeWahl from "./ReihenfolgeWahl";
-import { kraeneVorschlagen, kranText, kranVorFundament, KRANFUNDAMENT_TAGE } from "./kranVorschlag";
+import { kraeneVorschlagen, kranText, kranVorFundament } from "./kranVorschlag";
 import type { KranVariante } from "./kranVorschlag";
 import { optimiereImHintergrund } from "./optimierLauf";
+import { begriffeVon } from "./begriffe";
 import { terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { ZEITLIMIT_MS } from "./auslastungOptimierenKran";
@@ -348,7 +349,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
     try {
       const laeufe = await Promise.all(einheiten.map(einheit => optimiereImHintergrund({ tasks: aktiveSim.tasks, stammdaten: aktiveSim.stammdaten ?? LEERE_STAMMDATEN,
         kalender: aktiveSim.kalender ?? LEERER_KALENDER, einheit, simEinheit: aktiveSim.zeiteinheit, kraene: aktiveSim.kraene ?? [], reihenfolge, luecken,
-        optionen: { gruppen, abBeginn, baubeginn: aktiveSim.baubeginn, unternehmer: aktiveSim.unternehmerPersonal } }, abbruch.signal)));
+        optionen: { gruppen, abBeginn, baubeginn: aktiveSim.baubeginn, unternehmer: aktiveSim.unternehmerPersonal, kranfundament: begriffeVon(aktiveSim).kranfundament } }, abbruch.signal)));
       if (abbruch.signal.aborted) return;
       setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, ergebnisse: einheiten.map((einheit, i) => ({ einheit, tasks: laeufe[i]!.tasks })),
         gelockert: laeufe[0]!.gelockert, // nur für die aktuelle Zeiteinheit gemeldet (die feineren gleich)
@@ -809,7 +810,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                       <Hinweis inZeile>
                         Rechnet diese Optimierung mit anderen Krandaten durch: Personal unter den Kränen (nie weniger als die Min. Personen
                         einer Arbeit, höchstens {RICHTWERT_PERSONEN_PRO_KRAN} je Kran oder so viele wie heute), Beginn eines Krans, sobald alle
-                        Kranfundamente seit {KRANFUNDAMENT_TAGE} Tagen fertig sind (Tasks mit «Kranfund» im Namen), und Ende der Kräne mit dem Bauende.
+                        Kranfundamente seit {begriffeVon(aktiveSim).kranfundamentTage} Tagen fertig sind (Tasks mit {begriffeVon(aktiveSim).kranfundament.map(b => `«${b}»`).join(" oder ") || "Begriff aus Tab Ressourcen → Bauablauf → 4."} im Namen), und Ende der Kräne mit dem Bauende.
                         Es ändert sich nichts, bis du eine Variante wählst und übernimmst.
                       </Hinweis>
                     </div>
@@ -836,7 +837,7 @@ export default function TabBauteile({ onTaskSort, api, projectId = null, aktiveS
                 </>)}
               </>)}
               {!nurDauern && (() => {
-                const w = kranVorFundament(nachher, auslastungVorschau.variante?.kraene ?? aktiveSim.kraene ?? []);
+                const w = kranVorFundament(nachher, auslastungVorschau.variante?.kraene ?? aktiveSim.kraene ?? [], begriffeVon(aktiveSim));
                 return w && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Das letzte Kranfundament ist erst am {datum(w.fundament)} fertig, {w.kran} steht laut Tab Ressourcen aber schon ab {datum(w.ab)}.</div>;
               })()}

@@ -111,7 +111,7 @@ describe("Bauablauf vorbereiten", () => {
   });
 
   it("Sammelgruppen und Etappen ohne eigenes Geschoss darunter", () => {
-    expect(["X", "Et. X", "Et. 1- 14", "Et. 1", "Et. Rampe", "EG"].map(istSammelgruppe)).toEqual([true, true, true, false, false, false]);
+    expect(["X", "Et. X", "Et. 1- 14", "Et. 1", "Et. Rampe", "EG"].map(w => istSammelgruppe(w))).toEqual([true, true, true, false, false, false]);
     expect(werteSortieren(["Et. 2", "Et. Rampe", "Et. 1", "Kranfund. 1"])).toEqual(["Kranfund. 1", "Et. 1", "Et. 2", "Et. Rampe"]);
     const s = sim();
     s.tasks = [...s.tasks, task("stX", "Stahlstütze_00 _ EG_Et. X", "EM", { beton: 5 }), task("bX", "Bodenplatte_97 _ FU_Et. X", "BPL", { beton: 5 }),

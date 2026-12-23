@@ -170,6 +170,25 @@ export interface SimProjekt {
   baubeginn?: string;
   /** Ablaufregeln (Tab Ressourcen, ablaufRegeln.ts): «erst A fertig, dann B» — ergeben automatische Vorgänger (Task.regelVorgaenger). */
   ablaufRegeln?: AblaufRegel[];
+  /** Wie Etappen, Geschosse, Platten usw. in diesem Modell heissen (begriffe.ts) — fehlt = Standard */
+  begriffe?: Begriffe;
+}
+
+/** Begriffe je Projekt, aus denen die App Etappen, Geschosse und Bauteile erkennt (begriffe.ts). Fehlt ein Feld, gilt der Standard. */
+export interface Begriffe {
+  /** trennt die Teile des Task-Namens */ trenner?: string;
+  /** Wörter vor der Nummer einer Etappe */ etappen?: string[];
+  /** Platzhalter für Bauteile, denen die Etappe fehlt */ ohneEtappe?: string[];
+  /** Gruppen, die für alle Etappen gelten */ alleEtappen?: string[];
+  /** Wörter vor oder nach der Nummer eines Geschosses (UG, EG, OG, Dach usw. kennt die App immer) */ geschosse?: string[];
+  /** von Hand festgelegte Reihenfolge von Gruppen, z.B. Geschosse von unten nach oben */ reihenfolge?: string[];
+  /** in der Bezeichnung der Leistungsposition: trägt das Geschoss darüber */ platten?: string[];
+  /** in der Bezeichnung der Leistungsposition */ fundamente?: string[];
+  /** im Task-Namen */ kranfundament?: string[];
+  /** im Task-Namen */ kranaussparung?: string[];
+  /** Kalendertage vom letzten Kranfundament bis zum Kran */ kranfundamentTage?: number;
+  /** Kalendertage für den Kranabbau */ kranabbauTage?: number;
+  /** Einheitspreise bis zu diesem Betrag (CHF) gelten als Platzhalter */ preisFraglich?: number;
 }
 
 /** Ablaufregel: Tasks der Auswahl «nach» beginnen erst, wenn alle passenden Tasks der Auswahl «vor» fertig sind (+ Wartetage).

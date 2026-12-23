@@ -27,6 +27,9 @@ import type { ApiInstance } from "../hooks/useApi";
 import { ladeAttributListe, ladeObjektAttribute, attrItemsAusWerten, keyZuAttrItem, type AttrItem } from "./modelHelpers";
 import { parseFormel, FormelFehler } from "./formelHelpers";
 import { preisFraglich } from "./vorbereiten";
+import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
+import { unbekannteWerte } from "./gruppieren";
+import BegriffeEditor from "./BegriffeEditor";
 import { berechneAlleMengen } from "./mengenBerechnung";
 import type { MeldungStufe } from "./mengenBerechnung";
 import Schwebend from "./Schwebend";
@@ -243,7 +246,7 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
     const bericht = { gelockert: [] as string[], widersprueche: [] as FestWiderspruch[] };
     const optStatus: { abgebrochen?: boolean } = {};
     const ergebnis = optimiereAuslastung(mitRegeln.tasks, stammdaten, kal, sim!.zeiteinheit ?? "tage", sim!.kraene ?? [], reihenfolge,
-      sim!.autoNachfuehren?.luecken ?? true, { gruppen: gruppenReihenfolge, abBeginn: sim!.autoNachfuehren?.abBeginn !== false, baubeginn: sim!.baubeginn, unternehmer: sim!.unternehmerPersonal, bericht, status: optStatus });
+      sim!.autoNachfuehren?.luecken ?? true, { gruppen: gruppenReihenfolge, abBeginn: sim!.autoNachfuehren?.abBeginn !== false, baubeginn: sim!.baubeginn, unternehmer: sim!.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament, bericht, status: optStatus });
     if (optStatus.abgebrochen) {
       updateSim(mitRegeln);
       setBauablaufFehler(`Reihenfolge und Regeln übernommen, aber nicht neu optimiert: die Optimierung hat zu lange gedauert (über ${ZEITLIMIT_MS / 1000} s) — Kräne & Personal und Leistungspositionen prüfen.`);
@@ -708,7 +711,7 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
               if (quelle === "fehler" || menge === undefined || menge === null) mengeProblem = true;
               else mengeSumme += menge;
             }
-            const preisWarnung = mengeSumme > 0 && preisFraglich(gewerk, r);
+            const preisWarnung = mengeSumme > 0 && preisFraglich(gewerk, r, begriffeVon(sim).preisFraglich);
             return (
             <div key={ri} style={{ padding: "3px 0", borderBottom: "1px solid var(--tc-border-light)" }}>
               <div style={{ display: "grid", gridTemplateColumns: ratenGridTemplate, alignItems: "center", columnGap: 6 }}>
@@ -1074,6 +1077,17 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
           <div style={readOnly ? { pointerEvents: "none", opacity: 0.7 } : undefined}>
             <GruppenReihenfolgeEditor wert={bauablaufReihenfolge(sim)} stammdaten={stammdaten}
               onChange={g => updateSim({ ...sim!, gruppenReihenfolge: g })} />
+            {bauablaufReihenfolge(sim).stufen.filter(s => s.quelle === "gruppe").map(s => {
+              const fremd = unbekannteWerte(s.werte, begriffeVon(sim));
+              return fremd.length > 0 && (
+                <div key={s.ebene} style={{ marginTop: 6, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", fontSize: 11, color: "#8a5a00", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 8px" }}>
+                  <span style={{ flex: "1 1 240px" }}>Gruppenebene {s.ebene}: Den Platz von {fremd.slice(0, 5).map(w => `«${w}»`).join(", ")}{fremd.length > 5 ? " …" : ""} in der Reihenfolge kennt die App nicht.
+                    Stimmt sie nicht, wirken Regeln mit «Gruppe darunter» falsch. Oben ziehen, dann bestätigen.</span>
+                  <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 8px" }}
+                    onClick={() => updateSim({ ...sim!, gruppenReihenfolge: bauablaufReihenfolge(sim!), begriffe: reihenfolgeFestlegen(sim!.begriffe, s.werte) })}>Reihenfolge stimmt</button>
+                </div>
+              );
+            })}
           </div>
         </CockpitAbschnitt>
         </div>
@@ -1081,6 +1095,10 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
           hinweis={<>«Erst A fertig, dann B» — z.B. Elemente erst versetzen, wenn die Platte darunter fertig ist, oder die Kanalisation einer Etappe vor ihrem Magerbeton. A und B wählen Tasks nach Gruppe, Bauteilart, Kategorie, Unternehmer oder Name (mehrere Bedingungen = alle müssen zutreffen, mehrere Werte = einer genügt; «ausser» = keiner darf zutreffen). Bezug: überall, nur in derselben Gruppe (z.B. selbe Etappe) oder Gruppe darunter (unten → oben wie in Stufe 2, auf den Ebenen darüber dieselbe Gruppe). Vorlage «Kranaussparung»: schliesst diese Decken erst nach allen Arbeiten mit Kran. Die Regeln setzen nach jeder Änderung automatische Vorgänger (blau, Tooltip «Ablaufregel») — nur die nötigen — und gelten so beim Optimieren, Nachführen und Ausrichten. Zu früh beginnende Tasks rücken nach hinten. Von Hand gesetzte Vorgänger bleiben; Regel ausschalten oder löschen entfernt ihre Vorgänger.</>}>
           <AblaufRegelnEditor sim={sim} updateSim={updateSim} readOnly={!!readOnly} aktualisiertSignal={aktualisiertSignal}
             festKonflikte={festKonflikt?.widersprueche.filter(w => w.regelId)} onFestAusblenden={festAusblenden} vorlageSignal={vorlageSignal} />
+        </CockpitAbschnitt>
+        <CockpitAbschnitt titel="4. Begriffe im Modell" eingeklappt={!!eingeklappt["begriffe"]} onToggle={() => toggleEingeklappt("begriffe")}
+          hinweis={<>Wie Etappen, Geschosse und Bauteile in diesem Projekt heissen. Daraus erkennt die App die Gliederung, die Kranfundamente und die Bauteile für die Vorlagen der Ablaufregeln. Gilt nur für dieses Projekt.</>}>
+          <BegriffeEditor wert={sim.begriffe} readOnly={!!readOnly} onChange={b => updateSim({ ...sim!, begriffe: b })} />
         </CockpitAbschnitt>
       </div>
     </div>

@@ -15,6 +15,7 @@ import { kranSchluessel } from "./ablaufKern";
 import { optimiereAuslastung, optimierungUebernehmen, terminSignatur } from "./auslastungOptimieren";
 import { pruefeZeitplanBereitschaft } from "./zeitplanUebernahmeHelpers";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
+import { begriffeVon } from "./begriffe";
 
 /** Tasks, die neu geplant werden müssen: planbar, aber ohne gültigen Ablauf — plus alle ihre Nachfolger (über alle Stufen). */
 export function nachzufuehrendeTasks(tasks: Task[], stammdaten: Stammdaten, kalender: Kalender, kraene: Kran[], unternehmer: UnternehmerPersonal[] = []): Set<string> {
@@ -49,7 +50,7 @@ export function simNachfuehren(sim: SimProjekt): SimProjekt {
   // kürzeres Zeitlimit: Nachführen läuft bei jeder Änderung im selben Schritt — dauert es zu lange, bleibt die Simulation unverändert
   const status: { abgebrochen?: boolean } = {};
   const ergebnis = optimiereAuslastung(sim.tasks, stammdaten, kalender, sim.zeiteinheit ?? "tage", kraene, e.reihenfolge, e.luecken,
-    { nur, untergrenze, gruppen: bauablaufReihenfolge(sim), abBeginn: e.abBeginn !== false, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal,
+    { nur, untergrenze, gruppen: bauablaufReihenfolge(sim), abBeginn: e.abBeginn !== false, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament,
       zeitLimitMs: 3000, status });
   if (status.abgebrochen) return sim;
   const tasks = optimierungUebernehmen(sim.tasks, ergebnis);
