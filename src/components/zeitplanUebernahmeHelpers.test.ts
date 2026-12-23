@@ -51,14 +51,16 @@ describe("Hinweis: Tasks, deren Gantt-Termine von der berechneten Dauer abweiche
     expect(zaehle(verschoben, "")).toEqual(["A", "B", "C"]); // «Nur Dauern übernehmen» löscht den Stand
   });
 
-  it("feste Dauer ohne Leistungsposition (Dorne): das Zeitraster des Optimierens ist keine Abweichung", () => {
-    // 8.5 h je Tag: das Stundenraster verschiebt sich je Tag um eine halbe Stunde, A endet am 2. Tag um 09:30, der Dorn beginnt um 09:00
+  it("feste Dauer ohne Leistungsposition (Dorne), optimiert mit gerundetem Start: das Zeitraster des Optimierens ist keine Abweichung", () => {
+    // 8.5 h je Tag: das Stundenraster verschiebt sich je Tag um eine halbe Stunde, A endet am 2. Tag um 09:30. Früher rundete
+    // der Optimierer den Start auf 09:00; solche gespeicherten Stände dürfen nicht als abweichend gelten
     setzeArbeitszeit({ beginn: "08:00", mittagVon: "12:00", mittagBis: "13:00", ende: "17:30" }, "stunden");
     const kran = [{ id: "k", name: "Kran 1", personal: [{ id: "p", unternehmer: "BM", personen: 4 }] }] as Kran[];
     const sd = { ...stammdaten, arbeitszeitStdProTag: 8.5, gewerke: [{ ...stammdaten.gewerke[0], raten: [{ ...stammdaten.gewerke[0].raten[0], kranpflichtig: true, kranzeitProzent: 25, unternehmer: "BM" }] }] } as Stammdaten;
     const roh = [task("A", "2026-11-09", "2026-11-09", { bauteilKuerzel: "WB", mengen: { sch: 40 }, kraene: ["k"] }),
       task("Dorn", "2026-11-09", "2026-11-10", { berechneteDauerManuell: 1, predecessorId: "A" }), task("Z", "2026-11-20", "2026-11-20")];
-    const tasks = optimiereAuslastung(roh, sd, KAL, "stunden", kran);
+    const tasks = optimiereAuslastung(roh, sd, KAL, "stunden", kran).map(t => t.id === "Dorn"
+      ? { ...t, startZeit: "09:00", optimierung: { ...t.optimierung!, start: t.optimierung!.start.replace("09:30", "09:00") } } : t);
     const stand = terminSignatur(tasks);
     const zaehle = (ts: Task[]) => zeitplanAbweichendeTasks(ts, sd, KAL, "stunden", optimierteTasks(ts, stand, sd, KAL, "stunden")).map(t => t.id);
     const anders = tasks.map(t => t.id === "Z" ? { ...t, start: "2026-11-23", end: "2026-11-23" } : t); // Signatur ungültig
