@@ -95,7 +95,7 @@ export async function ordneInVersionZu(api: ApiInstance, mid: string, versionId:
   return { mapping, umgestellt: mapping.size, nichtGefunden: fehlend.size, fehlend: [...fehlend.values()] };
 }
 
-/** objektGuids und die Schlüssel der Einzelmengen (mengenObjekte) gemäss Mapping umschreiben. Bauteile aus fehlend verlassen ihre
+/** objektGuids und die Schlüssel der Einzelmengen (mengenObjekte) und Fertigmeldungen (ist.fertig) gemäss Mapping umschreiben. Bauteile aus fehlend verlassen ihre
  *  Tasks — ihre alte Runtime-ID kann in der neuen Version zu einem anderen Bauteil gehören. Ohne fehlend (Reparatur) bleiben nicht
  *  gefundene stehen. Immer aus den alten Daten neu aufgebaut: eine alte ID kann gleich lauten wie die neue eines anderen Bauteils. */
 export function wendeUmstellungAn(tasks: Task[], mapping: Map<string, string>, fehlend: FehlendesBauteil[] = []): Task[] {
@@ -104,11 +104,12 @@ export function wendeUmstellungAn(tasks: Task[], mapping: Map<string, string>, f
   const betroffen = (g: string) => mapping.has(g) || weg.has(g);
   return tasks.map(t => {
     const einzel = Object.values(t.mengenObjekte ?? {});
-    if (!t.objektGuids.some(betroffen) && !einzel.some(w => Object.keys(w).some(betroffen))) return t;
+    if (!t.objektGuids.some(betroffen) && !einzel.some(w => Object.keys(w).some(betroffen)) && !Object.keys(t.ist?.fertig ?? {}).some(betroffen)) return t;
+    const umschreiben = <W,>(werte: Record<string, W>) => Object.fromEntries(Object.entries(werte).filter(([g]) => !weg.has(g)).map(([g, w]) => [mapping.get(g) ?? g, w]));
     const neu: Task = { ...t, objektGuids: t.objektGuids.filter(g => !weg.has(g)).map(g => mapping.get(g) ?? g) };
     // leere Einträge ({}) behalten: ohne sie gälte die Summe als von Hand gesetzt und würde nicht mehr berechnet (mengenBerechnung.ts)
-    if (t.mengenObjekte) neu.mengenObjekte = Object.fromEntries(Object.entries(t.mengenObjekte).map(([gewerk, werte]) =>
-      [gewerk, Object.fromEntries(Object.entries(werte).filter(([g]) => !weg.has(g)).map(([g, w]) => [mapping.get(g) ?? g, w]))]));
+    if (t.mengenObjekte) neu.mengenObjekte = Object.fromEntries(Object.entries(t.mengenObjekte).map(([gewerk, werte]) => [gewerk, umschreiben(werte)]));
+    if (t.ist?.fertig) neu.ist = { ...t.ist, fertig: umschreiben(t.ist.fertig) };
     return neu;
   });
 }

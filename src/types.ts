@@ -66,6 +66,12 @@ export interface Task {
    *  terminSchluessel), Mengen/Leistungspositionen (basis) und Kräne & Personal (kraene) gleich sind — sonst verteilt Tab AVOR
    *  die Arbeit wieder gleichmässig auf die Tage des Tasks und rechnet den Tag mit demselben Rechenkern (ablaufKern.ts) neu. */
   tagesArbeit?: { termin: string; basis: string; kraene: string; tage: Record<string, TagesLauf[]> };
+  /** Ist-Stand (Tab Baufortschritt, istStand.ts), Daten YYYY-MM-DD. Prozent, Ist-Ende und Status werden berechnet, nicht gespeichert. */
+  ist?: {
+    start?: string; // tatsächlicher Beginn
+    fertig?: Record<string, string>; // objektGuids-Eintrag → fertig am
+    fertigOhneBauteile?: string; // Tasks ohne Bauteile und Meilensteine
+  };
   attrGruppe?: Record<string, string>; // Attribut-Werte-Kombination (pset||name → Wert), die diesen Task bei der Attribut-Task-Erzeugung ergeben hat — dient beim erneuten Generieren dazu, denselben Task (inkl. Termine) wiederzuerkennen statt neu anzulegen, siehe AttributTaskErzeugung.tsx
 }
 

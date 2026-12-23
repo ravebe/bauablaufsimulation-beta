@@ -7,6 +7,8 @@ import type { Kalender } from "./kalenderHelpers";
 import { istArbeitstag, LEERER_KALENDER, getKW, arbeitstageZwischen, arbeitsBloecke } from "./kalenderHelpers";
 import type { BasisplanZeile } from "./basisplan";
 import { abwFarbe, abwText, BASISPLAN_FARBE, spanne } from "./basisplan";
+import type { Fortschritt } from "./istStand";
+import { FORTSCHRITT_FARBE, prozent } from "./istStand";
 import DatePicker from "./DatePicker";
 import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import { ZoomControls } from "./cockpitCharts";
@@ -52,6 +54,8 @@ interface Props {
   freieTageAusblenden?: boolean;
   /** Vergleich mit dem Basisplan (useBasisplanAnzeige): grauer Balken unter jedem Task und Spalte «Abw.»; fehlt = Gantt wie ohne Basisplan */
   basisplanZeilen?: BasisplanZeile[];
+  /** Baufortschritt je Task und Gruppe (useFortschritt): dunkles Band im Balken und Spalte «Fertig»; fehlt = Gantt wie ohne Meldungen */
+  fortschritt?: Map<string, Fortschritt>;
 }
 
 /** Zeile des Gantts; entfallen = nur im Basisplan (dann origIdx −1, task ist ein Platzhalter) */
@@ -61,6 +65,7 @@ const FARBEN: Record<string, string> = TASK_TYP_FARBE;
 const ROW_H = 28;
 const HEAD_H = 34;
 const ABW_W = 40; // Breite der Spalte «Abw.» (nur mit Basisplan)
+const FERTIG_W = 44; // Breite der Spalte «Fertig» (nur mit Fertigmeldungen)
 const tageZwischen = (von: Date, bis: Date) => Math.round((bis.getTime() - von.getTime()) / 86400000);
 const MIN_PX = 0.3;
 const MAX_PX = 40;
@@ -77,7 +82,7 @@ function fmtDatum(d: Date, lang: boolean): string {
 }
 function fmtDMY(d: Date): string { return `${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")}.${d.getFullYear()}`; }
 
-function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, projectId = null, tasks, currentTag: currentTagAussen, totalTage: totalTageAussen, minDate: minDateAussen, onTaskClick, onSliderChange: onSliderChangeAussen, onNadelClick: onNadelClickAussen, selectedIds = [], selGuids, taskSort, height, editable, onDateChange, onTaskReorder, onTaskRename, onSetPredecessor, showObjektCount, suchQuery = "", nadelStil = "normal", dateColor = "#2d7dbd", kalender = LEERER_KALENDER, freieTageAusblenden = false, basisplanZeilen }: Props) {
+function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, projectId = null, tasks, currentTag: currentTagAussen, totalTage: totalTageAussen, minDate: minDateAussen, onTaskClick, onSliderChange: onSliderChangeAussen, onNadelClick: onNadelClickAussen, selectedIds = [], selGuids, taskSort, height, editable, onDateChange, onTaskReorder, onTaskRename, onSetPredecessor, showObjektCount, suchQuery = "", nadelStil = "normal", dateColor = "#2d7dbd", kalender = LEERER_KALENDER, freieTageAusblenden = false, basisplanZeilen, fortschritt }: Props) {
   // Beginnt oder endet der Basisplan ausserhalb des aktuellen Plans, reicht die Zeitachse weiter als der Abspielbereich:
   // vorlauf = zusätzliche Tage links. Nach aussen (Nadel, Klick, Abspielen) zählen die Tage unverändert ab minDateAussen.
   const minZeitAussen = minDateAussen?.getTime();
@@ -503,7 +508,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
   /** Ablegen beim Ziehen: Zeile → Stelle in tasks (entfallene Zeilen zählen zur nächsten echten) */
   const zeileZuIndex = (row: number) => { for (let i = row; i < sorted.length; i++) if (sorted[i].origIdx >= 0) return sorted[i].origIdx; return tasks.length; };
   sortedRef.current = sorted;
-  const abwW = basisplanZeilen ? ABW_W : 0;
+  const zusatzW = (basisplanZeilen ? ABW_W : 0) + (fortschritt ? FERTIG_W : 0); // Zusatzspalten neben dem Namen
   // Mit Basisplan rücken die Balken etwas nach oben und werden niedriger, darunter liegt der graue Soll-Balken
   const hub = basisplanZeilen ? 3.5 : 0, balkenH = basisplanZeilen ? 15 : ROW_H - 10;
 
@@ -581,6 +586,16 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     if (!z) return "";
     return s && e ? `\nBasisplan ${fmtDMY(s)} – ${fmtDMY(e)}${z.abw !== null ? ` · Ende ${abwText(z)} Arbeitstage` : ""}` : z.art === "neu" ? "\nNicht im Basisplan (neu)" : "";
   };
+  /** Fortschritts-Band: Anteil der gezeichneten Breite, über die Balkenstücke hinweg */
+  const fertigStuecke = (stuecke: { x: number; w: number }[], id: string) => {
+    const f = fortschritt?.get(id);
+    let rest = f && f.alle ? stuecke.reduce((a, s) => a + s.w, 0) * f.fertig / f.alle : 0;
+    return stuecke.flatMap(s => { const w = Math.min(s.w, rest); rest -= w; return w > 0 ? [{ x: s.x, w }] : []; });
+  };
+  const fertigTip = (id: string) => {
+    const f = fortschritt?.get(id);
+    return f ? `\nFertig: ${f.fertig} von ${f.alle} (${prozent(f)} %)` : "";
+  };
 
   const nadelX = X(currentTag);
   // Beim Abspielen setzt React die Nadel nur einmal (translate 0); die Position schreibt die rAF-Schleife unten direkt ins DOM
@@ -591,10 +606,11 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     <div style={{ display: "flex", flexDirection: "column", border: "1px solid #d4dce4", background: "#fff", height: containerH, overflow: "hidden", position: "relative" }}>
       {/* HEADER */}
       <div style={{ display: "flex", flexShrink: 0 }}>
-        <div style={{ width: labelW + abwW, flexShrink: 0, height: HEAD_H, background: "#f5f7f9", borderBottom: "1px solid #d4dce4", borderRight: "1px solid #d4dce4", display: "flex", alignItems: "center", padding: "0 6px", position: "relative" }}>
+        <div style={{ width: labelW + zusatzW, flexShrink: 0, height: HEAD_H, background: "#f5f7f9", borderBottom: "1px solid #d4dce4", borderRight: "1px solid #d4dce4", display: "flex", alignItems: "center", padding: "0 6px", position: "relative" }}>
           <span style={{ fontSize: 11, fontWeight: 600, color: "#555" }}>Task</span>
-          {basisplanZeilen && <span title="Abweichung zum Basisplan: Ende später (+) oder früher (−), in Arbeitstagen" style={{ marginLeft: "auto", fontSize: 10, color: "#5b6b79", width: ABW_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Abw.</span>}
-          <span style={{ marginLeft: basisplanZeilen ? 0 : "auto", fontSize: 10, color: "#8a9baa", width: 46, boxSizing: "border-box", alignSelf: "stretch", display: "flex", alignItems: "center", justifyContent: "flex-end", borderLeft: "1px solid #e4e8ec", marginRight: scrollbarBreite - 2 }}>{showObjektCount ? "Objekte" : "Dauer"}</span>
+          {fortschritt && <span title="Anteil der fertig gemeldeten Bauteile (Tab Baufortschritt)" style={{ marginLeft: "auto", fontSize: 10, color: "#5b6b79", width: FERTIG_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Fertig</span>}
+          {basisplanZeilen && <span title="Abweichung zum Basisplan: Ende später (+) oder früher (−), in Arbeitstagen" style={{ marginLeft: fortschritt ? 0 : "auto", fontSize: 10, color: "#5b6b79", width: ABW_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Abw.</span>}
+          <span style={{ marginLeft: basisplanZeilen || fortschritt ? 0 : "auto", fontSize: 10, color: "#8a9baa", width: 46, boxSizing: "border-box", alignSelf: "stretch", display: "flex", alignItems: "center", justifyContent: "flex-end", borderLeft: "1px solid #e4e8ec", marginRight: scrollbarBreite - 2 }}>{showObjektCount ? "Objekte" : "Dauer"}</span>
           <div onMouseDown={startResize} style={{ position: "absolute", top: 0, right: -3, width: 6, height: "100%", cursor: "col-resize", zIndex: 5 }} />
         </div>
         <div ref={headerRef} style={{ flex: 1, height: HEAD_H, overflow: "hidden", background: "#f5f7f9", borderBottom: "1px solid #d4dce4" }}>
@@ -615,7 +631,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
 
       {/* BODY */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-        <div ref={labelRef} style={{ width: labelW + abwW, flexShrink: 0, overflowY: "auto", overflowX: "hidden", borderRight: "1px solid #d4dce4", position: "relative" }}
+        <div ref={labelRef} style={{ width: labelW + zusatzW, flexShrink: 0, overflowY: "auto", overflowX: "hidden", borderRight: "1px solid #d4dce4", position: "relative" }}
           onScroll={() => { const l = labelRef.current, b = bodyRef.current; if (l && b) b.scrollTop = l.scrollTop; }}
           onDragOver={e => {
             if (dragIdx === null) return;
@@ -777,6 +793,10 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                       );
                       })()}
                     </span>
+                    {fortschritt && (() => {
+                      const f = fortschritt.get(t.id);
+                      return <span title={f ? `${t.name}${fertigTip(t.id)}` : undefined} style={{ flexShrink: 0, width: FERTIG_W, boxSizing: "border-box", paddingRight: 4, textAlign: "right", fontSize: 11, fontWeight: 600, color: f?.fertig ? FORTSCHRITT_FARBE : "#5b6b79" }}>{f ? `${prozent(f)} %` : ""}</span>;
+                    })()}
                     {basisplanZeilen && (() => {
                       const z = basisNachId.get(t.id);
                       return <span title={z ? `${t.name}${basisTip(t.id)}` : undefined} style={{ flexShrink: 0, width: ABW_W, boxSizing: "border-box", paddingRight: 4, textAlign: "right", fontSize: 11, fontWeight: 600, color: z ? abwFarbe(z) : undefined }}>{z ? abwText(z) : ""}</span>;
@@ -849,7 +869,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
               const dauerZahl = sd && ed ? (isGrp ? arbeitstageZwischen(effStart, effEnd, kalender) : dauerTage(t, kalender)) : 1;
               const dauer = fmtDauer(dauerZahl, zeiteinheit);
               const zusatzS = isGrp ? "" : fmtZeitZusatz(sMin, "start", zeiteinheit), zusatzE = isGrp ? "" : fmtZeitZusatz(eMin, "ende", zeiteinheit);
-              const tip = sd && ed ? `${t.name}\n${fmtDMY(sd)}${zusatzS} – ${fmtDMY(ed)}${zusatzE} · ${dauer} Arbeitszeit (Start und Ende zählen mit, Wochenenden/Feiertage/Ferien nicht)${basisTip(t.id)}` : t.name;
+              const tip = sd && ed ? `${t.name}\n${fmtDMY(sd)}${zusatzS} – ${fmtDMY(ed)}${zusatzE} · ${dauer} Arbeitszeit (Start und Ende zählen mit, Wochenenden/Feiertage/Ferien nicht)${basisTip(t.id)}${fertigTip(t.id)}` : t.name;
               const mitte = y + ROW_H / 2 - hub; // Balkenmitte
               const bX = X(sT), bW = Math.max(X(eT) - bX, 3);
               const isSel = selectedIds.includes(t.id), hasSel = selGuids?.size ? t.objektGuids.some(g => selGuids!.has(g)) : false;
@@ -946,6 +966,9 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
                         <rect key={k} x={st.x} y={mitte - balkenH / 2} width={st.w} height={balkenH} rx={3}
                           fill={barFill} opacity={isEditing ? 1 : isSel ? 1 : 0.85}
                           stroke={barStroke} strokeWidth={barStrokeW} {...rektHandler} />
+                      ))}
+                      {fertigStuecke(stuecke, t.id).map((st, k) => (
+                        <rect key={`f${k}`} x={st.x} y={mitte + balkenH / 2 - 5} width={st.w} height={4} fill={FORTSCHRITT_FARBE} style={{ pointerEvents: "none" }} />
                       ))}
                     </>);
                   })()}

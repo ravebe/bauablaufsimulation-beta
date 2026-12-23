@@ -14,6 +14,7 @@ import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
 import { useBasisplanAnzeige } from "../hooks/useBasisplanAnzeige";
+import { useFortschritt } from "../hooks/useFortschritt";
 
 interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim: SimProjekt | null; aktivesModellId: string | null; taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer"; sharedNadelTag?: React.MutableRefObject<number>; onIfcExport?: () => void;
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
@@ -35,6 +36,7 @@ function tagVonDatum(s: string, min: Date): number {
 export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
+  const fortschritt = useFortschritt(aktiveSim);
   // ohne die entfallenen Tasks: hier stehen nur Tasks, die sich abspielen lassen
   const basisplanVorhanden = useMemo(() => basisplanZeilen?.filter(z => z.art !== "entfallen"), [basisplanZeilen]);
   const kalender = aktiveSim?.kalender ?? LEERER_KALENDER;
@@ -589,6 +591,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
           <GanttChart
             freieTageAusblenden={freieTageAus}
             basisplanZeilen={basisplanVorhanden}
+            fortschritt={fortschritt}
             projectId={projectId}
             zeiteinheit={aktiveSim?.zeiteinheit}
             tasks={tasks}

@@ -42,6 +42,8 @@ import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
 import { useBasisplanAnzeige } from "../hooks/useBasisplanAnzeige";
+import { useFortschritt } from "../hooks/useFortschritt";
+import { anzahlGemeldet } from "./istStand";
 
 interface Props {
   api: ApiInstance | null;
@@ -67,6 +69,7 @@ interface Props {
 export default function TabBauteile({ onTaskSort, api, modellStand, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
+  const fortschritt = useFortschritt(aktiveSim);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [totalObjekte, setTotalObjekte] = useState<number | null>(null);
   // alle Bauteile der Modelle ("modelId:::runtimeId") — für "Noch nicht verknüpft" (UnbenutzteBauteile.tsx)
@@ -95,6 +98,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // Vorgänger bleiben, keine Personalplanung — siehe berechneZeitplanUebernahme
   const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[];
     /** gewählte Variante aus «Kräne vorschlagen» — wird mit den Terminen übernommen */ variante?: KranVariante } | null>(null);
+  // Hinweis vor dem Optimieren, wenn schon Fertigmeldungen da sind (Tab Baufortschritt)
+  const [istWarnung, setIstWarnung] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; bauteile: number; tasks: number } | null>(null);
   // Vorschau wird im Hintergrund gerechnet (optimierLauf.ts): die gewählten Einstellungen; das bisherige Ergebnis bleibt bis dahin stehen
   const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean } | null>(null);
   const vorschauAbbruch = useRef<AbortController | null>(null);
@@ -109,7 +114,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   useEffect(() => {
     if (!optimierenDanach) return;
     setOptimierenDanach(false);
-    if (zeitplanStatus?.bereit) auslastungVorschauOeffnen("gruppen");
+    if (zeitplanStatus?.bereit) optimierenStarten("gruppen");
     else { setWerkzeugOffen(true); setZeitplanHinweisOffen(true); }
   }, [optimierenDanach]); // eslint-disable-line react-hooks/exhaustive-deps
   const [neuInputOffen, setNeuInputOffen] = useState(false);
@@ -362,6 +367,12 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       if (vorschauAbbruch.current === abbruch) setVorschauRechnet(null);
     }
   }
+  /** Einstieg in "Auslastung optimieren": sind schon Bauteile fertig gemeldet, zuerst warnen (das Optimieren kennt den Ist-Stand nicht) */
+  function optimierenStarten(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true) {
+    const n = anzahlGemeldet(aktiveSim?.tasks ?? []);
+    if (zeitplanStatus?.bereit && n.bauteile + n.tasks > 0) setIstWarnung({ reihenfolge, luecken, ...n });
+    else auslastungVorschauOeffnen(reihenfolge, luecken);
+  }
   const vorschauSchliessen = () => { kranSucheVerwerfen(); vorschauAbbruch.current?.abort(); setVorschauRechnet(null); setAuslastungVorschau(null); };
   const kranSucheVerwerfen = () => { if (kranSuche && "laeuft" in kranSuche) kranSuche.abbruch.abort(); setKranSuche(null); };
   async function kranVorschlagStarten() {
@@ -528,7 +539,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <div>
                       <button
                         style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", borderTop: "0.5px solid #eef1f4", textAlign: "left", cursor: "pointer" }}
-                        onClick={() => { auslastungVorschauOeffnen(aktiveSim.autoNachfuehren?.reihenfolge, aktiveSim.autoNachfuehren?.luecken ?? true); if (zeitplanStatus.bereit) setWerkzeugOffen(false); }}>
+                        onClick={() => { optimierenStarten(aktiveSim.autoNachfuehren?.reihenfolge, aktiveSim.autoNachfuehren?.luecken ?? true); if (zeitplanStatus.bereit) setWerkzeugOffen(false); }}>
                         {(() => {
                           const titel = <div style={{ fontSize: 11, fontWeight: 500, color: zeitplanStatus.bereit ? "var(--tc-text)" : "#9aa5b0" }}>Auslastung optimieren</div>;
                           return zeitplanStatus.bereit ? (
@@ -634,6 +645,23 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
           onUebernehmen={(neu, optimieren) => { updateSim(neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
       )}
 
+      {istWarnung && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}
+          onClick={() => setIstWarnung(null)} onKeyDown={e => { if (e.key === "Escape") setIstWarnung(null); }}>
+          <div role="dialog" aria-label="Auslastung optimieren" style={{ background: "#fff", borderRadius: 8, overflow: "hidden", width: "min(420px, 100%)", boxShadow: "0 8px 30px rgba(0,0,0,.25)", fontFamily: "var(--tc-font)" }}
+            onClick={e => e.stopPropagation()}>
+            <div style={{ padding: "12px 16px 10px", fontSize: 16, fontWeight: 700, color: "var(--tc-text)" }}>Auslastung optimieren</div>
+            <div style={{ padding: "0 16px 14px", fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5 }}>
+              <strong>{istWarnung.bauteile > 0 ? `${istWarnung.bauteile} Bauteil${istWarnung.bauteile === 1 ? " ist" : "e sind"}` : `${istWarnung.tasks} Task${istWarnung.tasks === 1 ? " ist" : "s sind"}`} schon als fertig gemeldet.</strong>{" "}
+              Das Optimieren kennt den Baufortschritt noch nicht und kann auch fertige oder begonnene Tasks verschieben. Die Fertigmeldungen selbst bleiben erhalten.
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, padding: "0 16px 14px" }}>
+              <button className="tc-btn-secondary" autoFocus onClick={() => setIstWarnung(null)}>Abbrechen</button>
+              <button className="tc-btn-primary" onClick={() => { const { reihenfolge, luecken } = istWarnung; setIstWarnung(null); auslastungVorschauOeffnen(reihenfolge, luecken); }}>Trotzdem optimieren</button>
+            </div>
+          </div>
+        </div>
+      )}
       {vorschauRechnet && !auslastungVorschau && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
           <div role="dialog" aria-label="Auslastung optimieren" style={{ background: "#fff", borderRadius: 8, padding: "14px 16px", display: "flex", alignItems: "center", gap: 12, fontSize: 12,
@@ -951,6 +979,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
           <GanttChart
             freieTageAusblenden={freieTageAus}
             basisplanZeilen={basisplanZeilen}
+            fortschritt={fortschritt}
             projectId={projectId}
             zeiteinheit={aktiveSim?.zeiteinheit}
             tasks={tasks}

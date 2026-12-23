@@ -23,7 +23,7 @@ function pfade(tasks: Task[]): string[] {
 
 // Was die Datei nicht enthält und darum vom bisherigen Task übernommen wird
 const BEHALTEN: (keyof Task)[] = ["mengen", "mengenQuelle", "mengenInfo", "mengenObjekte", "berechneteDauerManuell",
-  "kraene", "kranbereich", "personalSoll", "attrGruppe"];
+  "kraene", "kranbereich", "personalSoll", "attrGruppe", "ist"];
 
 export interface AbgleichErgebnis {
   tasks: Task[];

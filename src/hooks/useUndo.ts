@@ -10,6 +10,7 @@ import { LEERER_VERLAUF, aufzeichnen, gleicherStand, rueckgaengig, wiederholen }
 import type { Verlauf } from "./undoVerlauf";
 import { simNachfuehren } from "../components/nachfuehren";
 import { simRegelnAnwenden } from "../components/ablaufRegeln";
+import { istMitnehmen } from "../components/istStand";
 
 export function useUndo(sims: SimProjekt[], setSims: Dispatch<SetStateAction<SimProjekt[]>>, userName: string) {
   const verlauf = useRef<Verlauf>(LEERER_VERLAUF);
@@ -25,7 +26,8 @@ export function useUndo(sims: SimProjekt[], setSims: Dispatch<SetStateAction<Sim
     const vorher = aktuell.current;
     // Ablaufregeln (ablaufRegeln.ts) neu anwenden und «Automatisch nachführen» (nachfuehren.ts): geänderte Simulationen gleich
     // neu optimieren — im selben Schritt wie die Änderung
-    const nachher = fn(vorher).map(s => vorher.includes(s) ? s : simNachfuehren(simRegelnAnwenden(s)));
+    const nachher = fn(vorher).map(s => vorher.includes(s) ? s
+      : simNachfuehren(simRegelnAnwenden(istMitnehmen(vorher.find(v => v.id === s.id)?.tasks ?? [], s))));
     if (gleicherStand(vorher, nachher)) return;
     verlauf.current = aufzeichnen(verlauf.current, vorher, aktion);
     aktuell.current = nachher;

@@ -117,7 +117,8 @@ export function sammelAufteilen(tasks: Task[], gruppen: string[], zuteilung: Map
       }));
       const mengenObjekte = t.mengenObjekte && Object.fromEntries(Object.entries(t.mengenObjekte).map(([k, o]) => [k, Object.fromEntries(Object.entries(o).filter(([g]) => drin.has(g)))])
         .filter(([, o]) => Object.keys(o).length));
-      const neu: Task = { ...t, id: i === 0 ? t.id : crypto.randomUUID(), objektGuids: guids, mengen, mengenObjekte, optimierung: undefined, tagesArbeit: undefined,
+      const ist = t.ist?.fertig ? { ...t.ist, fertig: Object.fromEntries(Object.entries(t.ist.fertig).filter(([g]) => drin.has(g))) } : t.ist;
+      const neu: Task = { ...t, id: i === 0 ? t.id : crypto.randomUUID(), objektGuids: guids, mengen, mengenObjekte, ...(ist ? { ist } : {}), optimierung: undefined, tagesArbeit: undefined,
         ...(t.berechneteDauerManuell != null ? { berechneteDauerManuell: Math.max(Math.min(1, t.berechneteDauerManuell), Math.round(t.berechneteDauerManuell * anteil)) } : {}) };
       ids.push(neu.id);
       if (!etappe) { bleibt.set(t.id, neu); return; }
