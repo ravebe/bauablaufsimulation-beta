@@ -35,7 +35,8 @@ interface Props {
   taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer";
   height?: number;
   editable?: boolean;
-  onDateChange?: (taskId: string, newStart: string, newEnd: string, startZeit?: string, endZeit?: string) => void;
+  /** aktion: je Zug am Balken eine Kennung — der Zug meldet laufend Änderungen, soll aber ein Rückgängig-Schritt sein */
+  onDateChange?: (taskId: string, newStart: string, newEnd: string, startZeit?: string, endZeit?: string, aktion?: string) => void;
   /** Tage (Standard) / Halbtage / Uhrzeit — Raster beim Ziehen und Anzeige der Dauer */
   zeiteinheit?: Zeiteinheit;
   onTaskReorder?: (fromIdx: number, toIdx: number) => void;
@@ -392,6 +393,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
     if (!editable || !minDate || !onDateChange) return;
     e.preventDefault(); e.stopPropagation(); scrollLock.current = true;
     setEditingTaskId(taskId);
+    const aktion = `balken-${crypto.randomUUID()}`;
     // Positionen in Tagen ab minDate (mit Tagesanteil: Arbeitsbeginn = 0, Mittag = 0.5, Arbeitsende = 1, siehe tagesAnteil)
     const tagIdx = (iso: string) => { const d = parseDateUniversal(iso); return d ? Math.round((d.getTime() - minDate.getTime()) / 86400000) : 0; };
     const S = startZeitpunkt(task), E = endZeitpunkt(task);
@@ -418,7 +420,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
       let en = mode === "move" ? endeAusArbeitsMinuten(s, dauerMin, kalender) : letzteArbeitszeit(zuZeitpunkt(nE, "ende"), kalender);
       if (vergleicheZeitpunkte(en, s) <= 0) en = endeAusArbeitsMinuten(s, schrittMinuten(zeiteinheit), kalender);
       const f = zeitFelder(s, en);
-      onDateChange(taskId, f.start, f.end, f.startZeit, f.endZeit);
+      onDateChange(taskId, f.start, f.end, f.startZeit, f.endZeit, aktion);
     };
     const onUp = () => { setEditingTaskId(null); setTimeout(() => { scrollLock.current = false; }, 200); document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
     document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);

@@ -49,7 +49,7 @@ interface Props {
   modellStand?: number;
   projectId?: string | null;
   aktiveSim: SimProjekt | null;
-  updateSim: (sim: SimProjekt) => void;
+  updateSim: (sim: SimProjekt, aktion?: string) => void;
   selektion: number[];
   aktivesModellId: string | null;
   taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer";
@@ -271,13 +271,13 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       readOnly={readOnly} updateSim={updateSim} />
   ) : undefined;
 
-  function ganttDateChange(taskId: string, newStart: string, newEnd: string, startZeit?: string, endZeit?: string) {
+  function ganttDateChange(taskId: string, newStart: string, newEnd: string, startZeit?: string, endZeit?: string, aktion?: string) {
     if (!aktiveSim) return;
     const tasks = kaskadiereNachfolger(
       aktiveSim.tasks.map(t => t.id !== taskId ? t : t.meilenstein ? { ...t, start: newStart, end: newStart, startZeit, endZeit: undefined } : { ...t, start: newStart, end: newEnd, startZeit, endZeit }),
       taskId, aktiveSim.kalender ?? LEERER_KALENDER
     );
-    updateSim({ ...aktiveSim, tasks });
+    updateSim({ ...aktiveSim, tasks }, aktion);
   }
 
   function ganttSetPredecessor(taskId: string, liste: VorgaengerLink[]) {

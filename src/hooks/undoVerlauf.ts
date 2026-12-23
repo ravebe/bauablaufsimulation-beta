@@ -4,7 +4,8 @@
 // Simulationen zwischen den Ständen dieselben Objekte sind (keine Kopien).
 import type { SimProjekt } from "../types";
 
-export interface Verlauf { undo: SimProjekt[][]; redo: SimProjekt[][]; }
+/** aktion: Kennung der zuletzt aufgezeichneten Aktion — weitere Änderungen mit derselben Kennung gehören zum selben Schritt */
+export interface Verlauf { undo: SimProjekt[][]; redo: SimProjekt[][]; aktion?: string; }
 
 export const LEERER_VERLAUF: Verlauf = { undo: [], redo: [] };
 export const MAX_SCHRITTE = 15;
@@ -14,9 +15,11 @@ export function gleicherStand(a: SimProjekt[], b: SimProjekt[]): boolean {
   return a === b || (a.length === b.length && a.every((s, i) => s === b[i]));
 }
 
-/** Vor einer Änderung: bisherigen Stand merken, Wiederholen-Stapel verwerfen */
-export function aufzeichnen(v: Verlauf, vorher: SimProjekt[], max = MAX_SCHRITTE): Verlauf {
-  return { undo: [...v.undo.slice(-(max - 1)), vorher], redo: [] };
+/** Vor einer Änderung: bisherigen Stand merken, Wiederholen-Stapel verwerfen. Mit aktion (z.B. ein Zug am Gantt-Balken,
+ *  der laufend ändert) wird nur der Stand vor der ersten Änderung gemerkt → die ganze Aktion ist ein Schritt */
+export function aufzeichnen(v: Verlauf, vorher: SimProjekt[], aktion?: string, max = MAX_SCHRITTE): Verlauf {
+  if (aktion && v.aktion === aktion && v.undo.length > 0) return { undo: v.undo, redo: [], aktion };
+  return { undo: [...v.undo.slice(-(max - 1)), vorher], redo: [], aktion };
 }
 
 /** Rückgängig: letzter Stand zurück, aktueller auf den Wiederholen-Stapel; null = nichts zu tun */
