@@ -21,13 +21,13 @@ export function useUndo(sims: SimProjekt[], setSims: Dispatch<SetStateAction<Sim
   const [redoLen, setRedoLen] = useState(0);
   const anzeigen = () => { setUndoLen(verlauf.current.undo.length); setRedoLen(verlauf.current.redo.length); };
 
-  function aendereSims(fn: (prev: SimProjekt[]) => SimProjekt[]) {
+  function aendereSims(fn: (prev: SimProjekt[]) => SimProjekt[], aktion?: string) {
     const vorher = aktuell.current;
     // Ablaufregeln (ablaufRegeln.ts) neu anwenden und «Automatisch nachführen» (nachfuehren.ts): geänderte Simulationen gleich
     // neu optimieren — im selben Schritt wie die Änderung
     const nachher = fn(vorher).map(s => vorher.includes(s) ? s : simNachfuehren(simRegelnAnwenden(s)));
     if (gleicherStand(vorher, nachher)) return;
-    verlauf.current = aufzeichnen(verlauf.current, vorher);
+    verlauf.current = aufzeichnen(verlauf.current, vorher, aktion);
     aktuell.current = nachher;
     setSims(nachher);
     anzeigen();
@@ -37,9 +37,10 @@ export function useUndo(sims: SimProjekt[], setSims: Dispatch<SetStateAction<Sim
   const setSimsMitUndo: Dispatch<SetStateAction<SimProjekt[]>> = action =>
     aendereSims(prev => (typeof action === "function" ? action(prev) : action));
 
-  function updateSim(updated: SimProjekt) {
+  /** aktion: gleiche Kennung für alle Änderungen, die zusammen EIN Rückgängig-Schritt sein sollen (z.B. ein Zug am Balken) */
+  function updateSim(updated: SimProjekt, aktion?: string) {
     const gestempelt = { ...updated, geaendertAm: new Date().toISOString(), geaendertVon: userName || undefined };
-    aendereSims(prev => prev.map(s => (s.id === updated.id ? gestempelt : s)));
+    aendereSims(prev => prev.map(s => (s.id === updated.id ? gestempelt : s)), aktion);
   }
 
   function undo() {

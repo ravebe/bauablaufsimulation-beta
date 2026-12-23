@@ -35,6 +35,17 @@ describe("undoVerlauf", () => {
     expect(v.undo[0][0].id).toBe("5");
   });
 
+  it("Zug am Balken: viele Änderungen mit derselben Kennung sind ein Schritt", () => {
+    let v = aufzeichnen(LEERER_VERLAUF, [sim("start")]);
+    for (let i = 0; i < 20; i++) v = aufzeichnen(v, [sim(`zug1-${i}`)], "zug1");
+    v = aufzeichnen(v, [sim("zug2-0")], "zug2");
+    expect(v.undo.map(s => s[0].id)).toEqual(["start", "zug1-0", "zug2-0"]);
+    const u = rueckgaengig(v, [a])!;
+    expect(u.stand[0].id).toBe("zug2-0");
+    // nach Rückgängig beginnt auch dieselbe Kennung wieder einen neuen Schritt
+    expect(aufzeichnen(u.verlauf, [b], "zug1").undo.length).toBe(3);
+  });
+
   it("nichts zu tun → null", () => {
     expect(rueckgaengig(LEERER_VERLAUF, [a])).toBeNull();
     expect(wiederholen(LEERER_VERLAUF, [a])).toBeNull();
