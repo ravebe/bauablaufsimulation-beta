@@ -84,6 +84,8 @@ export default function ProjektApp() {
       const v = await verbindeViewer(iframeRef.current!, onEvent, () => abgebrochen);
       await starteViewer(h, v, projekt.id, modelle);
       viewer = v;
+      // Modell-Liste des Viewers einklappen: mehr Platz für das Modell, ein Klick auf ihr Symbol öffnet sie wieder
+      v.ui.setUI({ name: "SidePanel", state: "collapsed" }).catch(e => console.warn("[Projekt-App] Modell-Liste nicht eingeklappt:", e));
       if (abgebrochen) return;
       setVerbindung({ api: projektApi(h, v), abonniere: handler => { hoerer.add(handler); return () => { hoerer.delete(handler); }; } });
     })().catch(e => { if (!abgebrochen) setFehler(e instanceof Error ? e.message : String(e)); });

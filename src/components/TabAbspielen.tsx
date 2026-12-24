@@ -250,6 +250,15 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     // Alle Tasks der Simulation (nicht nur gefilterte)
     const alleTasks = aktiveSim.tasks;
 
+    // Neubau, der am ersten Tag noch nicht begonnen hat, ausblenden: so wächst das Gebäude ab dem Start. Vor dem Einblenden,
+    // damit Bauteile sichtbar bleiben, die auch an einem Bestand- oder bereits laufenden Task hängen (wie in zustandBeiTag)
+    if (minDate) {
+      const neubau = alleTasks.filter(t => t.typ === "neubau" && t.objektGuids.length > 0);
+      const begonnen = (t: Task) => bis(0) >= startPos(t, minDate);
+      await setzeZustand(neubau.filter(t => !begonnen(t)).flatMap(t => t.objektGuids), { visible: false });
+      await setzeZustand(neubau.filter(begonnen).flatMap(t => t.objektGuids), { visible: true });
+    }
+
     // Bestand grau einblenden
     for (const t of alleTasks) {
       if (t.typ === "bestand" && t.objektGuids.length > 0)
