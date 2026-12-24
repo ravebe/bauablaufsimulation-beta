@@ -72,7 +72,7 @@ export default function TabSollIst({ sim, api, sichtbar, onZuBaufortschritt }: P
   const zeigen = (z: SollIstZeile) => {
     const an = gewaehlt !== z.task.id;
     setGewaehlt(an ? z.task.id : null);
-    setAuswahl(an ? z.task.objektGuids : []);
+    setAuswahl(an ? z.task.objektGuids : [], an);
   };
   const kopfZelle: React.CSSProperties = { padding: "6px 8px", fontSize: 11, fontWeight: 600, color: "#5b6b79", textAlign: "right", borderBottom: "1px solid var(--tc-border)" };
 

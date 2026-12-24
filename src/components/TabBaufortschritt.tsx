@@ -1,13 +1,13 @@
 // TabBaufortschritt.tsx — Bauteile auf der Baustelle oder im Büro als fertig melden und den Stand gegen das Soll zeigen.
 // Rechnet nichts selbst: siehe istStand.ts. Bedienflächen mindestens 44 px hoch (Tablet).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApiInstance } from "../hooks/useApi";
 import type { SimProjekt, Task } from "../types";
 import { useModellAuswahl } from "../hooks/useModellAuswahl";
 import { useStatusFarben } from "../hooks/useStatusFarben";
 import { ladeObjektAttribute } from "./modelHelpers";
 import type { IstStatus, IstZeile } from "./istStand";
-import { bauteileFertigSetzen, bauteileOffenSetzen, bauteilStatus, istEnde, istUebersicht, IST_REIHENFOLGE, IST_STATUS, prozent, sollTermine, taskFertigSetzen, taskOffenSetzen } from "./istStand";
+import { bauteileFertigSetzen, bauteileOffenSetzen, bauteilStatus, istEnde, istUebersicht, IST_REIHENFOLGE, IST_STATUS, prozent, sollTermine, findeInListe, taskFertigSetzen, taskOffenSetzen } from "./istStand";
 
 interface Props {
   sim: SimProjekt | null;
@@ -33,6 +33,8 @@ function Zeichen({ s }: { s: IstStatus }) {
   return <span aria-hidden style={{ flexShrink: 0, width: 20, height: 20, borderRadius: 10, background: farbe, color: text, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{symbol}</span>;
 }
 
+/** Bauteil, das in der Liste gezeigt werden soll; jedes neue Objekt löst einen Sprung aus */
+type Ziel = { taskId: string; guid: string };
 type Rueckfrage = { art: "fertig" | "offen"; guids: string[]; datum: string; tasks: Task[]; gewaehlt: string[] };
 
 export default function TabBaufortschritt({ sim, updateSim, readOnly, api, modellStand, sichtbar }: Props) {
@@ -42,11 +44,27 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
   const [zu, setZu] = useState<ReadonlySet<string>>(new Set());       // eingeklappte Gruppen
   const [offen, setOffen] = useState<ReadonlySet<string>>(new Set()); // aufgeklappte Tasks
   const [frage, setFrage] = useState<Rueckfrage | null>(null);
-  const [auswahl, setAuswahl] = useModellAuswahl(api, sichtbar);
+  const [ziel, setZiel] = useState<Ziel | null>(null);
+  // Klick im 3D: das Bauteil in der Liste aufklappen und dorthin fahren
+  const [auswahl, setAuswahl] = useModellAuswahl(api, sichtbar, neu => zeigeInListe(neu));
+  const wurzel = useRef<HTMLDivElement>(null);
+  // hier und nicht im Task: sonst spränge die Liste bei jedem Filtern oder Aufklappen nochmals
+  useEffect(() => { if (ziel) wurzel.current?.querySelector("[data-ziel]")?.scrollIntoView({ block: "center" }); }, [ziel]);
   const { tasks, basisplan } = sim ?? {};
   // versteckt nicht rechnen: der Tab bleibt nach dem ersten Öffnen geladen
   const u = useMemo(() => (sichtbar && tasks ? istUebersicht(tasks, stichtag, basisplan) : null), [sichtbar, tasks, stichtag, basisplan]);
   useStatusFarben(api, u?.bauteile, modellStand);
+
+  const passt = (t: Task) => !filter || (t.objektGuids.length ? t.objektGuids.some(g => u?.bauteile.get(g) === filter) : !!u?.zeilen.some(z => z.task === t && z.status === filter));
+  function zeigeInListe(guids: string[]) {
+    const fund = u && findeInListe(u.zeilen, guids);
+    if (!fund) return;
+    const { zeile, guid } = fund;
+    setZu(alt => (zeile.pfad.some(g => alt.has(g)) ? new Set([...alt].filter(g => !zeile.pfad.includes(g))) : alt));
+    setOffen(alt => (alt.has(zeile.task.id) ? alt : new Set(alt).add(zeile.task.id)));
+    if (!passt(zeile.task)) setFilter(null);
+    setZiel({ taskId: zeile.task.id, guid });
+  }
 
   if (!sim) return <div style={{ padding: 14, fontSize: 12, color: "var(--tc-text-3)" }}>Kein aktives Projekt ausgewählt</div>;
   if (!u) return null;
@@ -80,7 +98,6 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
     setFrage({ art, guids: markiert, datum, tasks: ziel, gewaehlt: art === "fertig" && faellig.length ? faellig.map(t => t.id) : art === "fertig" ? [ziel[0].id] : ziel.map(t => t.id) });
   };
 
-  const passt = (t: Task) => !filter || (t.objektGuids.length ? t.objektGuids.some(g => u.bauteile.get(g) === filter) : u.zeilen.some(z => z.task === t && z.status === filter));
   const treffer = u.zeilen.filter(z => !z.gruppe && passt(z.task));
   const gruppenMitTreffer = new Set(treffer.flatMap(z => z.pfad));
   const zeilen = u.zeilen.filter(z => (z.gruppe ? gruppenMitTreffer.has(z.task.id) : passt(z.task)) && !z.pfad.some(g => zu.has(g)));
@@ -114,14 +131,14 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
                 title={`${hatTeile ? "Alles, was in diesem Task noch offen ist," : "Diesen Task"} am ${kurz(datum, "")} als fertig melden`} onClick={() => updateSim(taskFertigSetzen(sim, t.id, datum, stichtag))}>{hatTeile ? "Ganzer Task fertig" : "✓ Fertig"}</button>
             : !hatTeile && <button type="button" className="tc-btn-secondary" style={{ ...KNOPF, fontSize: 12, color: "var(--tc-text-2)" }} onClick={() => updateSim(taskOffenSetzen(sim, t.id))}>Wieder offen</button>)}
         </div>
-        {auf && hatTeile && <Teile t={t} status={bauteilStatus(t, stichtag, basisplan)} stichtag={stichtag} api={api} markiert={markiertSet}
-          onKlick={g => setAuswahl(markiertSet.has(g) ? markiert.filter(x => x !== g) : [...markiert, g])} />}
+        {auf && hatTeile && <Teile t={t} status={bauteilStatus(t, stichtag, basisplan)} stichtag={stichtag} api={api} markiert={markiertSet} ziel={ziel?.taskId === t.id ? ziel : null}
+          onKlick={g => (markiertSet.has(g) ? setAuswahl(markiert.filter(x => x !== g)) : setAuswahl([...markiert, g], true))} />}
       </div>
     );
   };
 
   return (
-    <div style={{ padding: 14, paddingBottom: markiert.length ? 180 : 14, fontSize: 12 }}>
+    <div ref={wurzel} style={{ padding: 14, paddingBottom: auswahl.size ? 180 : 14, fontSize: 12 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 12px", marginBottom: 10 }}>
         <div style={{ flex: "1 1 220px", minWidth: 0 }}>
           <div style={{ fontSize: 15, fontWeight: 600 }}>{u.gesamt.fertig} von {u.gesamt.alle} {mitBauteilen ? "Bauteilen" : "Tasks"} fertig, {prozent(u.gesamt)} %</div>
@@ -145,18 +162,21 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
       {/* bleibt auch beim Markieren stehen, sonst springt die Liste unter dem Finger weg */}
       {mitBauteilen && (
         <div style={{ padding: "10px 12px", marginBottom: 10, borderRadius: 4, border: "1px solid var(--tc-border)", background: "#f7f9fb", color: "var(--tc-text-2)", lineHeight: 1.5 }}>
-          {fremd > 0 && markiert.length === 0 ? `${anzahlText(fremd, "Bauteil ist", "Bauteile sind")} markiert, ${fremd === 1 ? "gehört" : "gehören"} aber zu keinem Task mit Fortschritt.`
-            : readOnly ? "Du kannst den Stand ansehen. Melden kann, wer diese Simulation bearbeiten darf." : "Bauteile im 3D oder in der Liste markieren, um sie fertig zu melden."}
+          {readOnly ? "Du kannst den Stand ansehen. Melden kann, wer diese Simulation bearbeiten darf." : "Bauteile im 3D anklicken oder in der Liste antippen, um sie fertig zu melden. Die Liste springt zum Bauteil, das du im 3D anklickst."}
         </div>
       )}
       {/* fest am unteren Rand statt sticky: im Viewer scrollt die ganze Seite, sticky würde in langen Listen mitlaufen */}
-      {markiert.length > 0 && (
+      {auswahl.size > 0 && (
         <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 20, padding: "10px 14px", borderTop: "2px solid #d9a900", background: "#fff8df", boxShadow: "0 -4px 12px rgba(0,0,0,.12)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: "anywhere" }}><strong>{anzahlText(markiert.length, "Bauteil", "Bauteile")} markiert:</strong> {betroffen.slice(0, 2).map(t => t.name).join(", ")}{betroffen.length > 2 ? ` und ${betroffen.length - 2} weitere` : ""}</div>
+            {markiert.length === 0
+              ? <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>{fremd === 1 ? "Dieses Bauteil gehört" : `Diese ${fremd} Bauteile gehören`} zu keinem Task mit Fortschritt.</div>
+              : <button type="button" title="In der Liste zeigen" onClick={() => zeigeInListe(markiert)}
+                  style={{ flex: 1, minWidth: 0, minHeight: 44, padding: 0, border: "none", background: "none", fontFamily: "inherit", fontSize: 13, color: "var(--tc-text)", textAlign: "left", overflowWrap: "anywhere", cursor: "pointer" }}>
+                  <strong>{anzahlText(markiert.length, "Bauteil", "Bauteile")} markiert:</strong> <span style={{ textDecoration: "underline" }}>{betroffen.slice(0, 2).map(t => t.name).join(", ")}</span>{betroffen.length > 2 ? ` und ${betroffen.length - 2} weitere` : ""}</button>}
             <button type="button" className="tc-btn-secondary" style={{ ...KNOPF, fontSize: 12, color: "var(--tc-text-2)" }} onClick={() => setAuswahl([])}>Auswahl aufheben</button>
           </div>
-          {!readOnly && (
+          {!readOnly && markiert.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 8 }}>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>Betoniert am
                 <input type="date" style={FELD} max={heute > stichtag ? heute : stichtag} value={datum} onChange={e => setAm(e.target.value || null)} /></label>
@@ -208,10 +228,12 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
 }
 
 /** Aufgeklappter Task: seine Bauteile als Knöpfe zum Markieren, Namen aus dem Modell */
-function Teile({ t, status, stichtag, api, markiert, onKlick }: { t: Task; status: Map<string, IstStatus>; stichtag: string; api: ApiInstance | null; markiert: ReadonlySet<string>; onKlick: (guid: string) => void }) {
-  const [anzahl, setAnzahl] = useState(TEILE_SCHRITT);
+function Teile({ t, status, stichtag, api, markiert, ziel, onKlick }: { t: Task; status: Map<string, IstStatus>; stichtag: string; api: ApiInstance | null; markiert: ReadonlySet<string>; ziel: Ziel | null; onKlick: (guid: string) => void }) {
+  const [gewuenscht, setAnzahl] = useState(TEILE_SCHRITT);
   const [namen, setNamen] = useState<Map<string, string>>(new Map());
   const guids = useMemo(() => [...new Set(t.objektGuids)], [t.objektGuids]);
+  // liegt das gesuchte Bauteil weiter hinten, so viele Schritte zeigen, bis es dabei ist
+  const anzahl = Math.max(gewuenscht, ziel ? Math.ceil((guids.indexOf(ziel.guid) + 1) / TEILE_SCHRITT) * TEILE_SCHRITT : 0);
   useEffect(() => {
     if (!api) return;
     let weg = false;
@@ -225,7 +247,7 @@ function Teile({ t, status, stichtag, api, markiert, onKlick }: { t: Task; statu
       {guids.slice(0, anzahl).map((g, i) => {
         const s = status.get(g) ?? "offen", an = markiert.has(g), d = t.ist?.fertig?.[g];
         return (
-          <button key={g} type="button" aria-pressed={an} onClick={() => onKlick(g)}
+          <button key={g} data-ziel={g === ziel?.guid || undefined} type="button" aria-pressed={an} onClick={() => onKlick(g)}
             style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 8, padding: "4px 8px", textAlign: "left", fontFamily: "inherit", fontSize: 12, color: "var(--tc-text)", cursor: "pointer", borderRadius: 4, border: `1px solid ${an ? "#d9a900" : "var(--tc-border)"}`, background: an ? "#fff8df" : "#fff", boxShadow: an ? "inset 0 0 0 1px #d9a900" : undefined }}>
             <Zeichen s={s} />
             <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{namen.get(g) ?? "Bauteil"} <span style={{ color: "#5b6b79" }}>{i + 1}</span>

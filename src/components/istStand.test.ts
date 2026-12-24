@@ -3,7 +3,7 @@ import type { SimProjekt, Task } from "../types";
 import { basisplanErstellen } from "./basisplan";
 import { gleicheGanttAb } from "./ganttAbgleich";
 import { wendeUmstellungAn } from "./modellVersionHelpers";
-import { anzahlGemeldet, bauteileFertigSetzen, bauteileOffenSetzen, bauteilStatus, fortschritt, ganttFortschritt, istEnde, istMitnehmen, istUebersicht, prozent, status, taskFertigSetzen, taskOffenSetzen } from "./istStand";
+import { anzahlGemeldet, bauteileFertigSetzen, bauteileOffenSetzen, bauteilStatus, findeInListe, fortschritt, ganttFortschritt, istEnde, istMitnehmen, istUebersicht, prozent, status, taskFertigSetzen, taskOffenSetzen } from "./istStand";
 
 const task = (id: string, start: string, end: string, objektGuids: string[] = [], extra: Partial<Task> = {}): Task =>
   ({ id, name: `Task ${id}`, start, end, typ: "neubau", objektGuids, outlineLevel: 2, ...extra }) as Task;
@@ -38,6 +38,21 @@ describe("fortschritt", () => {
   it("«Wieder offen» lässt keine leeren Reste zurück", () => {
     const s = bauteileFertigSetzen(start(), ["a"], ["m:::1"], "2027-03-02");
     expect(bauteileOffenSetzen(s, ["a"], ["m:::1"])).toEqual(start());
+  });
+});
+
+describe("findeInListe", () => {
+  const suche = (s: SimProjekt, ...guids: string[]) => { const f = findeInListe(istUebersicht(s.tasks, "2027-03-31").zeilen, guids); return f && [f.zeile.task.id, f.guid, f.zeile.pfad]; };
+  it("findet Task und Gruppen des Bauteils", () => {
+    expect(suche(start(), "m:::4")).toEqual(["b", "m:::4", ["g"]]);
+    expect(suche(start(), "fremd:::1", "m:::1")).toEqual(["a", "m:::1", ["g"]]);
+    expect(suche(start(), "fremd:::1")).toBeNull();
+  });
+  it("Bauteil in mehreren Tasks: der erste, in dem es noch offen ist", () => {
+    expect(suche(start(), "m:::3")![0]).toBe("a");
+    const s = taskFertigSetzen(start(), "a", "2027-03-05");
+    expect(suche(s, "m:::3")![0]).toBe("b");
+    expect(suche(taskFertigSetzen(s, "b", "2027-03-10"), "m:::3")![0]).toBe("a");
   });
 });
 
