@@ -117,6 +117,15 @@ function summe(tasks: Task[], stichtag?: string): Fortschritt {
     .reduce((a, b) => ({ fertig: a.fertig + b.fertig, alle: a.alle + b.alle }), { fertig: 0, alle: 0 });
 }
 
+/** Wo steht das erste dieser Bauteile in der Liste? Liegt es in mehreren Tasks, gilt der erste, in dem es noch nicht fertig ist */
+export function findeInListe(zeilen: IstZeile[], guids: string[]): { zeile: IstZeile; guid: string } | null {
+  for (const guid of guids) {
+    const mit = zeilen.filter(z => !z.gruppe && z.task.objektGuids.includes(guid));
+    if (mit.length) return { zeile: mit.find(z => !z.task.ist?.fertig?.[guid]) ?? mit[0], guid };
+  }
+  return null;
+}
+
 /** Alle Zeilen mit Fortschritt in der Reihenfolge des Gantts; Bestand und Gruppen nur mit Bestand fehlen */
 export function istUebersicht(tasks: Task[], stichtag: string, basisplan?: Basisplan): IstUebersicht {
   const offen: { id: string; ebene: number }[] = [], darin = new Map<string, Task[]>();

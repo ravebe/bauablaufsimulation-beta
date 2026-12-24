@@ -29,16 +29,21 @@ export function guidsZuBatch(guids: string[]): { modelId: string; objectRuntimeI
   return [...byModel.entries()].map(([modelId, rIds]) => ({ modelId, objectRuntimeIds: [...rIds] }));
 }
 
+/** Kamera auf Bauteile fahren («Auswahl vergrössern»). Scheitert das, bleibt die Ansicht, wie sie ist */
+export async function fliegeZu(api: ApiInstance, batch: { modelId: string; objectRuntimeIds: number[] }[]): Promise<void> {
+  if (batch.length === 0) return;
+  const viewer = api.viewer as unknown as { setCamera: (z: unknown, o?: unknown) => Promise<void> };
+  try { await viewer.setCamera({ modelObjectIds: batch }, { animationTime: 300 }); } catch (e) { console.warn("[fliegeZu] Auswahl vergrössern fehlgeschlagen:", e); }
+}
+
 /** Bauteile im Viewer markieren und die Kamera darauf fahren, ohne etwas auszublenden */
 export async function markiereImModell(api: ApiInstance, batch: { modelId: string; objectRuntimeIds: number[] }[]): Promise<void> {
   const viewer = api.viewer as unknown as {
     setSelection: (sel: { modelObjectIds: { modelId: string; objectRuntimeIds: number[] }[] }, mode: string) => Promise<void>;
-    setCamera: (z: unknown, o?: unknown) => Promise<void>;
   };
   let fehler: unknown = null;
   try { await viewer.setSelection({ modelObjectIds: batch }, "set"); } catch (e) { fehler = e; console.warn("[markiereImModell] Markieren fehlgeschlagen:", e); }
-  // Auswahl vergrössern: scheitert das, bleibt die Markierung bestehen
-  try { await viewer.setCamera({ modelObjectIds: batch }, { animationTime: 300 }); } catch (e) { console.warn("[markiereImModell] Auswahl vergrössern fehlgeschlagen:", e); }
+  await fliegeZu(api, batch);
   if (fehler) throw fehler;
 }
 

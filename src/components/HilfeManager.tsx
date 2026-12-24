@@ -146,6 +146,7 @@ const THEMEN: Thema[] = [
     zusammenfassung: "Bauteile als fertig (betoniert) melden, im Büro oder auf dem Tablet, und sehen, was gegenüber dem Soll verspätet oder voraus ist.",
     punkte: [
       "Bauteile im 3D oder in der Liste markieren (Task aufklappen), «Betoniert am» prüfen und «✓ Fertig» drücken. «Ganzer Task fertig» meldet alles, was im Task noch offen ist. «Wieder offen» nimmt eine Meldung zurück, ebenso «Rückgängig».",
+      "Ein Bauteil im 3D anklicken: Die Liste springt dorthin und klappt den Task auf. Ein Bauteil in der Liste antippen: Das 3D fährt zum Bauteil.",
       "Melden kann, wer die Simulation bearbeiten darf. Alle anderen sehen den Stand nur an.",
       "Liegt ein Bauteil in mehreren Tasks, fragt die App, welcher Task fertig ist. In der Übersicht und im 3D gilt es erst als fertig, wenn es in allen seinen Tasks fertig ist.",
       "«Stand am» zeigt den Stand eines beliebigen Tages. Meldungen nach diesem Tag zählen dann noch nicht.",
@@ -165,7 +166,7 @@ const THEMEN: Thema[] = [
       "«Hier ging Zeit verloren» zeigt nur Tasks, in denen die Verspätung entstanden ist. «Alle Tasks» zeigt auch jene, die nur wegen eines Vorgängers später enden.",
       "Ein Task, der fertig ist, aber nicht gemeldet wurde, zählt als überfällig und verschiebt das Bauende. Dann im Tab Baufortschritt nachtragen.",
       "Ertrag Ist = Ertrag des Tasks × Anteil fertiger Bauteile, nach Anzahl und nicht nach Menge. Das Soll stammt aus dem Basisplan mit den damaligen Preisen. Eine Marge gibt es hier nicht, weil die geleisteten Stunden nicht erfasst werden.",
-      "Einen Task antippen markiert seine Bauteile im 3D, nochmals antippen hebt die Markierung auf.",
+      "Einen Task antippen markiert seine Bauteile im 3D und fährt dorthin, nochmals antippen hebt die Markierung auf.",
     ],
   },
 ];
