@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
+import Wurzel from "./projekt/Wurzel";
 import FehlerGrenze from "./components/FehlerGrenze";
 import { globaleFehlerAbfangen } from "./hooks/fehlerMelden";
 import "./App.css";
@@ -34,7 +34,7 @@ document.addEventListener("mousedown", e => {
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <FehlerGrenze bereich="der Extension">
-      <App />
+      <Wurzel />
     </FehlerGrenze>
   </React.StrictMode>
 );

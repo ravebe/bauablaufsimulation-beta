@@ -22,7 +22,7 @@ export function tcEventHandler(event: string, args: unknown) {
 
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-async function holeAccessToken(api: ApiInstance): Promise<string> {
+export async function holeAccessToken(api: ApiInstance): Promise<string> {
   // Während der Viewer ein grosses Modell lädt, beantwortet die Workspace API Anfragen oft nicht rechtzeitig
   // ("dispatcher.ts | sendRequest(): Operation timed out.") — dann das zuletzt erhaltene Token nehmen
   // bzw. erneut versuchen.
