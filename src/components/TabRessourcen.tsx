@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import type { SimProjekt } from "../types";
 import { istGruppe, nsKey } from "../types";
 import type { Gewerk, GewerkeKatalog, Rate, Stammdaten, AusschlussFilter } from "./stammdatenHelpers";
-import { LEERE_STAMMDATEN, effektiveArbeitszeit, mitArbeitszeit, GEWERKE_KATALOGE, mengenRelevanteSignatur, alleKuerzel, stammdatenAlsJson, parseStammdatenJson, stammdatenAlsCsv, parseStammdatenCsv, ausschlussFilterListe, aktiveFilterIds, einheitUmrechnungsfaktor, istRateKranpflichtig } from "./stammdatenHelpers";
+import { LEERE_STAMMDATEN, effektiveArbeitszeit, mitArbeitszeit, GEWERKE_KATALOGE, mengenRelevanteSignatur, alleKuerzel, stammdatenAlsJson, parseStammdatenJson, stammdatenAlsCsv, parseStammdatenCsv, ausschlussFilterListe, aktiveFilterIds, einheitUmrechnungsfaktor, istRateKranpflichtig, ebkpSetzen } from "./stammdatenHelpers";
 import { StatTile, CockpitAbschnitt, useEingeklappt } from "./cockpitCharts";
 import KranPersonalEditor from "./KranPersonalEditor";
 import ArbeitsablaufEditor from "./ArbeitsablaufEditor";
@@ -35,6 +35,7 @@ import type { MeldungStufe } from "./mengenBerechnung";
 import Schwebend from "./Schwebend";
 import ImportFortschritt from "./ImportFortschritt";
 import type { ImportStand } from "./ImportFortschritt";
+import { lsGet, lsSet } from "../hooks/lokalSpeicher";
 import PunkteMenu from "./PunkteMenu";
 
 interface Props {
@@ -54,10 +55,13 @@ const NEUE_RATE: Rate = { kuerzel: "", bezeichnung: "", leistungswertHProEinheit
 // aus Tab Kalkulation) und "entfernen" (×, ganz am Zeilenende) sind fix, nicht per Drag verstellbar.
 // Die Ausschlussfilter (welche Bauteile bei der Mengenermittlung ignoriert werden) sitzen nicht in
 // dieser Zeile, sondern im aufklappbaren Formel-Bereich, siehe weiter unten.
-const RATEN_SPALTEN = ["kuerzel", "bezeichnung", "lw", "personen", "unternehmer", "chf"] as const;
+const RATEN_SPALTEN = ["kuerzel", "bezeichnung", "lw", "personen", "unternehmer", "chf", "npk", "ebkp"] as const;
 type RatenSpalte = typeof RATEN_SPALTEN[number];
-const RATEN_SPALTEN_LABEL: Record<RatenSpalte, string> = { kuerzel: "Leistungsposition", bezeichnung: "Bezeichnung", lw: "LW [h/Einh.]", personen: "Min. Personen", unternehmer: "Unternehmer", chf: "Einheitspreis [CHF/Einh.]" };
-const RATEN_COL_DEFAULT: Record<RatenSpalte, number> = { kuerzel: 110, bezeichnung: 220, lw: 80, personen: 60, unternehmer: 120, chf: 70 };
+const RATEN_SPALTEN_LABEL: Record<RatenSpalte, string> = { kuerzel: "Leistungsposition", bezeichnung: "Bezeichnung", lw: "LW [h/Einh.]", personen: "Min. Personen", unternehmer: "Unternehmer", chf: "Einheitspreis [CHF/Einh.]", npk: "NPK", ebkp: "eBKP" };
+const RATEN_COL_DEFAULT: Record<RatenSpalte, number> = { kuerzel: 110, bezeichnung: 220, lw: 80, personen: 60, unternehmer: 120, chf: 70, npk: 110, ebkp: 80 };
+// NPK und eBKP nur auf Wunsch (⋮ → Optionen), von Anfang an, sobald Nummern erfasst sind
+const LS_NUMMERN = "4d-ressourcen-nummern";
+const NUMMER_STIL: React.CSSProperties = { width: "100%", minWidth: 0, fontSize: 12, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit" };
 const UNTERNEHMER_LISTE_ID = "tc-unternehmer-liste";
 const AKTION_BREITE = 32; // ƒx-Button
 const KRAN_BREITE = 76; // kranpflichtig-Checkbox + Kranzeit % je Leistungsposition
@@ -145,7 +149,11 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
     document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
   }
 
-  const ratenGridTemplate = `${RATEN_SPALTEN.map(s => `${ratenColW[s]}px`).join(" ")} ${AKTION_BREITE}px ${KRAN_BREITE}px minmax(${TOTAL_BREITE}px, 1fr) ${ENTFERNEN_BREITE}px`;
+  const lsNummernKey = nsKey(LS_NUMMERN, projectId);
+  const [nummernWahl, setNummernWahl] = useState(() => lsGet(lsNummernKey));
+  const nummernAn = nummernWahl ? nummernWahl === "1" : !!sim?.stammdaten?.gewerke.some(g => g.raten.some(r => r.npk || r.ebkp));
+  const ratenSpalten = RATEN_SPALTEN.filter(s => nummernAn || (s !== "npk" && s !== "ebkp"));
+  const ratenGridTemplate = `${ratenSpalten.map(s => `${ratenColW[s]}px`).join(" ")} ${AKTION_BREITE}px ${KRAN_BREITE}px minmax(${TOTAL_BREITE}px, 1fr) ${ENTFERNEN_BREITE}px`;
 
   function formelUmschalten(key: string) {
     setFormelOffenFuer(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -542,10 +550,14 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
 
   // ⋮-Menü (Export, Import, Kategorie hinzufügen) — einmal je Tab, rechts auf Höhe "Lohnansatz [CHF/h]"
   const ressourcenMenu = (
-    <PunkteMenu title="Mengen berechnen, Export, Import, Kategorie hinzufügen" abschnitte={[
+    <PunkteMenu title="Mengen berechnen, Optionen, Export, Import, Kategorie hinzufügen" abschnitte={[
       ...(!readOnly && api ? [{ titel: "Aktionen", eintraege: [
         { label: mengenLaeuft ? "Wird berechnet…" : "Mengen aus Formeln berechnen", onClick: mengenBerechnen, disabled: mengenLaeuft,
           title: "Berechnet die Mengen aus den Formeln für alle Bauteile je Task (wie in Tab Kalkulation) — manuell überschriebene Werte bleiben unangetastet" },
+      ] }] : []),
+      ...(stammdaten.gewerke.length > 0 ? [{ titel: "Optionen", eintraege: [
+        { label: `NPK und eBKP ${nummernAn ? "ausblenden" : "einblenden"}`, title: "Zwei Spalten für eigene NPK- und eBKP-Nummern je Leistungsposition. Ausblenden löscht nichts",
+          onClick: () => { const neu = nummernAn ? "0" : "1"; lsSet(lsNummernKey, neu); setNummernWahl(neu); } },
       ] }] : []),
       ...(stammdaten.gewerke.length > 0 ? [{ titel: "Export", eintraege: [
         { label: "JSON", onClick: stammdatenExportieren, title: "Alle Kategorien/Leistungspositionen/Leistungswerte als JSON-Datei — z.B. für ein anderes Trimble-Connect-Projekt" },
@@ -670,9 +682,11 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
               </div>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: ratenGridTemplate, columnGap: 6, fontSize: 9, color: "var(--tc-text-3)", padding: "0 0 3px", fontWeight: 600 }}>
-              {RATEN_SPALTEN.map((s, i) => (
+              {ratenSpalten.map((s, i) => (
                 <div key={s} title={s === "personen" ? "Min. Personen: so viele Leute braucht diese Leistungsposition mindestens — ergibt mit dem Leistungswert die berechnete Dauer (Aufwand ÷ Min. Personen ÷ Std./Tag). Beim Optimieren verstärken freie Leute desselben Unternehmers unter dem Kran (bis zum Doppelten)."
-                  : s === "unternehmer" ? "Unternehmer, der diese Leistungsposition ausführt — sein Personal unter einem Kran (Kräne & Personal, unten) ist ein Pool von Allroundern für alle seine Positionen" : undefined}
+                  : s === "unternehmer" ? "Unternehmer, der diese Leistungsposition ausführt — sein Personal unter einem Kran (Kräne & Personal, unten) ist ein Pool von Allroundern für alle seine Positionen"
+                  : s === "npk" ? "Eigene NPK-Nummern, freier Text, mehrere mit Komma"
+                  : s === "ebkp" ? "Eigene eBKP-Nummer, freier Text. Gilt auch für dieselbe Leistungsposition in anderen Kategorien, wenn dort noch keine steht" : undefined}
                   style={{ position: "relative", textAlign: "left", paddingLeft: i > 0 ? 8 : 0, overflow: "hidden", whiteSpace: "nowrap" }}>
                   {RATEN_SPALTEN_LABEL[s]}
                   <div className="col-resize-handle" onMouseDown={e => startResize(s, e)}
@@ -730,6 +744,10 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
                   style={preisWarnung ? { outline: "1.5px solid #d9622b", minWidth: 0 } : { minWidth: 0 }}>
                   {numInput(r.chfProEinheit, v => rateAendern(gi, ri, { chfProEinheit: v }))}
                 </div>
+                {nummernAn && <>
+                  <EntwurfInput disabled={readOnly} wert={r.npk ?? ""} placeholder="—" title={r.npk} onCommit={v => rateAendern(gi, ri, { npk: v.trim() || undefined })} style={NUMMER_STIL} />
+                  <EntwurfInput disabled={readOnly} wert={r.ebkp ?? ""} placeholder="—" title={r.ebkp} onCommit={v => speichern(ebkpSetzen(stammdaten, gi, ri, v.trim() || undefined))} style={NUMMER_STIL} />
+                </>}
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-start" }}>
                   {(!readOnly || r.formel) && (
                     <button className="tc-btn-ghost" title={r.formel ? "Formel anzeigen/ausblenden" : "Formel hinterlegen"}
