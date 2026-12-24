@@ -3,7 +3,7 @@ import type { SimProjekt, Task } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { modellwechselRechnen, modellwechselUebernehmen, modellwechselVorbereiten } from "./modellwechselAblauf";
-import { bauteilBericht, mengenBericht, weichtAb, zuVieleFehlen } from "./modellwechselBericht";
+import { bauteilBericht, mengenBericht, pruefGruppen, weichtAb, zuVieleFehlen } from "./modellwechselBericht";
 import { mengenStandJetzt, modelleMitAltenMengen } from "./mengenBerechnung";
 
 // Viewer-Attrappe: je Version Runtime-ID → [IFC-GUID, Volumen]; ohne Volumen fehlt das Attribut
@@ -126,5 +126,13 @@ describe("Bericht", () => {
     const vor = task("a", ["m:::1", "m:::2"], auto(10));
     const nach: Task = { ...vor, mengen: { beton: 6 }, mengenQuelle: { beton: "fehler" }, mengenInfo: { beton: "1 von 2" } };
     expect(mengenBericht([vor], [nach], stammdaten).pruefen).toMatchObject([{ art: "teilweise", info: "1 von 2", alt: 10, neu: 6 }]);
+  });
+  it("Prüfpunkte mit gleicher Ursache werden ein Eintrag, Ursachen aus dem Modell zuerst", () => {
+    const p = (taskId: string, gewerk: string, info: string, nichtVomModell?: boolean) =>
+      ({ taskId, name: taskId, gewerk, einheit: "m³", alt: 1, neu: null, art: "keinWert" as const, info, bauteileWeg: 0, nichtVomModell });
+    const g = pruefGruppen([p("a", "Beton", "7 von 7 Bauteilen ohne Wert für M||V", true), p("a", "Bewehrung", "7 von 7 Bauteilen ohne Wert für M||V", true),
+      p("b", "Beton", "6 von 6 Bauteilen ohne Wert für M||V", true), p("c", "Beton", "1 von 1 Bauteilen ohne Wert für M||V")]);
+    expect(g.map(x => [x.nichtVomModell, x.grund, x.tasks.map(t => [t.taskId, t.punkte.length])])).toEqual([
+      [false, "Bauteile ohne Wert für M › V", [["c", 1]]], [true, "Bauteile ohne Wert für M › V", [["a", 2], ["b", 1]]]]);
   });
 });

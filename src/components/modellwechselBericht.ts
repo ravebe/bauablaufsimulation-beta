@@ -95,3 +95,27 @@ export function bauteilBericht(sim: Pick<SimProjekt, "tasks" | "ausgeschlossen">
 export function zuVieleFehlen(b: BauteilBericht): boolean {
   return b.fehlend > WARNUNG_AB_ANTEIL * (b.fehlend + b.zugeordnet);
 }
+
+/** Prüfpunkte mit derselben Ursache: ein Eintrag im Bericht statt einer Zeile je Task und Gewerk */
+export interface PruefGruppe {
+  art: Pruefpunkt["art"]; nichtVomModell: boolean;
+  /** Ursache ohne die Anzahl Bauteile, die je Task verschieden ist */
+  grund?: string;
+  tasks: { taskId: string; name: string; punkte: Pruefpunkt[] }[];
+}
+
+const ursache = (info?: string) => info?.replace(/^\d+ von \d+ Bauteilen/, "Bauteile").replace(/\(davon \d+ mit/, "(teils mit").replaceAll("||", " › ");
+
+/** Was am Modellwechsel liegt, kommt zuerst */
+export function pruefGruppen(punkte: Pruefpunkt[]): PruefGruppe[] {
+  const gruppen = new Map<string, PruefGruppe>();
+  for (const p of punkte) {
+    const grund = p.art === "vonHand" ? undefined : ursache(p.info), nichtVomModell = !!p.nichtVomModell;
+    const key = JSON.stringify([p.art, nichtVomModell, grund]);
+    let g = gruppen.get(key);
+    if (!g) gruppen.set(key, g = { art: p.art, nichtVomModell, grund, tasks: [] });
+    const t = g.tasks.find(x => x.taskId === p.taskId);
+    if (t) t.punkte.push(p); else g.tasks.push({ taskId: p.taskId, name: p.name, punkte: [p] });
+  }
+  return [...gruppen.values()].sort((a, b) => Number(a.nichtVomModell) - Number(b.nichtVomModell));
+}

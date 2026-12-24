@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import type { Modellwechsel } from "../hooks/useModellwechsel";
 import type { Schritt, Wechselplan } from "./modellwechselAblauf";
-import type { Betrag, Pruefpunkt, TaskAenderung } from "./modellwechselBericht";
-import { WARNUNG_AB_ANTEIL } from "./modellwechselBericht";
+import type { Betrag, PruefGruppe, TaskAenderung } from "./modellwechselBericht";
+import { pruefGruppen, WARNUNG_AB_ANTEIL } from "./modellwechselBericht";
 import { fmtZahl, fmtZahlMitVorzeichen } from "./zahlFormat";
 
 const n = (anzahl: number, einzahl: string, mehrzahl: string) => `${anzahl} ${anzahl === 1 ? einzahl : mehrzahl}`;
@@ -89,19 +89,32 @@ function Warnung({ w, fehlend, total, onAbbrechen, onNochmals, onWeiter }: { w: 
   );
 }
 
-function pruefText(p: Pruefpunkt, altLabel: string): { titel: string; text: string } {
-  const kopf = `${p.name}, ${p.gewerk}: `;
-  if (p.art === "keinWert") return { titel: `${kopf}${mitEinheit(p.alt, p.einheit)} → kein Wert`, text: `${p.info ?? "Die neue Version liefert keinen Wert"}. Die Menge wäre leer und fehlt im Ertrag.${p.nichtVomModell ? ` Auch ${altLabel} liefert keinen Wert: Die bisherige Menge stammt aus einer früheren Berechnung.` : ""}` };
-  if (p.art === "teilweise") return { titel: `${kopf}${mitEinheit(p.alt, p.einheit)} → ${mitEinheit(p.neu, p.einheit)}`, text: `Nicht alle Bauteile haben einen Wert. ${p.info ?? ""}` };
-  return { titel: `${kopf}${mitEinheit(p.neu, p.einheit)} bleibt`, text: `Wird nicht berechnet, aber ${n(p.bauteileWeg, "Bauteil ist", "Bauteile sind")} weggefallen.` };
+function pruefText(g: PruefGruppe, altLabel: string): { titel: string; text: string } {
+  const tasks = n(g.tasks.length, "Task", "Tasks"), grund = g.grund ?? "Die neue Version liefert keinen Wert";
+  if (g.art === "keinWert") return { titel: `${tasks}: Menge wäre danach leer`,
+    text: `${grund}${g.nichtVomModell ? `, auch in ${altLabel}. Die bisherige Menge stammt aus einer früheren Berechnung` : ""}. Ohne Haken bei «Mengen neu übernehmen» bleibt sie erhalten.` };
+  if (g.art === "teilweise") return { titel: `${tasks}: Menge unvollständig`, text: `${grund}.` };
+  return { titel: `${tasks}: Menge von Hand bleibt`, text: "Sie wird nicht neu berechnet, obwohl Bauteile weggefallen sind." };
 }
 
-const PRUEF_MAX = 6;
+function Pruefeintrag({ g, altLabel }: { g: PruefGruppe; altLabel: string }) {
+  const [offen, setOffen] = useState(false);
+  const t = pruefText(g, altLabel), wenige = g.tasks.length <= 3;
+  return (
+    <div style={{ overflowWrap: "anywhere" }}>
+      <div style={{ fontWeight: 600 }}>{t.titel}</div>
+      <div style={{ fontSize: 11, color: "#6b4500" }}>{t.text}</div>
+      {!wenige && <button className="tc-btn-ghost" aria-expanded={offen} style={{ height: 24, padding: 0, fontSize: 11, fontWeight: 600, color: "#6b4500" }} onClick={() => setOffen(o => !o)}>{offen ? "Tasks ausblenden ▴" : "Tasks zeigen ▾"}</button>}
+      {(wenige || offen) && <div style={{ display: "grid", gap: 4, fontSize: 11 }}>
+        {g.tasks.map(x => <div key={x.taskId}><b>{x.name}</b><br />{x.punkte.map(p => `${p.gewerk} ${mitEinheit(p.alt, p.einheit)}${g.art === "teilweise" ? ` → ${mitEinheit(p.neu, p.einheit)}` : ""}`).join(", ")}</div>)}
+      </div>}
+    </div>
+  );
+}
 
 function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellwechsel; plan: Wechselplan; onAbbrechen: () => void; onUebernehmen: (mitMengen: boolean) => void; onZeigen: (guids: string[]) => Promise<void> }) {
   const [mitMengen, setMitMengen] = useState(true);
   const [liste, setListe] = useState(false);
-  const [allePruefen, setAllePruefen] = useState(false);
   const [gezeigt, setGezeigt] = useState<"" | "ok" | "fehler">("");
   const { schmal, niedrig } = useFenster();
   const { bauteile: b, bericht, neue } = plan;
@@ -163,11 +176,8 @@ function Bericht({ w, plan, onAbbrechen, onUebernehmen, onZeigen }: { w: Modellw
       </section>
 
       {bericht.pruefen.length > 0 && <section style={{ background: "#fff7e6", border: "1px solid #f5d9a8", padding: "8px 12px", display: "grid", gap: 6 }}>
-        <div style={{ fontWeight: 700, color: "#7a4e00" }}>Bitte prüfen ({bericht.pruefen.length})</div>
-        {(allePruefen ? bericht.pruefen : bericht.pruefen.slice(0, PRUEF_MAX)).map((p, i) => { const t = pruefText(p, w.altLabel); return (
-          <div key={i} style={{ overflowWrap: "anywhere" }}><div style={{ fontWeight: 600 }}>{t.titel}</div><div style={{ fontSize: 11, color: "#6b4500" }}>{t.text}</div></div>); })}
-        {bericht.pruefen.length > PRUEF_MAX && <button className="tc-btn-ghost" style={{ justifySelf: "start", height: 24, fontSize: 11, color: "#6b4500" }} onClick={() => setAllePruefen(a => !a)}>
-          {allePruefen ? "Weniger zeigen" : `${bericht.pruefen.length - PRUEF_MAX} weitere zeigen`}</button>}
+        <div style={{ fontWeight: 700, color: "#7a4e00" }}>Bitte prüfen</div>
+        {pruefGruppen(bericht.pruefen).map((g, i) => <Pruefeintrag key={i} g={g} altLabel={w.altLabel} />)}
       </section>}
 
       <section>
