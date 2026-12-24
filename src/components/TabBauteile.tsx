@@ -1,5 +1,6 @@
 // TabBauteile.tsx — Orchestrator mit Selektions-Tracking + Gantt-Toggle
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { lsSet } from "../hooks/lokalSpeicher";
 import type { SimProjekt, Task , VorgaengerLink, GruppenReihenfolge } from "../types";
 import { istGruppe, getKinder, getOutlineLevel, kaskadiereNachfolger, richteKettenNeuAus, vorgaengerZiele, setzeVorgaenger,
@@ -29,6 +30,7 @@ import { unbenutzteListen } from "./ausschlussHelpers";
 import type { UnbenutztArt } from "./UnbenutzteBauteile";
 import AttributeFilter from "./AttributeFilter";
 import GanttChart from "./GanttChart";
+import { useGanttDock } from "../projekt/ganttDock";
 import { useSelektionFokus } from "./listenScroll";
 import Schwebend from "./Schwebend";
 import Hinweis from "./Hinweis";
@@ -60,13 +62,15 @@ interface Props {
   readOnly?: boolean;
   sharedNadelTag?: React.MutableRefObject<number>;
   sichtbar?: boolean;
+  /** Projekt-App: dieser Tab zeichnet den Gantt unter dem 3D-Viewer (sonst Tab Abspielen) */
+  ganttHier?: boolean;
   /** IFC-4D-Export der aktiven Simulation (Dialog in App.tsx) */
   onIfcExport?: () => void;
   /** zu Tab Ressourcen → Bauablauf → 2. Reihenfolge der Gruppen und Bauteilarten (dort wird sie bearbeitet) */
   onZuBauablauf?: () => void;
 }
 
-export default function TabBauteile({ onTaskSort, api, modellStand, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf }: Props) {
+export default function TabBauteile({ onTaskSort, api, modellStand, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf, ganttHier = true }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
   const fortschritt = useFortschritt(aktiveSim);
@@ -80,6 +84,10 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   const [resetSignal, setResetSignal] = useState(0);
   const [selGuids, setSelGuids] = useState<Set<string>>(new Set());
   const [ganttOffen, setGanttOffen] = useState(false);
+  // Projekt-App: Gantt unter dem 3D-Viewer (Dock), die Liste bleibt stehen
+  const dock = useGanttDock();
+  const ganttLokal = !dock && ganttOffen;
+  const ganttSichtbar = dock ? !!dock.ziel : ganttOffen;
   // mehrere Bauteile im Modell markiert → Sortierung automatisch auf "Aktive" (markierte Tasks oben)
   useSelektionFokus(selGuids, sichtbar !== false, guids => { if (guids.length > 1) onTaskSort?.("aktiv"); });
   const [nadelTag, setNadelTag] = useState(-1);
@@ -156,7 +164,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // Shared Nadel lesen wenn Tab sichtbar wird
   const prevSichtbar = useRef(false);
   useEffect(() => {
-    if (sichtbar && !prevSichtbar.current && ganttOffen && sharedNadelTag && sharedNadelTag.current > 0 && minDate) {
+    if (sichtbar && !prevSichtbar.current && ganttSichtbar && sharedNadelTag && sharedNadelTag.current > 0 && minDate) {
       const tag = Math.round((sharedNadelTag.current - minDate.getTime()) / 86400000);
       if (tag >= 0 && tag <= totalTage) {
         setGhostTag(tag);
@@ -421,6 +429,38 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     updateSim({ ...aktiveSim, tasks: neueTasks });
   }
 
+  const gantt = (
+    <GanttChart
+      freieTageAusblenden={freieTageAus}
+      basisplanZeilen={basisplanZeilen}
+      fortschritt={fortschritt}
+      projectId={projectId}
+      zeiteinheit={aktiveSim?.zeiteinheit}
+      tasks={tasks}
+      currentTag={ghostTag >= 0 ? ghostTag : nadelTag}
+      totalTage={totalTage}
+      minDate={minDate}
+      laeuft={false}
+      onTaskClick={(idx, e) => { if (tasks[idx]) taskAnklicken(tasks[idx].id, e); }}
+      onNadelClick={tag => { setGhostTag(-1); setNadelTag(tag); }}
+      selTaskId={aktivTaskId}
+      selectedIds={selectedIds}
+      selGuids={selGuids}
+      selektionFokus="alle"
+      taskSort={taskSort}
+      height={dock ? dock.hoehe : ganttH}
+      editable={!readOnly}
+      onDateChange={ganttDateChange}
+      onTaskReorder={ganttTaskReorder}
+      onSetPredecessor={ganttSetPredecessor}
+      onTaskRename={(id, name) => { if (aktiveSim) updateSim({ ...aktiveSim, tasks: aktiveSim.tasks.map(t => t.id === id ? { ...t, name } : t) }); }}
+      showObjektCount
+      suchQuery={suchQuery}
+      nadelStil={ghostTag >= 0 ? "ghost" : "normal"}
+      kalender={aktiveSim?.kalender}
+    />
+  );
+
   return (
     <div className="tasklist-wrap">
       {/* Suche + Toggle */}
@@ -581,7 +621,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
           )}
         </>)}
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
-          <button className="tc-btn-secondary" style={{ fontSize: 12, padding: "4px 12px", fontWeight: 600 }}
+          {!dock && <button className="tc-btn-secondary" style={{ fontSize: 12, padding: "4px 12px", fontWeight: 600 }}
             onClick={() => {
               const willOpen = !ganttOffen;
               setGanttOffen(willOpen);
@@ -594,9 +634,9 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
               }
             }}>
             {ganttOffen ? "☰ Liste" : "▤ Gantt"}
-          </button>
+          </button>}
         <PunkteMenu title="Optionen / Export" abschnitte={[
-          ...(ganttOffen ? [{ titel: "Optionen", eintraege: [{
+          ...(ganttSichtbar ? [{ titel: "Optionen", eintraege: [{
             label: freieTageAus ? "Wochenende, Ferien und Feiertage einblenden" : "Wochenende, Ferien und Feiertage ausblenden",
             title: "Arbeitsfreie Tage (graue Bänder) im Gantt einklappen bzw. wieder anzeigen",
             onClick: () => setFreieTageAus(!freieTageAus),
@@ -974,37 +1014,10 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         </div>
       )}
 
-      {ganttOffen ? (
+      {dock?.ziel && ganttHier && createPortal(gantt, dock.ziel)}
+      {ganttLokal ? (
         <>
-          <GanttChart
-            freieTageAusblenden={freieTageAus}
-            basisplanZeilen={basisplanZeilen}
-            fortschritt={fortschritt}
-            projectId={projectId}
-            zeiteinheit={aktiveSim?.zeiteinheit}
-            tasks={tasks}
-            currentTag={ghostTag >= 0 ? ghostTag : nadelTag}
-            totalTage={totalTage}
-            minDate={minDate}
-            laeuft={false}
-            onTaskClick={(idx, e) => { if (tasks[idx]) taskAnklicken(tasks[idx].id, e); }}
-            onNadelClick={tag => { setGhostTag(-1); setNadelTag(tag); }}
-            selTaskId={aktivTaskId}
-            selectedIds={selectedIds}
-            selGuids={selGuids}
-            selektionFokus="alle"
-            taskSort={taskSort}
-            height={ganttH}
-            editable={!readOnly}
-            onDateChange={ganttDateChange}
-            onTaskReorder={ganttTaskReorder}
-            onSetPredecessor={ganttSetPredecessor}
-            onTaskRename={(id, name) => { if (aktiveSim) updateSim({ ...aktiveSim, tasks: aktiveSim.tasks.map(t => t.id === id ? { ...t, name } : t) }); }}
-            showObjektCount
-            suchQuery={suchQuery}
-            nadelStil={ghostTag >= 0 ? "ghost" : "normal"}
-            kalender={aktiveSim?.kalender}
-          />
+          {gantt}
           <div onMouseDown={e => {
             e.preventDefault();
             const sy = e.clientY, sh = ganttH;

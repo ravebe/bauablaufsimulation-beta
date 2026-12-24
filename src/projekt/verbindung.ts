@@ -4,7 +4,7 @@
 // damit die bestehenden Tabs unverändert funktionieren.
 import type { ApiInstance } from "../hooks/useApi";
 import { holeAccessToken, tcEventHandler } from "../hooks/tcDateien";
-import { mitTimeout } from "../hooks/mitTimeout";
+import { mitTimeout, mitWiederholung } from "../hooks/mitTimeout";
 
 export type EreignisHandler = (event: string, args: unknown) => void;
 
@@ -51,12 +51,30 @@ export async function verbindeViewer(iframe: HTMLIFrameElement, onEvent: Ereigni
   }
 }
 
-/** Token übergeben und Projekt (bei Bedarf mit Modellen) im Viewer öffnen */
-export async function starteViewer(host: HostApi, viewer: ViewerApi, projectId: string, modellIds: string[]): Promise<void> {
+/** Token übergeben, Projekt im Viewer öffnen und die Modelle der Simulation in der gepinnten Version laden */
+export async function starteViewer(host: HostApi, viewer: ViewerApi, projectId: string, modelle: { id: string; versionId?: string }[]): Promise<void> {
   const accessToken = await holeAccessToken(host);
   if (await mitTimeout(viewer.embed.setTokens({ accessToken }), 30000, "Anmeldung im 3D-Viewer") === false) throw new Error("Der 3D-Viewer nimmt das Token nicht an");
-  const config = { projectId, ...(modellIds.length ? { modelId: modellIds.join(",") } : {}) };
-  if (await mitTimeout(viewer.embed.init3DViewer(config), 60000, "Start des 3D-Viewers") === false) throw new Error("Der 3D-Viewer konnte das Projekt nicht öffnen");
+  const oeffnen = async (config: { projectId: string; modelId?: string }) => {
+    if (await mitTimeout(viewer.embed.init3DViewer(config), 60000, "Start des 3D-Viewers") === false) throw new Error("Der 3D-Viewer konnte das Projekt nicht öffnen");
+  };
+  // init3DViewer nimmt nur eine Version für alle Modelle: bei gepinnten Versionen zuerst ohne Modelle öffnen und dann einzeln laden
+  // (wie beim Aktivieren einer Simulation im Tab Projekte), sonst würde zuerst die neueste Version geladen
+  if (!modelle.some(m => m.versionId)) {
+    await oeffnen({ projectId, ...(modelle.length ? { modelId: modelle.map(m => m.id).join(",") } : {}) });
+    return;
+  }
+  await oeffnen({ projectId });
+  try {
+    await mitWiederholung(async () => {
+      const da = new Set((await mitTimeout(viewer.viewer.getModels(), 10000, "Modell-Liste")).map(m => m.id));
+      if (!modelle.some(m => da.has(m.id))) throw new Error("Modell-Liste des Viewers noch leer");
+    }, { versuche: 15, pauseMs: 1000 });
+    await viewer.viewer.toggleModelVersion(modelle.map(m => ({ id: m.id, versionId: m.versionId })), true, true);
+  } catch (e) {
+    console.warn("[Projekt-App] Gepinnte Versionen nicht geladen, öffne die neuesten:", e instanceof Error ? e.message : e);
+    await oeffnen({ projectId, modelId: modelle.map(m => m.id).join(",") });
+  }
 }
 
 /** Ereignisse, die die Verbindung selbst betreffen: erneuertes Token von Connect an den Viewer weitergeben */
@@ -66,6 +84,15 @@ export async function verbindungsEreignis(event: string, args: unknown, host: Ho
   const ungueltig = event === "embed.session.invalid" || event === "extension.sessionInvalid";
   if (!host || !viewer || (!neu && !ungueltig)) return;
   await viewer.embed.setTokens({ accessToken: await holeAccessToken(host) });
+}
+
+/** Wartet, bis der Benutzer die App öffnet: Connect lädt sie auf jeder Projektseite im Hintergrund (nur so kennt es den Menüeintrag).
+ *  extension.command allein reicht nicht: kommt der Klick, bevor die App geladen ist, geht das Ereignis verloren. Darum zählt
+ *  auch, dass die Seite sichtbar wird (IntersectionObserver sieht aus dem iframe heraus, ob Connect ihn anzeigt). */
+export function sobaldSichtbar(el: Element, fn: () => void): () => void {
+  const io = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting && x.intersectionRect.width > 100)) fn(); });
+  io.observe(el);
+  return () => io.disconnect();
 }
 
 /** Eine API für die ganze App: alles von Connect aussen, nur der Viewer vom eingebetteten iframe */

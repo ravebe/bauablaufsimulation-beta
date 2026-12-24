@@ -10,6 +10,7 @@ import { abwFarbe, abwText, BASISPLAN_FARBE, spanne } from "./basisplan";
 import type { Fortschritt } from "./istStand";
 import { FORTSCHRITT_FARBE, prozent } from "./istStand";
 import DatePicker from "./DatePicker";
+import { useGanttDock } from "../projekt/ganttDock";
 import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import { ZoomControls } from "./cockpitCharts";
 import type { Zeiteinheit } from "./zeitHelpers";
@@ -177,10 +178,12 @@ function GanttChart({ zeiteinheit = "tage", tagRef, folgeIds, laeuft, selektionF
     const top = folgeScroll(body.scrollTop, body.clientHeight, bereiche);
     if (top !== body.scrollTop) { label.scrollTop = top; body.scrollTop = top; }
   }, [folgeIds]);
-  const lsZoomKey = nsKey(LS_ZOOM, projectId);
-  const lsLabelWKey = nsKey(LS_LABEL_W, projectId);
+  // Projekt-App: der Gantt ist dort viel breiter als im Seitenpanel, darum eigener Zoom und breitere Namensspalte
+  const gross = !!useGanttDock();
+  const lsZoomKey = nsKey(gross ? LS_ZOOM + "-gross" : LS_ZOOM, projectId);
+  const lsLabelWKey = nsKey(gross ? LS_LABEL_W + "-gross" : LS_LABEL_W, projectId);
   const [pxProTag, setPxProTag] = useState(() => { try { return Number(localStorage.getItem(lsZoomKey)) || 6; } catch { return 6; } });
-  const [labelW, setLabelW] = useState(() => { try { return Number(localStorage.getItem(lsLabelWKey)) || 140; } catch { return 140; } });
+  const [labelW, setLabelW] = useState(() => { try { return Number(localStorage.getItem(lsLabelWKey)) || (gross ? 300 : 140); } catch { return 140; } });
   const needleDrag = useRef(false);
   const scrollLock = useRef(false);
   const pxRef = useRef(pxProTag);

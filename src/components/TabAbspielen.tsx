@@ -8,6 +8,7 @@ import { formatDatum, parseDateUniversal, getOutlineLevel, istGruppe, gruppenDat
 import { LEERER_KALENDER, toIso } from "./kalenderHelpers";
 import { dauerTage, fmtDauer, startPos, endPos, datumZeitBeiPos, schrittTage } from "./zeitHelpers";
 import GanttChart from "./GanttChart";
+import { useGanttDock } from "../projekt/ganttDock";
 import { bindeListenScroll, folgeScroll, useSelektionFokus, zentriereZeile } from "./listenScroll";
 import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import PunkteMenu from "./PunkteMenu";
@@ -19,6 +20,8 @@ import { useKennzahlen } from "../hooks/useKennzahlen";
 import Kennzahlen from "./Kennzahlen";
 
 interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim: SimProjekt | null; aktivesModellId: string | null; taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer"; sharedNadelTag?: React.MutableRefObject<number>; onIfcExport?: () => void;
+  /** Projekt-App: dieser Tab zeichnet den Gantt unter dem 3D-Viewer (sonst Tab Bauteile) */
+  ganttHier?: boolean;
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
   updateSim?: (s: SimProjekt) => void;
   /** Tab ist gerade offen: nur dann werden die Kennzahlen gerechnet; beim Verlassen endet die Markierung */
@@ -37,7 +40,7 @@ function tagVonDatum(s: string, min: Date): number {
   return Math.round((d.getTime() - min.getTime()) / 86400000);
 }
 
-export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim, sichtbar = true }: Props) {
+export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim, sichtbar = true, ganttHier = true }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
   const fortschritt = useFortschritt(aktiveSim);
@@ -64,9 +67,17 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   const lastTimeRef = useRef(0);
   const currentTagRef = useRef(0);
   const [ganttOffen, setGanttOffen] = useState(false);
-  ganttOffenRef.current = ganttOffen;
+  // Projekt-App: Gantt unter dem 3D-Viewer (Dock), die Liste bleibt stehen
+  const dock = useGanttDock();
+  const ganttLokal = !dock && ganttOffen;
+  const ganttSichtbar = dock ? !!dock.ziel : ganttOffen;
+  ganttOffenRef.current = ganttLokal;
+  // Beim Abspielen rückt die Liste jeden Tag nach; der Gantt im Dock behält den Tag vom Start und bewegt nur die Nadel (tagRef),
+  // sonst würde er bei jedem Tageswechsel neu gezeichnet und die Nadel stockt
+  const [dockTag, setDockTag] = useState(currentTag);
+  if (!laeuft && dockTag !== currentTag) setDockTag(currentTag);
   const listeRef = useRef<HTMLDivElement>(null);
-  useEffect(() => bindeListenScroll(listeRef.current), [ganttOffen]); // gleiche erste Zeile wie im Gantt / im anderen Tab
+  useEffect(() => bindeListenScroll(listeRef.current), [ganttLokal]); // gleiche erste Zeile wie im Gantt / im anderen Tab
   const [selTaskId, setSelTaskId] = useState<string | null>(null);
   const [suchOffen, setSuchOffen] = useState(false);
   const [suchQuery, setSuchQuery] = useState("");
@@ -538,6 +549,33 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   const dot = (typ: string) => ({ width: 6, height: 6, borderRadius: "50%" as const, display: "inline-block" as const, margin: "0 8px 0 3px", flexShrink: 0 as const,
     background: (FARBEN as Record<string, string>)[typ] ?? FARBEN.bestand });
 
+  const gantt = (
+    <GanttChart
+      freieTageAusblenden={freieTageAus}
+      basisplanZeilen={basisplanVorhanden}
+      fortschritt={fortschritt}
+      projectId={projectId}
+      zeiteinheit={aktiveSim?.zeiteinheit}
+      tasks={tasks}
+      currentTag={dock && laeuft ? dockTag : currentTag}
+      totalTage={totalTage}
+      minDate={minDate}
+      laeuft={laeuft}
+      tagRef={currentTagRef}
+      onTaskClick={ganttTaskClick}
+      onSliderChange={ganttSliderChange}
+      selectedIds={ganttSelectedIds}
+      selGuids={selGuids}
+      selektionFokus="einzeln"
+      folgeIds={laufendeIds}
+      taskSort={taskSort}
+      height={dock ? dock.hoehe : taskListHeight}
+      dateColor="#333"
+      suchQuery={suchQuery}
+      kalender={aktiveSim?.kalender}
+    />
+  );
+
   return (
     <div className="tc-setup-content">
       <div style={{ display: "flex", gap: 6 }}>
@@ -583,16 +621,16 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#333" strokeWidth="1.8"><circle cx="6.5" cy="6.5" r="5"/><line x1="10.2" y1="10.2" x2="14.5" y2="14.5"/></svg>
             </button>
             <div className="detail-block-title" style={{ margin: 0, flex: 1 }}>
-              {ganttOffen ? "Gantt-Chart" : "Timeline"} ({tasks.length})
+              {ganttLokal ? "Gantt-Chart" : "Timeline"} ({tasks.length})
             </div>
           </>
         )}
-        <button className="tc-btn-secondary" style={{ fontSize: 12, padding: "4px 12px", fontWeight: 600 }}
+        {!dock && <button className="tc-btn-secondary" style={{ fontSize: 12, padding: "4px 12px", fontWeight: 600 }}
           onClick={() => setGanttOffen(g => !g)}>
           {ganttOffen ? "☰ Liste" : "▤ Gantt"}
-        </button>
+        </button>}
         <PunkteMenu title="Optionen, Kennzahlen, Export" abschnitte={[
-          ...((ganttOffen || (aktiveSim.zeiteinheit ?? "tage") !== "tage") ? [{ titel: "Optionen", eintraege: [
+          ...((ganttSichtbar || (aktiveSim.zeiteinheit ?? "tage") !== "tage") ? [{ titel: "Optionen", eintraege: [
             ...((aktiveSim.zeiteinheit ?? "tage") !== "tage" && updateSim ? [{
               label: ganzerTag ? "Genau nach Uhrzeit abspielen" : "Ganzen Tag anzeigen",
               title: ganzerTag
@@ -600,7 +638,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
                 : "Jeder Tag wird als Ganzes gezeigt (Standard): sichtbar ist, was bis Tagesende begonnen hat, markiert alle Tasks, die an diesem Tag arbeiten — wie die Tagesangaben in Tab AVOR. Gilt auch für Klicks in Tab AVOR und Kosten.",
               onClick: () => updateSim({ ...aktiveSim, genauNachUhrzeit: ganzerTag ? true : undefined }),
             }] : []),
-            ...(ganttOffen ? [{
+            ...(ganttSichtbar ? [{
               label: freieTageAus ? "Wochenende, Ferien und Feiertage einblenden" : "Wochenende, Ferien und Feiertage ausblenden",
               title: "Arbeitsfreie Tage (graue Bänder) im Gantt einklappen bzw. wieder anzeigen",
               onClick: () => setFreieTageAus(!freieTageAus),
@@ -611,32 +649,8 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
         ]} />
       </div>
 
-      {ganttOffen ? (
-          <GanttChart
-            freieTageAusblenden={freieTageAus}
-            basisplanZeilen={basisplanVorhanden}
-            fortschritt={fortschritt}
-            projectId={projectId}
-            zeiteinheit={aktiveSim?.zeiteinheit}
-            tasks={tasks}
-            currentTag={currentTag}
-            totalTage={totalTage}
-            minDate={minDate}
-            laeuft={laeuft}
-            tagRef={currentTagRef}
-            onTaskClick={ganttTaskClick}
-            onSliderChange={ganttSliderChange}
-            selectedIds={ganttSelectedIds}
-            selGuids={selGuids}
-            selektionFokus="einzeln"
-            folgeIds={laufendeIds}
-            taskSort={taskSort}
-            height={taskListHeight}
-            dateColor="#333"
-            suchQuery={suchQuery}
-            kalender={aktiveSim?.kalender}
-          />
-      ) : (
+      {dock?.ziel && ganttHier && createPortal(gantt, dock.ziel)}
+      {ganttLokal ? gantt : (
       <div ref={listeRef} className="player-card" style={{ padding: 0, overflow: "hidden", maxHeight: taskListHeight, overflowY: "auto" }}>
         {tasks.length === 0 ? (
           <div style={{ padding: 10, fontSize: 11, color: "var(--tc-text-3)", textAlign: "center" }}>Keine Tasks mit Bauteilen</div>

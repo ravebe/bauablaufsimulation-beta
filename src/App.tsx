@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { useApi } from "./hooks/useApi";
+import { createPortal } from "react-dom";
+import { useApi, type FertigeVerbindung } from "./hooks/useApi";
+import { useGanttDock } from "./projekt/ganttDock";
 import { useAuth } from "./hooks/useAuth";
 import { useCloudSync } from "./hooks/useCloudSync";
 import { usePresence } from "./hooks/usePresence";
@@ -41,8 +43,8 @@ const TAB_SEITEN: { gruppe: TabGruppe; tabs: Tab[]; titel: string }[] = [
 ];
 
 
-export default function App() {
-  const { api, ready, selektion, aktivesModellId, geladeneModelle, projectId } = useApi();
+export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) {
+  const { api, ready, selektion, aktivesModellId, geladeneModelle, projectId } = useApi(verbindung);
 
   const [aktTab, setAktTab] = useState<Tab>("projekte");
   // Kalkulation, Ressourcen, AVOR und Kosten erst beim ersten Öffnen laden (danach bleiben sie geladen): sie rechnen beim Rendern
@@ -51,6 +53,10 @@ export default function App() {
   const [geoeffneteTabs, setGeoeffneteTabs] = useState<ReadonlySet<Tab>>(() => new Set<Tab>(["projekte"]));
   if (!geoeffneteTabs.has(aktTab)) setGeoeffneteTabs(new Set(geoeffneteTabs).add(aktTab)); // beim Rendern angepasst (kein Effekt nötig)
   const geoeffnet = (t: Tab) => aktTab === t || geoeffneteTabs.has(t);
+  // Projekt-App: Gantt unter dem 3D-Viewer — zuständig ist der zuletzt offene der beiden Tabs mit Gantt
+  const dock = useGanttDock();
+  const [ganttTab, setGanttTab] = useState<"bauteile" | "abspielen">("abspielen");
+  if ((aktTab === "bauteile" || aktTab === "abspielen") && ganttTab !== aktTab) setGanttTab(aktTab);
   const [tabGruppe, setTabGruppe] = useState<TabGruppe>("haupt");
   const letzterTab = useRef<Record<TabGruppe, Tab>>({ haupt: "projekte", erweitert: "ressourcen", sollist: "basisplan" });
   // «Zur Kranplanung» (Tab AVOR → Hinweis Kran fehlt): zu Tab Ressourcen, dort Kräne & Personal aufklappen und hinscrollen
@@ -153,7 +159,7 @@ export default function App() {
   }, []);
   async function maximierenUmschalten() {
     try {
-      if (!document.fullscreenElement) await appRef.current?.requestFullscreen();
+      if (!document.fullscreenElement) await (dock ? document.documentElement : appRef.current)?.requestFullscreen();
       else await document.exitFullscreen();
     } catch { /* vom TC-Host evtl. nicht erlaubt */ }
   }
@@ -171,132 +177,136 @@ export default function App() {
     ) : null;
   };
 
-  return (
-    <div ref={appRef} className="tc-app" onClick={() => { setHeaderDropdown(false); setSortDropdown(false); setOptionsDropdown(false); }}>
-      {/* Header — Organizer Style */}
-      <div className="tc-header-org">
-        <div className="tc-header-org-top">
-          <div style={{ flex: 1 }}>
-            <div className="tc-header-org-title" style={{ cursor: aktiveSim ? "pointer" : undefined }}
-              title={aktiveSim ? "Klicken: aus der Simulation entfernte Bauteile erneut ausblenden" : undefined}
-              onClick={aktiveSim ? (e => { e.stopPropagation(); darstellungAuffrischen(); }) : undefined}>
-              <span className="tc-logo">{tabGruppe === "haupt" ? "4D" : "5D"}</span> Simulationen
-              {IST_DEV && <span title="Dev-App: eigener Speicher, die Simulationen der normalen App bleiben unverändert"
-                style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700, background: "#e8730c", color: "#fff" }}>DEV</span>}
-            </div>
-            <div ref={headerDropdownRef}>
-            <div className={`tc-header-org-sub ${aktTab === "projekte" ? "" : "static"}`}
-              title={aktTab !== "projekte" && aktiveSim ? "Klicken: aus der Simulation entfernte Bauteile erneut ausblenden" : undefined}
-              style={aktTab !== "projekte" && aktiveSim ? { cursor: "pointer" } : undefined}
-              onClick={aktTab === "projekte" ? (e => { e.stopPropagation(); setHeaderDropdown(d => !d); setSortDropdown(false); })
-                : aktiveSim ? (e => { e.stopPropagation(); darstellungAuffrischen(); }) : undefined}>
-              {aktiveSim ? aktiveSim.name : "Kein Projekt"}{aktTab === "projekte" && ` ${headerDropdown ? "▲" : "▼"}`}
-            </div>
-            {andererBearbeiter && (
-              <div style={{ fontSize: 10, color: "#e8a023", marginTop: 2 }} title="Bearbeitet diese Simulation gerade ebenfalls">
-                👥 {andererBearbeiter} ist auch in dieser Simulation
-              </div>
-            )}
-            {headerDropdown && (
-              <div className="tc-header-dropdown" onClick={e => e.stopPropagation()}>
-                <div className={`tc-header-dropdown-item ${headerFilter === "meine" ? "active" : ""}`}
-                  onClick={() => { setHeaderFilter("meine"); setHeaderDropdown(false); }}>
-                  Von mir erstellt {headerFilter === "meine" && "✓"}
-                </div>
-                <div className={`tc-header-dropdown-item ${headerFilter === "alle" ? "active" : ""}`}
-                  onClick={() => { setHeaderFilter("alle"); setHeaderDropdown(false); }}>
-                  Alle Simulationen {headerFilter === "alle" && "✓"}
-                </div>
-              </div>
-            )}
-            </div>
+  // Header — Organizer Style; in der Projekt-App über die ganze Breite
+  const kopf = (
+    <div className="tc-header-org">
+      <div className="tc-header-org-top">
+        <div style={{ flex: 1 }}>
+          <div className="tc-header-org-title" style={{ cursor: aktiveSim ? "pointer" : undefined }}
+            title={aktiveSim ? "Klicken: aus der Simulation entfernte Bauteile erneut ausblenden" : undefined}
+            onClick={aktiveSim ? (e => { e.stopPropagation(); darstellungAuffrischen(); }) : undefined}>
+            <span className="tc-logo">{tabGruppe === "haupt" ? "4D" : "5D"}</span> Simulationen
+            {IST_DEV && <span title="Dev-App: eigener Speicher, die Simulationen der normalen App bleiben unverändert"
+              style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700, background: "#e8730c", color: "#fff" }}>DEV</span>}
           </div>
-          <div className="tc-header-org-actions">
-            <button className="tc-header-icon-btn" title="Rückgängig" disabled={undoLen === 0}
-              onClick={undo} style={{ opacity: undoLen === 0 ? 0.3 : 1 }}>
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M4 10l4-4M4 10l4 4M5 10h9a3 3 0 0 1 0 6H12"/>
-              </svg>
-            </button>
-            <button className="tc-header-icon-btn" title="Wiederherstellen" disabled={redoLen === 0}
-              onClick={redo} style={{ opacity: redoLen === 0 ? 0.3 : 1 }}>
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M16 10l-4-4M16 10l-4 4M15 10H6a3 3 0 0 0 0 6h3"/>
-              </svg>
-            </button>
-            <div ref={sortDropdownRef} style={{ position: "relative" }}>
-              <button className={`tc-header-icon-btn ${taskSort !== "gantt" ? "active-filter" : ""}`} title="Sortierung"
-                onClick={e => { e.stopPropagation(); setSortDropdown(d => !d); setHeaderDropdown(false); }}>
-                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M3 6h14M5 10h10M7 14h6"/>
-                </svg>
-              </button>
-              {sortDropdown && (
-                <div className="tc-header-dropdown" style={{ right: 0, left: "auto", minWidth: 160 }} onClick={e => e.stopPropagation()}>
-                  {([
-                    { key: "gantt" as const, label: "Gantt-Reihenfolge", desc: "Wie importiert" },
-                    { key: "datum" as const, label: "Nach Datum", desc: "Frühestes Ende zuerst" },
-                    { key: "aktiv" as const, label: "Aktive zuerst", desc: "Markierte Objekte oben" },
-                    { key: "name" as const, label: "Nach Name", desc: "Alphabetisch A–Z" },
-                    { key: "nummer" as const, label: "Nach Nummer", desc: "Zahlen aufsteigend 1, 2 … 100" },
-                  ]).map(opt => (
-                    <div key={opt.key} className={`tc-header-dropdown-item ${taskSort === opt.key ? "active" : ""}`}
-                      onClick={() => { setTaskSort(opt.key); setSortDropdown(false); }}>
-                      <div>
-                        <div style={{ fontWeight: 500 }}>{opt.label}</div>
-                        <div style={{ fontSize: 9, color: "var(--tc-text-3)" }}>{opt.desc}</div>
-                      </div>
-                      {taskSort === opt.key && <span>✓</span>}
-                    </div>
-                  ))}
-                </div>
-              )}
+          <div ref={headerDropdownRef}>
+          <div className={`tc-header-org-sub ${aktTab === "projekte" ? "" : "static"}`}
+            title={aktTab !== "projekte" && aktiveSim ? "Klicken: aus der Simulation entfernte Bauteile erneut ausblenden" : undefined}
+            style={aktTab !== "projekte" && aktiveSim ? { cursor: "pointer" } : undefined}
+            onClick={aktTab === "projekte" ? (e => { e.stopPropagation(); setHeaderDropdown(d => !d); setSortDropdown(false); })
+              : aktiveSim ? (e => { e.stopPropagation(); darstellungAuffrischen(); }) : undefined}>
+            {aktiveSim ? aktiveSim.name : "Kein Projekt"}{aktTab === "projekte" && ` ${headerDropdown ? "▲" : "▼"}`}
+          </div>
+          {andererBearbeiter && (
+            <div style={{ fontSize: 10, color: "#e8a023", marginTop: 2 }} title="Bearbeitet diese Simulation gerade ebenfalls">
+              👥 {andererBearbeiter} ist auch in dieser Simulation
             </div>
-            <div ref={optionsDropdownRef} style={{ position: "relative" }}>
-              <button className="tc-header-icon-btn" title="Optionen"
-                onClick={e => { e.stopPropagation(); setOptionsDropdown(d => !d); setHeaderDropdown(false); setSortDropdown(false); }}>
-                <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
-                  <circle cx="10" cy="4" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="10" cy="16" r="1.5"/>
-                </svg>
-              </button>
-              {optionsDropdown && (
-                <div className="tc-header-dropdown" style={{ right: 0, left: "auto", minWidth: 210 }} onClick={e => e.stopPropagation()}>
-                  {/* Export, Kalender, Frühere Versionen: im ⋮ der Simulationskarte (Tab Projekt); Export auch im ⋮ von Tab Bauteile/Abspielen */}
-                  <div className="tc-header-dropdown-item"
-                    onClick={() => { setZugriffsManagerOffen(true); setOptionsDropdown(false); }}>
-                    <div>
-                      <div style={{ fontWeight: 500 }}>Zugriffskontrolle verwalten</div>
-                      <div style={{ fontSize: 9, color: "var(--tc-text-3)" }}>Für alle Gruppen</div>
-                    </div>
-                  </div>
-                </div>
-              )}
+          )}
+          {headerDropdown && (
+            <div className="tc-header-dropdown" onClick={e => e.stopPropagation()}>
+              <div className={`tc-header-dropdown-item ${headerFilter === "meine" ? "active" : ""}`}
+                onClick={() => { setHeaderFilter("meine"); setHeaderDropdown(false); }}>
+                Von mir erstellt {headerFilter === "meine" && "✓"}
+              </div>
+              <div className={`tc-header-dropdown-item ${headerFilter === "alle" ? "active" : ""}`}
+                onClick={() => { setHeaderFilter("alle"); setHeaderDropdown(false); }}>
+                Alle Simulationen {headerFilter === "alle" && "✓"}
+              </div>
             </div>
-            <button className="tc-header-icon-btn" title={maximiert ? "Verkleinern" : "Vergrössern"}
-              onClick={e => { e.stopPropagation(); maximierenUmschalten(); }}>
-              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M2 7V2h5"/>
-                <path d="M13 2h5v5"/>
-                <path d="M2 13v5h5"/>
-                <path d="M18 13v5h-5"/>
-              </svg>
-            </button>
-            <button className="tc-header-icon-btn" title="Hilfe zu diesem Tab"
-              onClick={e => { e.stopPropagation(); setHilfeOffen(true); }}>
-              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <circle cx="10" cy="10" r="7.5"/>
-                <path d="M7.8 8a2.2 2.2 0 1 1 3.2 2c-.7.5-1 .9-1 1.7v.3" strokeLinecap="round"/>
-                <circle cx="10" cy="14.3" r="0.15" fill="currentColor"/>
-              </svg>
-            </button>
-            {/* Sync Status */}
-            <span title={syncStatus === "saved" ? "Cloud gespeichert" : syncStatus === "saving" ? "Speichern…" : syncStatus === "error" ? `Nicht gespeichert: ${syncFehler ?? "Sync-Fehler"}` : api && !cloudLoadDone ? "Cloud-Daten werden geladen — gespeichert wird erst danach" : ""}
-              style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
-                background: syncStatus === "saved" ? "#6cc07a" : syncStatus === "saving" ? "#edb94c" : syncStatus === "error" ? "var(--tc-red)" : api && !cloudLoadDone ? "#b8c2cc" : "transparent",
-                transition: "background 0.3s" }} />
+          )}
           </div>
         </div>
+        <div className="tc-header-org-actions">
+          <button className="tc-header-icon-btn" title="Rückgängig" disabled={undoLen === 0}
+            onClick={undo} style={{ opacity: undoLen === 0 ? 0.3 : 1 }}>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M4 10l4-4M4 10l4 4M5 10h9a3 3 0 0 1 0 6H12"/>
+            </svg>
+          </button>
+          <button className="tc-header-icon-btn" title="Wiederherstellen" disabled={redoLen === 0}
+            onClick={redo} style={{ opacity: redoLen === 0 ? 0.3 : 1 }}>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M16 10l-4-4M16 10l-4 4M15 10H6a3 3 0 0 0 0 6h3"/>
+            </svg>
+          </button>
+          <div ref={sortDropdownRef} style={{ position: "relative" }}>
+            <button className={`tc-header-icon-btn ${taskSort !== "gantt" ? "active-filter" : ""}`} title="Sortierung"
+              onClick={e => { e.stopPropagation(); setSortDropdown(d => !d); setHeaderDropdown(false); }}>
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M3 6h14M5 10h10M7 14h6"/>
+              </svg>
+            </button>
+            {sortDropdown && (
+              <div className="tc-header-dropdown" style={{ right: 0, left: "auto", minWidth: 160 }} onClick={e => e.stopPropagation()}>
+                {([
+                  { key: "gantt" as const, label: "Gantt-Reihenfolge", desc: "Wie importiert" },
+                  { key: "datum" as const, label: "Nach Datum", desc: "Frühestes Ende zuerst" },
+                  { key: "aktiv" as const, label: "Aktive zuerst", desc: "Markierte Objekte oben" },
+                  { key: "name" as const, label: "Nach Name", desc: "Alphabetisch A–Z" },
+                  { key: "nummer" as const, label: "Nach Nummer", desc: "Zahlen aufsteigend 1, 2 … 100" },
+                ]).map(opt => (
+                  <div key={opt.key} className={`tc-header-dropdown-item ${taskSort === opt.key ? "active" : ""}`}
+                    onClick={() => { setTaskSort(opt.key); setSortDropdown(false); }}>
+                    <div>
+                      <div style={{ fontWeight: 500 }}>{opt.label}</div>
+                      <div style={{ fontSize: 9, color: "var(--tc-text-3)" }}>{opt.desc}</div>
+                    </div>
+                    {taskSort === opt.key && <span>✓</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div ref={optionsDropdownRef} style={{ position: "relative" }}>
+            <button className="tc-header-icon-btn" title="Optionen"
+              onClick={e => { e.stopPropagation(); setOptionsDropdown(d => !d); setHeaderDropdown(false); setSortDropdown(false); }}>
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
+                <circle cx="10" cy="4" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="10" cy="16" r="1.5"/>
+              </svg>
+            </button>
+            {optionsDropdown && (
+              <div className="tc-header-dropdown" style={{ right: 0, left: "auto", minWidth: 210 }} onClick={e => e.stopPropagation()}>
+                {/* Export, Kalender, Frühere Versionen: im ⋮ der Simulationskarte (Tab Projekt); Export auch im ⋮ von Tab Bauteile/Abspielen */}
+                <div className="tc-header-dropdown-item"
+                  onClick={() => { setZugriffsManagerOffen(true); setOptionsDropdown(false); }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>Zugriffskontrolle verwalten</div>
+                    <div style={{ fontSize: 9, color: "var(--tc-text-3)" }}>Für alle Gruppen</div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          <button className="tc-header-icon-btn" title={maximiert ? "Verkleinern" : "Vergrössern"}
+            onClick={e => { e.stopPropagation(); maximierenUmschalten(); }}>
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 7V2h5"/>
+              <path d="M13 2h5v5"/>
+              <path d="M2 13v5h5"/>
+              <path d="M18 13v5h-5"/>
+            </svg>
+          </button>
+          <button className="tc-header-icon-btn" title="Hilfe zu diesem Tab"
+            onClick={e => { e.stopPropagation(); setHilfeOffen(true); }}>
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="10" cy="10" r="7.5"/>
+              <path d="M7.8 8a2.2 2.2 0 1 1 3.2 2c-.7.5-1 .9-1 1.7v.3" strokeLinecap="round"/>
+              <circle cx="10" cy="14.3" r="0.15" fill="currentColor"/>
+            </svg>
+          </button>
+          {/* Sync Status */}
+          <span title={syncStatus === "saved" ? "Cloud gespeichert" : syncStatus === "saving" ? "Speichern…" : syncStatus === "error" ? `Nicht gespeichert: ${syncFehler ?? "Sync-Fehler"}` : api && !cloudLoadDone ? "Cloud-Daten werden geladen — gespeichert wird erst danach" : ""}
+            style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
+              background: syncStatus === "saved" ? "#6cc07a" : syncStatus === "saving" ? "#edb94c" : syncStatus === "error" ? "var(--tc-red)" : api && !cloudLoadDone ? "#b8c2cc" : "transparent",
+              transition: "background 0.3s" }} />
+        </div>
       </div>
+    </div>
+  );
+
+  return (
+    <div ref={appRef} className="tc-app" onClick={() => { setHeaderDropdown(false); setSortDropdown(false); setOptionsDropdown(false); }}>
+      {dock ? dock.kopf && createPortal(kopf, dock.kopf) : kopf}
 
       {/* Cloud beim Start nicht erreichbar → lokaler Stand sichtbar, Speichern pausiert */}
       {ladeFehler && (
@@ -477,6 +487,7 @@ export default function App() {
               readOnly={readOnly}
               sharedNadelTag={sharedNadelTag}
               sichtbar={aktTab === "bauteile"}
+              ganttHier={ganttTab === "bauteile"}
               onIfcExport={aktiveIfcExport}
               onZuBauablauf={zuBauablauf}
             />
@@ -485,6 +496,7 @@ export default function App() {
         <div className="tc-tab-pane" style={{ display: aktTab === "abspielen" ? "block" : "none" }}>
           <FehlerGrenze bereich="Tab Abspielen">
             <TabAbspielen
+              ganttHier={ganttTab === "abspielen"}
               api={api}
               projectId={projectId}
               aktiveSim={aktiveSim}
