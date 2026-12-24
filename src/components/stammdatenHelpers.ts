@@ -27,6 +27,9 @@ export interface Rate {
    *  40 % in Schritt 3 (z.B. Wandschalung 1. Seite → Bewehrung → 2. Seite). Gleiche Schritte laufen gleichzeitig. Leer = Position der
    *  Kategorie in Tab Ressourcen — siehe phasenFuerTask() */
   schritt?: string;
+  /** Vom Anwender eingetragene Nummern (kein Katalog in der App), immer Text: führende Nullen und Punkte bleiben */
+  npk?: string;
+  ebkp?: string;
 }
 export interface Gewerk {
   key: string;
@@ -130,7 +133,7 @@ export function parseStammdatenJson(text: string): Stammdaten {
   };
 }
 
-const CSV_HEADER = ["Gewerk-Schlüssel", "Gewerk", "Einheit", "Kranpflichtig", "Kürzel", "Bezeichnung", "LW [h/Einheit]", "Personen", "CHF/Einheit", "Formel", "Ausschlussfilter", "Menge Ist", "Unternehmer", "Schritt", "Kranzeit %"];
+const CSV_HEADER = ["Gewerk-Schlüssel", "Gewerk", "Einheit", "Kranpflichtig", "Kürzel", "Bezeichnung", "LW [h/Einheit]", "Personen", "CHF/Einheit", "Formel", "Ausschlussfilter", "Menge Ist", "Unternehmer", "Schritt", "Kranzeit %", "NPK", "eBKP"];
 
 /** Lesbare Zusammenfassung der für eine Rate aktiven Ausschlussfilter ("Common Type=Opening" o.ä.),
  *  mehrere durch Komma getrennt. Nur zur Information beim CSV-Export, wird beim Reimport ignoriert
@@ -145,6 +148,12 @@ function keyLetzterTeil(key: string): string {
   const sep = key.indexOf("||");
   return sep === -1 ? key : key.slice(sep + 2);
 }
+
+/** Nummern wie 241.100 macht Excel beim Öffnen zu 241.1 (oder einem Datum) — als ="241.100" bleiben sie Text. */
+function nummerFuerCsv(v: string | undefined): string {
+  return v && /^\d[\d.,/\-\s]*$/.test(v) ? `="${v}"` : v ?? "";
+}
+const nummerAusCsv = (v: string) => /^="(.*)"$/.exec(v)?.[1] ?? v;
 
 /** CSV-Zellen-Escaping (Semikolon-getrennt) — auch von kalkulationExportHelpers.ts genutzt. */
 export function csvZelle(v: string): string {
@@ -177,7 +186,7 @@ export function stammdatenAlsCsv(s: Stammdaten, tasks: Task[]): string {
   const zeilen: string[][] = [CSV_HEADER];
   for (const g of s.gewerke) {
     if (g.raten.length === 0) {
-      zeilen.push([g.key, g.label, g.einheit, g.kranpflichtig ? "ja" : "nein", "", "", "", "", "", "", "", "", "", "", ""]);
+      zeilen.push([g.key, g.label, g.einheit, g.kranpflichtig ? "ja" : "nein", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
       continue;
     }
     for (const r of g.raten) {
@@ -194,6 +203,7 @@ export function stammdatenAlsCsv(s: Stammdaten, tasks: Task[]): string {
         r.unternehmer ?? "",
         r.schritt ?? "",
         r.kranzeitProzent != null ? String(r.kranzeitProzent) : "",
+        nummerFuerCsv(r.npk), nummerFuerCsv(r.ebkp),
       ]);
     }
   }
@@ -241,7 +251,7 @@ export function parseStammdatenCsv(text: string, bestehende: Stammdaten): Stammd
   const idx = (name: string) => header.findIndex(h => h.trim().toLowerCase() === name.toLowerCase());
   const iKey = idx("Gewerk-Schlüssel"), iLabel = idx("Gewerk"), iEinheit = idx("Einheit"), iKran = idx("Kranpflichtig"),
     iKuerzel = idx("Kürzel"), iBez = idx("Bezeichnung"), iLw = idx("LW [h/Einheit]"), iPers = idx("Personen"),
-    iChf = idx("CHF/Einheit"), iFormel = idx("Formel"), iUnternehmer = idx("Unternehmer"), iSchritt = idx("Schritt"), iKranzeit = idx("Kranzeit %");
+    iChf = idx("CHF/Einheit"), iFormel = idx("Formel"), iUnternehmer = idx("Unternehmer"), iSchritt = idx("Schritt"), iKranzeit = idx("Kranzeit %"), iNpk = idx("NPK"), iEbkp = idx("eBKP");
   if (iLabel === -1 || iKuerzel === -1) throw new Error('Ungültiges CSV-Format — Spalten "Gewerk" und "Kürzel" erwartet');
 
   const parseNum = (s: string): number | null => {
@@ -255,8 +265,9 @@ export function parseStammdatenCsv(text: string, bestehende: Stammdaten): Stammd
   // Bestehende Rate je (Gewerk-Key, Kürzel) nachschlagen, um ausschlussFilterIds beim Reimport zu
   // erhalten — die CSV trägt diese Zuordnung nur informativ (Spalte "Ausschlussfilter"), sonst würde
   // ein reiner LW/CHF-Reimport bereits gesetzte Filter-Aktivierungen stillschweigend löschen.
+  const ratenSchluessel = (gewerkKey: string, kuerzel: string) => JSON.stringify([gewerkKey, kuerzel.trim()]);
   const bestehendeRaten = new Map<string, Rate>();
-  for (const g of bestehende.gewerke) for (const r of g.raten) bestehendeRaten.set(`${g.key} ${r.kuerzel}`, r);
+  for (const g of bestehende.gewerke) for (const r of g.raten) bestehendeRaten.set(ratenSchluessel(g.key, r.kuerzel), r);
 
   const gewerkeMap = new Map<string, Gewerk>();
   const keyNachLabel = new Map(bestehende.gewerke.map(g => [g.label.trim().toLowerCase(), g.key]));
@@ -276,7 +287,7 @@ export function parseStammdatenCsv(text: string, bestehende: Stammdaten): Stammd
     }
     const kuerzel = (z[iKuerzel] ?? "").trim();
     if (!kuerzel) continue;
-    const bisher = bestehendeRaten.get(`${key} ${kuerzel}`);
+    const bisher = bestehendeRaten.get(ratenSchluessel(key, kuerzel));
     const text = (i: number) => (i !== -1 ? (z[i] ?? "").trim() : undefined);
     gewerk.raten.push({
       kuerzel,
@@ -292,6 +303,8 @@ export function parseStammdatenCsv(text: string, bestehende: Stammdaten): Stammd
       unternehmer: (text(iUnternehmer) ?? bisher?.unternehmer) || undefined,
       schritt: (text(iSchritt) ?? bisher?.schritt) || undefined,
       kranzeitProzent: iKranzeit !== -1 ? (parseNum(z[iKranzeit] ?? "") ?? undefined) : bisher?.kranzeitProzent,
+      npk: nummerAusCsv(text(iNpk) ?? bisher?.npk ?? "") || undefined,
+      ebkp: nummerAusCsv(text(iEbkp) ?? bisher?.ebkp ?? "") || undefined,
     });
   }
   if (gewerkeMap.size === 0) throw new Error("Keine gültigen Zeilen in der CSV-Datei gefunden");
@@ -528,6 +541,27 @@ export function alleKuerzel(stammdaten: Stammdaten): string[] {
 /** Gewerke, die für ein Bauteil-Kürzel eine Rate führen — steuert, welche Mengen-Inputs angezeigt werden. */
 export function gewerkeFuerKuerzel(stammdaten: Stammdaten, kuerzel: string): Gewerk[] {
   return stammdaten.gewerke.filter(g => g.raten.some(r => r.kuerzel === kuerzel));
+}
+
+/** eBKP einer Rate setzen. Die Nummer gehört zum Bauteil, darum übernehmen sie auch die anderen Kategorien mit demselben Kürzel,
+ *  sofern dort noch keine steht. */
+export function ebkpSetzen(s: Stammdaten, gewerkIdx: number, rateIdx: number, ebkp: string | undefined): Stammdaten {
+  const kuerzel = s.gewerke[gewerkIdx].raten[rateIdx].kuerzel.trim();
+  return { ...s, gewerke: s.gewerke.map((g, gi) => ({ ...g, raten: g.raten.map((r, ri) =>
+    (gi === gewerkIdx && ri === rateIdx) || (ebkp && kuerzel && gi !== gewerkIdx && r.kuerzel.trim() === kuerzel && !r.ebkp) ? { ...r, ebkp } : r) })) };
+}
+
+/** NPK und eBKP je Kürzel als Text für den IFC-Export: NPK mit Kategorie («Schalung: …; Beton: …»), eBKP ohne, wenn überall gleich. */
+export function nummernJeKuerzel(s: Stammdaten): Map<string, { npk?: string; ebkp?: string }> {
+  const ergebnis = new Map<string, { npk?: string; ebkp?: string }>();
+  for (const kuerzel of alleKuerzel(s)) {
+    const raten = gewerkeFuerKuerzel(s, kuerzel).map(g => ({ label: g.label || g.key, rate: rateFuerKuerzel(g, kuerzel)! }));
+    const text = (feld: "npk" | "ebkp") => raten.filter(r => r.rate[feld]).map(r => `${r.label}: ${r.rate[feld]}`).join("; ") || undefined;
+    const ebkp = [...new Set(raten.map(r => r.rate.ebkp).filter(Boolean))];
+    const npk = text("npk"), e = ebkp.length === 1 ? ebkp[0] : text("ebkp");
+    if (npk || e) ergebnis.set(kuerzel, { npk, ebkp: e });
+  }
+  return ergebnis;
 }
 
 /** Bezeichnung zu einem Bauteil-Kürzel (aus der ersten passenden Rate über alle Gewerke) — für die
