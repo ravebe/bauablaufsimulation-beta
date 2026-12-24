@@ -1,0 +1,17 @@
+/* Projekt-App (ProjektApp.tsx): Kopfzeile, Liste links, 3D-Viewer rechts, Gantt darunter */
+body:has(.projekt-app) { margin: 0; }
+.projekt-app { height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #fff; font-family: var(--tc-font); font-size: 13px; color: var(--tc-text); }
+.projekt-leiste { display: flex; align-items: center; gap: 8px; padding-right: 12px; min-height: 52px; border-bottom: 1px solid var(--tc-border); flex-shrink: 0; }
+.projekt-kopf { flex: 1; min-width: 0; }
+.projekt-kopf .tc-header-org { border-bottom: 0; }
+.projekt-schalter { font-size: 12px; padding: 4px 12px; font-weight: 600; flex-shrink: 0; }
+.projekt-schalter.an { color: var(--tc-blue); border-color: var(--tc-blue); background: var(--tc-blue-light); }
+.projekt-inhalt { flex: 1; min-height: 0; display: flex; }
+.projekt-liste { flex-shrink: 0; min-height: 0; overflow: hidden auto; padding: 0 8px; box-sizing: border-box; }
+.projekt-rechts { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.projekt-rechts iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #ededed; }
+.projekt-griff { flex-shrink: 0; background: var(--tc-border-light); touch-action: none; }
+.projekt-griff:hover, .projekt-griff:active { background: var(--tc-blue); }
+.projekt-griff.spalte { width: 6px; cursor: col-resize; }
+.projekt-griff.zeile { height: 6px; cursor: row-resize; }
+.projekt-start { padding: 16px; margin: 0; }

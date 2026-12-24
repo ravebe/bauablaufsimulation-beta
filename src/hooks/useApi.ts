@@ -85,7 +85,15 @@ interface UseApiReturn {
   projectId: string | null;
 }
 
-export function useApi(): UseApiReturn {
+/** Fertige Verbindung der Projekt-App (src/projekt): Viewer im eigenen iframe, Ereignisse kommen über einen gemeinsamen Handler */
+export interface FertigeVerbindung {
+  api: ApiInstance;
+  /** Ereignisse der Workspace API mithören; Rückgabe = abmelden */
+  abonniere: (handler: (event: string, args: unknown) => void) => () => void;
+}
+
+/** @param verbindung nur in der Projekt-App; ohne sie verbindet sich die App mit dem Viewer, in dem sie als Seitenpanel läuft */
+export function useApi(verbindung?: FertigeVerbindung): UseApiReturn {
   const [api, setApi] = useState<ApiInstance | null>(null);
   const [ready, setReady] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -97,20 +105,25 @@ export function useApi(): UseApiReturn {
 
   useEffect(() => {
     let apiInst: ApiInstance | null = null;
+    let abmelden: (() => void) | null = null;
+    let beendet = false;
 
     async function init() {
       try {
-        let wapi = (window as any).TrimbleConnectWorkspace;
-        if (!wapi) {
-          await new Promise(r => setTimeout(r, 1500));
-          wapi = (window as any).TrimbleConnectWorkspace;
-        }
-        if (!wapi) {
-          setFehler("TC Workspace API nicht gefunden");
-          return;
-        }
+        if (verbindung) apiInst = verbindung.api;
+        else {
+          let wapi = (window as any).TrimbleConnectWorkspace;
+          if (!wapi) {
+            await new Promise(r => setTimeout(r, 1500));
+            wapi = (window as any).TrimbleConnectWorkspace;
+          }
+          if (!wapi) {
+            setFehler("TC Workspace API nicht gefunden");
+            return;
+          }
 
-        apiInst = (await wapi.connect(window.parent, tcEventHandler)) as ApiInstance;
+          apiInst = (await wapi.connect(window.parent, tcEventHandler)) as ApiInstance;
+        }
         setApi(apiInst);
 
         // Projekt-ID laden — darf "ready" niemals blockieren, falls getProject()
@@ -159,7 +172,7 @@ export function useApi(): UseApiReturn {
         };
         ladeModelle();
 
-        try {
+        if (!verbindung) try {
           (apiInst.viewer as any).onModelStateChanged?.addListener((event: any) => {
             const data = event?.data;
             if (data?.state === 'loaded' && (data?.id || data?.modelId)) {
@@ -189,6 +202,14 @@ export function useApi(): UseApiReturn {
             }
             setSelektion(ids);
           };
+          if (verbindung) {
+            if (beendet) return;
+            abmelden = verbindung.abonniere((event, args) => {
+              if (event === "viewer.onSelectionChanged") cb(args as TcSelectionEvent);
+              else if (event === "viewer.onModelStateChanged") ladeModelle();
+            });
+            return;
+          }
           selCbRef.current = cb;
           apiInst.viewer.onSelectionChanged.addListener(cb);
         } catch (e) { console.error("[useApi] onSelectionChanged-Listener fehlgeschlagen:", e); }
@@ -202,13 +223,15 @@ export function useApi(): UseApiReturn {
     init();
 
     return () => {
+      beendet = true;
+      abmelden?.();
       if (apiInst && selCbRef.current) {
         try {
           apiInst.viewer.onSelectionChanged.removeListener(selCbRef.current);
         } catch { /* ignore */ }
       }
     };
-  }, []);
+  }, [verbindung]);
 
   return { api, ready, fehler, selektion, aktivesModellId, geladeneModelle, projectId };
 }
