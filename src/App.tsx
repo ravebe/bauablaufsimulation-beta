@@ -18,6 +18,7 @@ import TabAvor from "./components/TabAvor";
 import TabKosten from "./components/TabKosten";
 import TabBasisplan from "./components/TabBasisplan";
 import TabBaufortschritt from "./components/TabBaufortschritt";
+import TabSollIst from "./components/TabSollIst";
 import ZugriffskontrollManager from "./components/ZugriffskontrollManager";
 import KalenderManager from "./components/KalenderManager";
 import IfcExportDialog from "./components/IfcExportDialog";
@@ -30,13 +31,13 @@ import { setzeArbeitszeit } from "./components/zeitHelpers";
 import { effektiveArbeitszeit } from "./components/stammdatenHelpers";
 import "./App.css";
 
-export type Tab = "projekte" | "bauteile" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "basisplan" | "baufortschritt";
+export type Tab = "projekte" | "bauteile" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "basisplan" | "baufortschritt" | "sollist";
 export type TabGruppe = "haupt" | "erweitert" | "sollist";
 /** Seiten der Tab-Leiste von links nach rechts — die Pfeile am Rand blättern um eine Seite */
 const TAB_SEITEN: { gruppe: TabGruppe; tabs: Tab[]; titel: string }[] = [
   { gruppe: "haupt", tabs: ["projekte", "bauteile", "abspielen"], titel: "Projekte / Bauteile / Abspielen anzeigen" },
   { gruppe: "erweitert", tabs: ["ressourcen", "kalkulation", "avor", "kosten"], titel: "Ressourcen / Kalkulation / AVOR / Kosten anzeigen" },
-  { gruppe: "sollist", tabs: ["basisplan", "baufortschritt"], titel: "Basisplan / Baufortschritt anzeigen" },
+  { gruppe: "sollist", tabs: ["basisplan", "baufortschritt", "sollist"], titel: "Basisplan / Baufortschritt / Soll-Ist anzeigen" },
 ];
 
 
@@ -425,6 +426,15 @@ export default function App() {
             </svg>
             <span>Baufortschritt</span>
           </button>
+          <button
+            className={`tc-tab ${aktTab === "sollist" ? "active" : ""}`}
+            onClick={() => setAktTab("sollist")}
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" width="16" height="16">
+              <path d="M2 13.5h12M3 11l4-4 3 2 4-6"/>
+            </svg>
+            <span>Soll-Ist</span>
+          </button>
         </>)}
         {tabToggleButton(1)}
       </div>
@@ -516,6 +526,11 @@ export default function App() {
         <div className="tc-tab-pane" style={{ display: aktTab === "baufortschritt" ? "block" : "none" }}>
           {geoeffnet("baufortschritt") && <FehlerGrenze bereich="Tab Baufortschritt">
             <TabBaufortschritt key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} api={api} modellStand={modellStand} sichtbar={aktTab === "baufortschritt"} />
+          </FehlerGrenze>}
+        </div>
+        <div className="tc-tab-pane" style={{ display: aktTab === "sollist" ? "block" : "none" }}>
+          {geoeffnet("sollist") && <FehlerGrenze bereich="Tab Soll-Ist">
+            <TabSollIst key={aktiveSim?.id} sim={aktiveSim} api={api} sichtbar={aktTab === "sollist"} onZuBaufortschritt={() => setAktTab("baufortschritt")} />
           </FehlerGrenze>}
         </div>
       </div>
