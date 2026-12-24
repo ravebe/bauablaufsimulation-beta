@@ -16,6 +16,7 @@ export type HostApi = ApiInstance & {
   ui: { setMenu: (menu: { title: string; icon?: string; command?: string }) => Promise<unknown> };
 };
 export type ViewerApi = Pick<ApiInstance, "viewer"> & {
+  ui: { setUI: (element: { name: "SidePanel"; state: "collapsed" | "expanded" }) => Promise<void> };
   embed: {
     setTokens: (t: { accessToken: string }) => Promise<boolean>;
     init3DViewer: (c: { projectId: string; modelId?: string }) => Promise<boolean>;
