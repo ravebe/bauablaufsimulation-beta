@@ -153,6 +153,18 @@ const THEMEN: Thema[] = [
       "«Auslastung optimieren» kennt den Baufortschritt noch nicht und kann auch fertige oder begonnene Tasks verschieben. Die App warnt vorher. Dasselbe gilt für «Automatisch nachführen», dort ohne Warnung.",
     ],
   },
+  {
+    key: "sollist", gruppe: "sollist", label: "Soll-Ist",
+    zusammenfassung: "Zeigt, ob ihr im Plan seid, wann der Bau voraussichtlich endet und bei welchen Tasks die Zeit verloren ging.",
+    punkte: [
+      "Grundlage sind die Fertigmeldungen aus dem Tab Baufortschritt. Verglichen wird mit dem Basisplan, ohne Basisplan (oder für neue Tasks) mit dem aktuellen Terminplan.",
+      "Bauende: Offene Tasks beginnen frühestens am nächsten Arbeitstag nach «Stand am», nach ihren Vorgängern und nicht vor ihrem geplanten Start; ihre Dauer bleibt. Begonnene Tasks brauchen noch so viel Zeit, wie Bauteile offen sind. Es ist nur eine Anzeige, der Terminplan bleibt unverändert.",
+      "«Hier ging Zeit verloren» zeigt nur Tasks, in denen die Verspätung entstanden ist. «Alle Tasks» zeigt auch jene, die nur wegen eines Vorgängers später enden.",
+      "Ein Task, der fertig ist, aber nicht gemeldet wurde, zählt als überfällig und verschiebt das Bauende. Dann im Tab Baufortschritt nachtragen.",
+      "Ertrag Ist = Ertrag des Tasks × Anteil fertiger Bauteile, nach Anzahl und nicht nach Menge. Das Soll stammt aus dem Basisplan mit den damaligen Preisen. Eine Marge gibt es hier nicht, weil die geleisteten Stunden nicht erfasst werden.",
+      "Einen Task antippen markiert seine Bauteile im 3D, nochmals antippen hebt die Markierung auf.",
+    ],
+  },
 ];
 
 const GRUPPEN_LABEL: Record<TabGruppe, string> = { haupt: "Hauptbereich", erweitert: "Erweitert (Auswertung)", sollist: "Soll-Ist" };
