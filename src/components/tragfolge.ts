@@ -17,31 +17,38 @@ const MIN_HOEHE = 1.5;
 /** So weit darf ein tragendes Bauteil unter der Decke enden (Meter), z.B. Fuge oder Auflager */
 const FUGE = 0.3;
 
-export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number }
+/** Liegt ein Bauteil im Grundriss mehrerer Decken, gilt die nächste nur, wenn es deutlich näher bei ihrer Mitte liegt als bei der zweiten */
+const DEUTLICH = 0.75;
+
+export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number; paare: { decke: string; traeger: string }[] }
 
 /** Bauteile, die eine Decke mitträgt, stehen in ihrem Grundriss und enden an ihr. Bei schräg liegenden Gebäuden überlappen sich die Quader
- *  der Decken; dann wartet jede davon, denn sicher ist nur: Die Stütze steht, bevor die Decke über ihr fertig ist. */
-export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE): Map<string, Set<string>> {
+ *  der Decken; dann zählt die, bei deren Mitte das Bauteil deutlich am nächsten liegt. Ist es nicht deutlich, reicht es, wenn eine der
+ *  möglichen Decken schon wartet (gesichert) — sonst wird die nächste genommen. So wartet keine Decke auf die Stützen der Nachbaretappe. */
+export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE,
+  gesichert: (decke: string, traeger: string) => boolean = () => false, ohne: Set<string> = new Set()): Map<string, Set<string>> {
   const platten = new Set(plattenKuerzel(tasks, stammdaten, b)), erg = new Map<string, Set<string>>();
   if (!platten.size) return erg;
   const bezeichnung = new Map(stammdaten.gewerke.flatMap(g => g.raten.map(r => [r.kuerzel, r.bezeichnung] as const)));
   const echte = tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i) && !bleibtStehen(t) && t.objektGuids.length > 0);
   const istPlatte = (t: Task) => !!t.bauteilKuerzel && platten.has(t.bauteilKuerzel);
-  const traeger: { id: string; x: number; y: number; unten: number; oben: number }[] = [];
+  const decken = echte.filter(istPlatte).flatMap(t => t.objektGuids.flatMap(g => { const r = boxen.get(g); return r ? [{ id: t.id, r }] : []; }));
   for (const t of echte) {
-    if (istPlatte(t) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
+    if (istPlatte(t) || ohne.has(t.id) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
     for (const g of t.objektGuids) {
-      const r = boxen.get(g);
-      if (r && r.z2 - r.z1 >= MIN_HOEHE) traeger.push({ id: t.id, x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2, unten: r.z1, oben: r.z2 });
-    }
-  }
-  for (const t of echte) if (istPlatte(t)) for (const g of t.objektGuids) {
-    const r = boxen.get(g);
-    if (!r) continue;
-    for (const s of traeger) {
-      if (s.oben < r.z1 - FUGE || s.oben > r.z2 + 0.05 || s.unten > r.z1 - MIN_HOEHE / 2 || s.x < r.x1 || s.x > r.x2 || s.y < r.y1 || s.y > r.y2) continue;
-      const m = erg.get(t.id);
-      if (m) m.add(s.id); else erg.set(t.id, new Set([s.id]));
+      const s = boxen.get(g);
+      if (!s || s.z2 - s.z1 < MIN_HOEHE) continue;
+      const x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2;
+      const nah = new Map<string, number>(); // Decke → Abstand von ihrer Mitte (0) bis zum Rand ihres Grundrisses (1)
+      for (const { id, r } of decken) {
+        if (s.z2 < r.z1 - FUGE || s.z2 > r.z2 + 0.05 || s.z1 > r.z1 - MIN_HOEHE / 2 || x < r.x1 || x > r.x2 || y < r.y1 || y > r.y2) continue;
+        const d = Math.hypot((2 * x - r.x1 - r.x2) / (r.x2 - r.x1 || 1), (2 * y - r.y1 - r.y2) / (r.y2 - r.y1 || 1));
+        nah.set(id, Math.min(d, nah.get(id) ?? Infinity));
+      }
+      const [erste, zweite] = [...nah].sort((a, b) => a[1] - b[1]);
+      if (!erste || (zweite && erste[1] > DEUTLICH * zweite[1] && [...nah.keys()].some(id => gesichert(id, t.id)))) continue;
+      const m = erg.get(erste[0]);
+      if (m) m.add(t.id); else erg.set(erste[0], new Set([t.id]));
     }
   }
   return erg;
@@ -49,9 +56,8 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
 
 /** Fehlende Vorgänger «Stütze/Wand → Decke darüber» ergänzen (Task.autoVorgaenger). Schon über andere Vorgänger gesicherte und solche, die
  *  einen Zirkelbezug ergäben (z.B. Kranaussparung), fallen weg. Vorgänger des letzten Optimierens zählen nicht, sie werden neu bestimmt.
- *  Ändert sich nichts, kommt dasselbe tasks-Array zurück. */
-export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE): Tragfolge {
-  const traegt = tragendeTasks(tasks, stammdaten, boxen, b);
+ *  ohne: Tasks, auf die keine Decke warten soll (Nachzügler, siehe ablaufRegeln.ts). Ändert sich nichts, kommt dasselbe tasks-Array zurück. */
+export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE, ohne: Set<string> = new Set()): Tragfolge {
   const vorher = new Map(tasks.map(t => { const opt = new Set(t.optimierung?.vorgaenger ?? []); return [t.id, vorgaengerListe(t).filter(v => !opt.has(v.id)).map(v => v.id)]; }));
   /** alle Tasks, die vor id fertig sein müssen */
   const davor = (id: string): Set<string> => {
@@ -59,6 +65,12 @@ export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen:
     while (stapel.length) for (const v of vorher.get(stapel.pop()!) ?? []) if (!erg.has(v)) { erg.add(v); stapel.push(v); }
     return erg;
   };
+  const merk = new Map<string, Set<string>>();
+  const traegt = tragendeTasks(tasks, stammdaten, boxen, b, (decke, s) => {
+    let m = merk.get(decke);
+    if (!m) merk.set(decke, m = davor(decke));
+    return m.has(s);
+  }, ohne);
   const neu = new Map<string, string[]>();
   for (const [decke, traeger] of traegt) {
     let gesichert = davor(decke);
@@ -69,12 +81,30 @@ export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen:
       gesichert = davor(decke);
     }
   }
-  if (!neu.size) return { tasks, decken: 0, verknuepfungen: 0 };
-  return { decken: neu.size, verknuepfungen: [...neu.values()].reduce((n, l) => n + l.length, 0), tasks: tasks.map(t => {
+  if (!neu.size) return { tasks, decken: 0, verknuepfungen: 0, paare: [] };
+  const paare = [...neu].flatMap(([decke, l]) => l.map(traeger => ({ decke, traeger })));
+  return { decken: neu.size, verknuepfungen: paare.length, paare, tasks: tasks.map(t => {
     const dazu = neu.get(t.id);
     if (!dazu) return t;
     const optimierung = t.optimierung?.vorgaenger ? { ...t.optimierung, vorgaenger: t.optimierung.vorgaenger.filter(id => !dazu.includes(id)) } : t.optimierung;
     const da = vorgaengerListe(t).filter(v => !dazu.includes(v.id));
     return { ...mitVorgaengern(t, [...dazu.map(id => ({ id, lagDays: 0 })), ...da]), autoVorgaenger: [...(t.autoVorgaenger ?? []), ...dazu], ...(optimierung ? { optimierung } : {}) };
   }) };
+}
+
+/** Welche neuen Verknüpfungen am meisten bremsen: so viele Kalendertage endet das tragende Bauteil später als alle anderen Vorgänger der
+ *  Decke. Grösste zuerst, höchstens eine je Decke; tasks = Termine nach dem Optimieren. */
+export function tragfolgeBremsen(paare: Tragfolge["paare"], tasks: Task[]): { decke: Task; traeger: Task; tage: number }[] {
+  const je = new Map(tasks.map(t => [t.id, t])), neu = new Set(paare.map(p => `${p.decke} ${p.traeger}`)), erg = new Map<string, { decke: Task; traeger: Task; tage: number }>();
+  for (const p of paare) {
+    const decke = je.get(p.decke), traeger = je.get(p.traeger);
+    if (!decke || !traeger) continue;
+    // Vorgänger, die das Optimieren wegen freier Leute gesetzt hat, sind Folge des Wartens, nicht seine Ursache
+    const opt = new Set(decke.optimierung?.vorgaenger ?? []);
+    const sonst = vorgaengerListe(decke).filter(v => !opt.has(v.id) && !neu.has(`${p.decke} ${v.id}`)).map(v => je.get(v.id)?.end.slice(0, 10) ?? "").sort().at(-1);
+    if (!sonst) continue;
+    const tage = Math.round((Date.parse(traeger.end.slice(0, 10)) - Date.parse(sonst)) / 86_400_000);
+    if (tage > 0 && tage > (erg.get(p.decke)?.tage ?? 0)) erg.set(p.decke, { decke, traeger, tage });
+  }
+  return [...erg.values()].sort((a, b) => b.tage - a.tage);
 }
