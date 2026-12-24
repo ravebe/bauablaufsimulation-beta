@@ -201,7 +201,12 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
             return (
               <div key={r.kuerzel} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 0", borderBottom: "1px solid var(--tc-border-light)", color: leer ? "#aaa" : undefined }}>
                 <span style={{ width: 110, flexShrink: 0, fontWeight: 600 }}>{r.kuerzel}</span>
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.bezeichnung}</span>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: r.npk || r.ebkp ? 1.3 : undefined }}>
+                  {r.bezeichnung}
+                  {(r.npk || r.ebkp) && <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", fontSize: 10, lineHeight: 1.3, color: "var(--tc-text-3)" }}>
+                    {[r.npk && `NPK ${r.npk}`, r.ebkp && `eBKP ${r.ebkp}`].filter(Boolean).join(" · ")}
+                  </span>}
+                </span>
                 <span style={spalte(100)}>{fmtChf(e)}</span>
                 <span style={spalte(100)}>{fmtChf(l)}</span>
                 <span style={{ ...spalte(100), color: leer ? undefined : margeFarbe(e - l) }}>{fmtChf(e - l)}</span>

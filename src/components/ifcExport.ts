@@ -140,6 +140,8 @@ export interface IfcExportEingabe {
   /** taskId → IFC-GlobalIds der Bauteile dieses Modells */
   bauteilGuidsJeTask: Map<string, string[]>;
   jetzt?: Date;
+  /** Kürzel → NPK/eBKP, siehe nummernJeKuerzel() */
+  nummern?: Map<string, { npk?: string; ebkp?: string }>;
   /** Zusatzinfos für das Pset "Bauablauf_4D" */
   meta?: { erstelltAm?: string; geaendertAm?: string; geaendertVon?: string; exportiertVon?: string; modellVersion?: string };
 }
@@ -489,6 +491,10 @@ export function erzeuge4dIfc(e: IfcExportEingabe): IfcExportErgebnis {
     if (warte) props.push(prop("Wartetage", `IFCLABEL(${label(warte)})`));
     const kuerzel = vereint(ts.map(t => t.bauteilKuerzel ?? ""));
     if (kuerzel) props.push(prop("Kuerzel", `IFCIDENTIFIER(${label(kuerzel)})`));
+    for (const [name, feld] of [["NPK", "npk"], ["eBKP", "ebkp"]] as const) {
+      const nummer = vereint(ts.map(t => (t.bauteilKuerzel && e.nummern?.get(t.bauteilKuerzel)?.[feld]) || ""));
+      if (nummer) props.push(prop(name, `IFCLABEL(${label(nummer)})`));
+    }
     if (phase) props.push(prop("Bauphase", `IFCLABEL(${label(phase)})`));
     const kran = vereint(ts.flatMap(t => (t.kraene ?? []).map(k => kranName.get(k) ?? "")));
     if (kran) props.push(prop("Kran", `IFCLABEL(${label(kran)})`));

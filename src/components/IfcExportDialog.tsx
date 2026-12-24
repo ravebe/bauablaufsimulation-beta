@@ -14,6 +14,7 @@ import type { ApiInstance } from "../hooks/useApi";
 import { batchConvertToObjectIds } from "../hooks/useApi";
 import { ladeTcDatei, ladeTcVersionHoch, tcDateiInfo } from "../hooks/tcDateien";
 import { erzeuge4dIfc } from "./ifcExport";
+import { nummernJeKuerzel } from "./stammdatenHelpers";
 import type { IfcExportErgebnis } from "./ifcExport";
 import Hinweis from "./Hinweis";
 
@@ -95,6 +96,7 @@ export default function IfcExportDialog({ sim, updateSim, api, geladeneModelle, 
     const erg = erzeuge4dIfc({
       ifcText: text, simId: aktuell.id, simName: aktuell.name, modellId: mid,
       tasks: aktuell.tasks, kalender: aktuell.kalender, kraene: aktuell.kraene, bauteilGuidsJeTask,
+      nummern: aktuell.stammdaten && nummernJeKuerzel(aktuell.stammdaten),
       meta: { erstelltAm: aktuell.erstelltAm, geaendertAm: aktuell.geaendertAm, geaendertVon: aktuell.geaendertVon, exportiertVon: benutzer, modellVersion: basis },
     });
     const blob = new Blob([bytes.slice(0, erg.einfuegePos), new TextEncoder().encode(erg.einfuegeText), bytes.slice(erg.ersetzeBis)],

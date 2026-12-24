@@ -148,4 +148,20 @@ describe("ifcExport", () => {
     expect(erg.ersetzt).toBe(false);
     expect(fuegeIfcEin(fremd, erg)).toContain("'Fremd'");
   });
+
+  it("NPK und eBKP im Pset Bauablauf_4D, erneuter Export ersetzt die alten Nummern (IFC4 und IFC2X3)", () => {
+    for (const schema of ["IFC4", "IFC2X3"]) {
+      const mitKuerzel = tasks.map(t => t.id === "b" ? { ...t, bauteilKuerzel: "WB" } : t);
+      const export4d = (ifcText: string, npk?: string) => fuegeIfcEin(ifcText, erzeuge4dIfc({ ...eingabe(schema), tasks: mitKuerzel, ifcText,
+        nummern: npk ? new Map([["WB", { npk, ebkp: "C02.01" }]]) : undefined }));
+      const a = export4d(ifc(schema), "Schalung: 1");
+      expect(a).toContain("IFCPROPERTYSINGLEVALUE('NPK',$,IFCLABEL('Schalung: 1'),$)");
+      expect(a.match(/'eBKP',\$,IFCLABEL\('C02.01'\)/g)).toHaveLength(1);
+      const b = export4d(a, "Schalung: 2");
+      expect(b).toContain("'Schalung: 2'");
+      expect(b).not.toContain("'Schalung: 1'");
+      expect(export4d(b)).not.toMatch(/'NPK'|'eBKP'/);
+      expect(export4d(b)).toBe(export4d(ifc(schema)));
+    }
+  });
 });
