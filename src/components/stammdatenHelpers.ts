@@ -255,8 +255,9 @@ export function parseStammdatenCsv(text: string, bestehende: Stammdaten): Stammd
   // Bestehende Rate je (Gewerk-Key, Kürzel) nachschlagen, um ausschlussFilterIds beim Reimport zu
   // erhalten — die CSV trägt diese Zuordnung nur informativ (Spalte "Ausschlussfilter"), sonst würde
   // ein reiner LW/CHF-Reimport bereits gesetzte Filter-Aktivierungen stillschweigend löschen.
+  const ratenSchluessel = (gewerkKey: string, kuerzel: string) => JSON.stringify([gewerkKey, kuerzel.trim()]);
   const bestehendeRaten = new Map<string, Rate>();
-  for (const g of bestehende.gewerke) for (const r of g.raten) bestehendeRaten.set(`${g.key} ${r.kuerzel}`, r);
+  for (const g of bestehende.gewerke) for (const r of g.raten) bestehendeRaten.set(ratenSchluessel(g.key, r.kuerzel), r);
 
   const gewerkeMap = new Map<string, Gewerk>();
   const keyNachLabel = new Map(bestehende.gewerke.map(g => [g.label.trim().toLowerCase(), g.key]));
@@ -276,7 +277,7 @@ export function parseStammdatenCsv(text: string, bestehende: Stammdaten): Stammd
     }
     const kuerzel = (z[iKuerzel] ?? "").trim();
     if (!kuerzel) continue;
-    const bisher = bestehendeRaten.get(`${key} ${kuerzel}`);
+    const bisher = bestehendeRaten.get(ratenSchluessel(key, kuerzel));
     const text = (i: number) => (i !== -1 ? (z[i] ?? "").trim() : undefined);
     gewerk.raten.push({
       kuerzel,

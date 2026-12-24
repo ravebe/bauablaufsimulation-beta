@@ -23,3 +23,20 @@ describe("Ressourcen-CSV: Kranpflichtig je Leistungsposition", () => {
     expect(g.raten.map(r => [r.kuerzel, istRateKranpflichtig(r, g), r.kranzeitProzent])).toEqual([["BPL", true, 5], ["UZ", false, undefined]]);
   });
 });
+
+describe("Ressourcen-CSV: was nicht in der Datei steht, bleibt erhalten", () => {
+  const sd: Stammdaten = { ...LEERE_STAMMDATEN, gewerke: [
+    { key: "sch", label: "Schalung", einheit: "m²", raten: [
+      { ...rate("WB", true, 30), unternehmer: "Muster AG", schritt: "1/3", ausschlussFilterIds: ["f1"] },
+    ] },
+  ] };
+
+  it("Zuordnung der Ausschlussfilter", () => {
+    expect(parseStammdatenCsv(stammdatenAlsCsv(sd, []), sd).gewerke[0].raten[0].ausschlussFilterIds).toEqual(["f1"]);
+  });
+
+  it("ältere Datei ohne Unternehmer, Schritt und Kranzeit", () => {
+    const alt = stammdatenAlsCsv(sd, []).split("\r\n").map(z => z.split(";").slice(0, 12).join(";")).join("\r\n");
+    expect(parseStammdatenCsv(alt, sd).gewerke[0].raten[0]).toMatchObject({ unternehmer: "Muster AG", schritt: "1/3", kranzeitProzent: 30 });
+  });
+});
