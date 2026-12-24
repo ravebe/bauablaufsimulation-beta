@@ -18,7 +18,7 @@ import type { KranVariante } from "./kranVorschlag";
 import { optimiereImHintergrund } from "./optimierLauf";
 import { ladeBoxen } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
-import { tragfolgeErgaenzen } from "./tragfolge";
+import { tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
 import type { Tragfolge } from "./tragfolge";
 import { begriffeVon } from "./begriffe";
 import { terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
@@ -39,7 +39,7 @@ import { useSelektionFokus } from "./listenScroll";
 import Schwebend from "./Schwebend";
 import Hinweis from "./Hinweis";
 import { autoVorgaengerSetzen } from "./autoVorgaenger";
-import { regelWirkt, ohneVerbindungDarunter } from "./ablaufRegeln";
+import { regelWirkt, ohneVerbindungDarunter, nachzuegler } from "./ablaufRegeln";
 import type { AutoVorgaengerModus } from "./autoVorgaenger";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
@@ -109,12 +109,12 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // modus "dauern" = nur berechnete Dauer übernehmen (früher eigener Menüpunkt "Berechnete Dauer übernehmen"): Reihenfolge und
   // Vorgänger bleiben, keine Personalplanung — siehe berechneZeitplanUebernahme
   const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[];
-    /** Simulation, mit der gerechnet wurde: samt Vorgängern aus der Tragfolge (null = Lage der Bauteile nicht lesbar) */ basis?: SimProjekt; tragfolge?: Tragfolge | null;
+    /** Simulation, mit der gerechnet wurde: samt Vorgängern aus der Tragfolge (null = Lage der Bauteile nicht lesbar) */ basis?: SimProjekt; tragfolge?: Tragfolge | null; /** Option «Stützen und Wände vor der Decke» */ tragen?: boolean;
     /** gewählte Variante aus «Kräne vorschlagen» — wird mit den Terminen übernommen */ variante?: KranVariante } | null>(null);
   // Hinweis vor dem Optimieren, wenn schon Fertigmeldungen da sind (Tab Baufortschritt)
   const [istWarnung, setIstWarnung] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; bauteile: number; tasks: number } | null>(null);
   // Vorschau wird im Hintergrund gerechnet (optimierLauf.ts): die gewählten Einstellungen; das bisherige Ergebnis bleibt bis dahin stehen
-  const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean } | null>(null);
+  const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; tragen: boolean } | null>(null);
   const vorschauAbbruch = useRef<AbortController | null>(null);
   useEffect(() => () => vorschauAbbruch.current?.abort(), []);
   // Lage der Bauteile und Tragfolge (tragfolge.ts) bleiben gemerkt, solange Modell bzw. Simulation gleich sind — die Vorschau rechnet oft neu
@@ -354,7 +354,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // luecken: Tasks ohne Vorgänger dürfen früher beginnen, wenn Personal unter dem Kran sonst untätig wäre (nur mit Kranpersonal)
   // gruppen: Reihenfolge «Nach Gruppen» (gruppenReihenfolge.ts) — aus Tab Ressourcen → Bauablauf, mit dem aktuellen Gantt abgeglichen
   // abBeginn: Tasks ohne Vorgänger ab Projektbeginn statt frühestens am bisherigen Start (Standard ein; fehlt = wie bisher im Dialog)
-  async function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean) {
+  async function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean, tragen = vorschauRechnet?.tragen ?? auslastungVorschau?.tragen ?? true) {
     if (!aktiveSim || !zeitplanStatus?.bereit) { setZeitplanHinweisOffen(o => !o); return; }
     kranSucheVerwerfen();
     vorschauAbbruch.current?.abort();
@@ -364,21 +364,21 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     abBeginn ??= vorschauRechnet?.abBeginn ?? auslastungVorschau?.abBeginn ?? aktiveSim.autoNachfuehren?.abBeginn !== false;
     const aktuell: Zeiteinheit = aktiveSim.zeiteinheit ?? "tage";
     if (modus === "dauern") {
-      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, ergebnisse: [{ einheit: aktuell,
+      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, tragen, ergebnisse: [{ einheit: aktuell,
         tasks: berechneZeitplanUebernahme(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, aktiveSim.zeiteinheit) }] });
       return;
     }
     const einheiten = [aktuell, ...(["halbtage", "stunden"] as const).filter(e => feinerAls(e, aktuell))];
     const abbruch = vorschauAbbruch.current = new AbortController();
-    setVorschauRechnet({ reihenfolge, luecken, abBeginn });
+    setVorschauRechnet({ reihenfolge, luecken, abBeginn, tragen });
     try {
-      const { basis, tragfolge } = await mitTragfolge(aktiveSim);
+      const { basis, tragfolge } = tragen ? await mitTragfolge(aktiveSim) : { basis: aktiveSim, tragfolge: undefined };
       if (abbruch.signal.aborted) return;
       const laeufe = await Promise.all(einheiten.map(einheit => optimiereImHintergrund({ tasks: basis.tasks, stammdaten: aktiveSim.stammdaten ?? LEERE_STAMMDATEN,
         kalender: aktiveSim.kalender ?? LEERER_KALENDER, einheit, simEinheit: aktiveSim.zeiteinheit, kraene: aktiveSim.kraene ?? [], reihenfolge, luecken,
         optionen: { gruppen, abBeginn, baubeginn: aktiveSim.baubeginn, unternehmer: aktiveSim.unternehmerPersonal, kranfundament: begriffeVon(aktiveSim).kranfundament } }, abbruch.signal)));
       if (abbruch.signal.aborted) return;
-      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, basis, tragfolge, ergebnisse: einheiten.map((einheit, i) => ({ einheit, tasks: laeufe[i]!.tasks })),
+      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, basis, tragfolge, tragen, ergebnisse: einheiten.map((einheit, i) => ({ einheit, tasks: laeufe[i]!.tasks })),
         gelockert: laeufe[0]!.gelockert, // nur für die aktuelle Zeiteinheit gemeldet (die feineren gleich)
         abgebrochen: laeufe.some(l => l!.abgebrochen) }); // Zeitlimit überschritten (in irgendeiner Zeiteinheit) → unverändert
     } finally {
@@ -395,7 +395,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       const boxen = lageMerk.current!.boxen;
       const fehlt = sim.tasks.flatMap(t => t.objektGuids).filter(g => !boxen.has(g));
       if (api && fehlt.length) for (const [g, r] of await ladeBoxen(api, fehlt)) boxen.set(g, r);
-      if (boxen.size) tragfolge = tragfolgeErgaenzen(sim.tasks, sim.stammdaten ?? LEERE_STAMMDATEN, boxen, begriffeVon(sim));
+      if (boxen.size) tragfolge = tragfolgeErgaenzen(sim.tasks, sim.stammdaten ?? LEERE_STAMMDATEN, boxen, begriffeVon(sim),
+        nachzuegler(sim.tasks, sim.ablaufRegeln ?? [], sim.stammdaten ?? LEERE_STAMMDATEN));
     } catch (e) { console.warn("[Optimieren] Lage der Bauteile nicht lesbar", e); }
     const erg = { stand: modellStand, sim, basis: tragfolge?.verknuepfungen ? { ...sim, tasks: tragfolge.tasks } : sim, tragfolge };
     if (tragfolge) tragMerk.current = erg; // sonst beim nächsten Mal nochmals versuchen
@@ -742,7 +743,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         const datum = (iso: string) => iso ? iso.split("-").reverse().join(".") : "–";
         // Vorschlag: gröbste Zeiteinheit mit dem frühesten Bauende (aktuelle Einheit, solange sie gleich früh fertig wird)
         const { ergebnisse, modus } = auslastungVorschau;
-        const { reihenfolge, luecken, abBeginn } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
+        const { reihenfolge, luecken, abBeginn, tragen = true } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
         const rechnet = !!vorschauRechnet;
         const nurDauern = modus === "dauern";
         const aktuellesErgebnis = ergebnisse[0];
@@ -874,6 +875,17 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     Tasks beginnen beim Nachführen weiterhin frühestens an ihrem neuen Start.
                   </Hinweis>
                 </div>
+                <div style={optionZeile}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600, color: "var(--tc-text)" }}>
+                    <input type="checkbox" checked={tragen} onChange={e => auslastungVorschauOeffnen(reihenfolge, luecken, "optimieren", abBeginn, e.target.checked)} />
+                    Stützen und Wände vor der Decke darüber
+                  </label>
+                  <Hinweis inZeile>
+                    Liest im geladenen Modell, welche Stützen und Wände unter einer Decke stehen. Fehlt die Verknüpfung (z.B. weil die Stütze
+                    in einer anderen Etappe steckt), wartet die Decke neu auf sie. Ohne Haken wird das nicht geprüft; schon übernommene
+                    Verknüpfungen bleiben.
+                  </Hinweis>
+                </div>
                 {mitKranPersonal && !abBeginn && (
                   <div style={optionZeile}>
                     <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600, color: "var(--tc-text)" }}>
@@ -945,7 +957,15 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                   Die Lage der Bauteile ist nicht lesbar. Ob Stützen und Wände vor der Decke darüber kommen, wurde nicht geprüft. Modell im Viewer laden und nochmals öffnen.</div>
                 : auslastungVorschau.tragfolge.decken > 0 && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff", border: "1px solid var(--tc-border-light)" }}>
                   <b style={{ color: "var(--tc-text)" }}>Stützen und Wände vor der Decke:</b> {auslastungVorschau.tragfolge.decken} Decke{auslastungVorschau.tragfolge.decken === 1 ? " wartet" : "n warten"} neu,
-                  bis alles steht, was im Modell unter {auslastungVorschau.tragfolge.decken === 1 ? "ihr" : "ihnen"} liegt.</div>)}
+                  bis alles steht, was im Modell unter {auslastungVorschau.tragfolge.decken === 1 ? "ihr" : "ihnen"} liegt.
+                  {(() => {
+                    const bremsen = tragfolgeBremsen(auslastungVorschau.tragfolge.paare, nachher);
+                    return bremsen.length > 0 && <details style={{ marginTop: 4 }}>
+                      <summary style={{ cursor: "pointer" }}>Wo das am meisten bremst</summary>
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{bremsen.slice(0, 8).map(b => <li key={b.decke.id}>
+                        «{b.decke.name}» wartet {b.tage} Tag{b.tage === 1 ? "" : "e"} länger, auf «{b.traeger.name}» bis {datum(b.traeger.end)}</li>)}</ul>
+                    </details>;
+                  })()}</div>)}
               {umstellen && (
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Arbeiten wechseln innerhalb eines Tages: Mit der Zeiteinheit <strong>«{ZEITEINHEIT_LABEL[vorschlag.einheit]}»</strong> beginnen

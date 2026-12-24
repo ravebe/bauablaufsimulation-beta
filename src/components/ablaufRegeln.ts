@@ -58,6 +58,15 @@ function bedingungTrifft(b: RegelBedingung, t: Task, m: Merkmale, gruppen: Map<n
  *  nicht als «dann beginnt» und schieben sie nicht — als «Erst fertig» (z.B. Baubewilligung vor dem Aushub) gelten sie. */
 export const bleibtStehen = (t: Task) => !!t.meilenstein || (!t.bauteilKuerzel && t.berechneteDauerManuell == null);
 
+/** Nachzügler: Tasks aus Regeln «erst nach dem Kranabbau» (z.B. Decke der Kranaussparung) — andere warten nie auf sie */
+export function nachzuegler(tasks: Task[], regeln: AblaufRegel[], stammdaten: Stammdaten = LEERE_STAMMDATEN): Set<string> {
+  const aktive = regeln.filter(r => r.nachKran && regelWirkt(r));
+  if (!aktive.length) return new Set();
+  const gruppen = gruppenJeTask(tasks);
+  return new Set(tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i)
+    && aktive.some(r => r.nach.every(b => bedingungTrifft(b, t, merkmale(t, stammdaten), gruppen.get(t.id)) !== !!b.nicht))).map(t => t.id));
+}
+
 export interface RegelErgebnis {
   tasks: Task[];
   /** je Regel-ID: so viele Vorgänger hat sie gesetzt (nach dem Weglassen unnötiger) */
@@ -146,7 +155,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     const passt = (bed: RegelBedingung[], t: Task) => bed.every(b => bedingungTrifft(b, t, merk.get(t.id)!, gruppen.get(t.id)) !== !!b.nicht);
     // Nachzügler (nachKran, z.B. Decke der Kranaussparung): andere warten nie auf sie — sonst hielte die Lücke im UG das ganze EG auf.
     // Automatische Vorgänger aus einem früheren Ablauf, in dem sie noch zwischendurch kamen, fallen weg (sonst Zirkelbezug)
-    const spaet = new Set(echte.filter(t => aktive.some(r => r.nachKran && passt(r.nach, t))).map(t => t.id));
+    const spaet = nachzuegler(erg, aktive, stammdaten);
     if (spaet.size) erg = erg.map(t => {
       if (spaet.has(t.id)) return t;
       const weg = new Set([...(t.autoVorgaenger ?? []), ...(t.optimierung?.vorgaenger ?? [])].filter(id => spaet.has(id)));
