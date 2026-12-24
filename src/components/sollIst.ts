@@ -2,7 +2,7 @@
 // Reine Logik, ändert keine Termine; Oberfläche: TabSollIst.tsx. Meldungen und Soll-Termine: istStand.ts.
 //  - Prognose: Fertige Tasks enden am letzten Fertig-Datum. Offene beginnen frühestens am nächsten Arbeitstag nach dem Stichtag,
 //    nach ihren Vorgängern und nicht vor dem geplanten Start; die Dauer bleibt. Bei begonnenen zählt nur der offene Anteil der
-//    Bauteile, auf ganze Tage aufgerundet, und die Vorgänger bremsen sie nicht mehr.
+//    Bauteile (ist noch keines fertig: die Dauer ohne die Tage seit «In Arbeit»), auf ganze Tage aufgerundet, und die Vorgänger bremsen sie nicht mehr.
 //  - Hat eine Gruppe Vorgänger, verschiebt sich ihr Inhalt wie im Gantt um dieselbe Anzahl Arbeitstage.
 //  - Ertrag Ist = Ertrag des Tasks × Anteil fertiger Bauteile (Anzahl, nicht Menge: gespeichert sind nur Summen je Task).
 import type { Basisplan, SimProjekt, Task } from "../types";
@@ -16,7 +16,7 @@ import { spanne } from "./basisplan";
 import { ertragsoptik } from "./avorHelpers";
 import { ertragUndLohnJeGewerk, LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import type { Fortschritt } from "./istStand";
-import { fortschritt, istEnde, istUebersicht, sollTermine } from "./istStand";
+import { fortschritt, istBeginn, istEnde, istUebersicht, sollTermine } from "./istStand";
 
 /** Warum ein Task später endet: hier verloren, wegen eines Vorgängers, oder schon im aktuellen Plan später als im Basisplan */
 export type Grund = { art: "verloren"; ueberfaellig: boolean } | { art: "geerbt"; wegen: string } | { art: "plan" };
@@ -77,10 +77,13 @@ export function prognose(tasks: Task[], stichtag: string, kalender: Kalender = L
       return;
     }
     const f = fortschritt(t, stichtag);
-    if (f.fertig > 0) {
+    const beginn = istBeginn(t, stichtag);
+    if (f.fertig > 0 || beginn) {
       const start = naechsteArbeitszeit(danach, kalender);
       const ganz = arbeitsMinutenZwischen(startZeitpunkt(t), endZeitpunkt(t), kalender);
-      const rest = Math.min(ganz, Math.ceil(ganz * (1 - f.fertig / f.alle) / MIN_PRO_ARBEITSTAG) * MIN_PRO_ARBEITSTAG);
+      // noch kein Bauteil fertig: die Zeit seit dem gemeldeten Beginn abziehen, mindestens ein Tag bleibt
+      const offen = f.fertig > 0 || !beginn ? ganz * (1 - f.fertig / f.alle) : ganz - arbeitsMinutenZwischen(naechsteArbeitszeit({ datum: beginn, min: 0 }, kalender), danach, kalender);
+      const rest = Math.min(ganz, Math.max(1, Math.ceil(offen / MIN_PRO_ARBEITSTAG)) * MIN_PRO_ARBEITSTAG);
       erg[i] = { ...t, ...zeitFelder(start, endeAusArbeitsMinuten(start, rest, kalender)) };
       return;
     }
@@ -137,7 +140,7 @@ export function sollIst(sim: SimProjekt, stichtag: string): SollIst | undefined 
     const vor = abw > 0 ? bremse(task) : undefined, verloren = Math.max(0, abw - (vor?.abw ?? 0));
     const grund: Grund | undefined = abw <= 0 ? undefined
       : verloren === 0 ? { art: "geerbt", wegen: vor!.name }
-      : e === task ? { art: "plan" } : { art: "verloren", ueberfaellig: f.fertig === 0 };
+      : e === task ? { art: "plan" } : { art: "verloren", ueberfaellig: f.fertig === 0 && !istBeginn(task, stichtag) };
     return { task, sollEnde, ende: e.end, fertig, fortschritt: f, abw, verloren, grund };
   });
 

@@ -4,9 +4,11 @@ import type { Stammdaten } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { schweizerFeiertage } from "./kalenderHelpers";
 import { basisplanErstellen } from "./basisplan";
-import { bauteileFertigSetzen, taskFertigSetzen } from "./istStand";
+import { bauteileMelden, taskMelden } from "./istStand";
 import { prognose, sollIst } from "./sollIst";
 
+const bauteileFertigSetzen = (s: SimProjekt, ids: string[], guids: string[], datum: string) => bauteileMelden(s, ids, guids, "fertig", datum);
+const taskFertigSetzen = (s: SimProjekt, id: string, datum: string) => taskMelden(s, id, "fertig", datum);
 const kalender = { feiertage: schweizerFeiertage(2027), ferien: [] };
 const stammdaten = { ...LEERE_STAMMDATEN, gewerke: [{ key: "beton", label: "Beton", einheit: "m³", raten: [{ kuerzel: "WB", bezeichnung: "Wand", leistungswert: 1, chfProEinheit: 100 }] }] } as unknown as Stammdaten;
 const teile = (id: string, n: number) => Array.from({ length: n }, (_, i) => `m:::${id}${i}`);
@@ -35,6 +37,12 @@ describe("prognose", () => {
   it("begonnene Tasks brauchen noch den offenen Anteil, auf ganze Tage aufgerundet", () => {
     const s = bauteileFertigSetzen(kette(), ["a"], ["m:::a0", "m:::a1"], "2027-03-04"); // 3 von 5 offen
     expect(termine(prognose(s.tasks, "2027-03-05", kalender), "a")).toEqual(["2027-03-08", "2027-03-10"]);
+  });
+  it("in Arbeit, noch nichts fertig: die Tage seit dem Beginn zählen, mindestens einer bleibt", () => {
+    const p = (beginn: string, stichtag: string) => termine(prognose(taskMelden(kette(), "a", "arbeit", beginn).tasks, stichtag, kalender), "a")[1];
+    expect(p("2027-03-01", "2027-03-02")).toBe("2027-03-05"); // wie geplant
+    expect(p("2027-03-03", "2027-03-05")).toBe("2027-03-09"); // zwei Tage später begonnen
+    expect(p("2027-03-01", "2027-03-10")).toBe("2027-03-11");
   });
   it("Meldungen nach dem Stichtag zählen noch nicht; früher fertig zieht nichts vor", () => {
     const s = taskFertigSetzen(kette(), "a", "2027-03-03");

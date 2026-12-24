@@ -6,7 +6,7 @@ import type { SimProjekt } from "../types";
 import { useModellAuswahl } from "../hooks/useModellAuswahl";
 import { BASISPLAN_FARBE } from "./basisplan";
 import { useMeasuredWidth } from "./cockpitCharts";
-import { hatIst } from "./istStand";
+import { hatIst, kommentare } from "./istStand";
 import type { ErtragsLinien, SollIstZeile } from "./sollIst";
 import { sollIst } from "./sollIst";
 import { fmtZahl } from "./zahlFormat";
@@ -118,6 +118,7 @@ export default function TabSollIst({ sim, api, sichtbar, onZuBaufortschritt }: P
                       style={{ width: "100%", minHeight: 44, padding: "5px 8px", border: "none", background: "none", textAlign: "left", fontFamily: "inherit", fontSize: 12, color: "var(--tc-text)", cursor: z.task.objektGuids.length ? "pointer" : "default" }}>
                       <span style={{ display: "block", fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" }}>{z.task.name}</span>
                       <span style={{ display: "block", color: GRAU, overflowWrap: "anywhere" }}>{grundText(z, stichtag)}</span>
+                      {kommentare(z.task).slice(0, 2).map(k => <span key={k.text} style={{ display: "block", overflowWrap: "anywhere" }}>«{k.text}»</span>)}
                     </button>
                   </td>
                   <td style={zelle}>{kurz(z.sollEnde, stichtag)}</td>

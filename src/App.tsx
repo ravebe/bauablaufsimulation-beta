@@ -538,7 +538,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "baufortschritt" ? "block" : "none" }}>
           {geoeffnet("baufortschritt") && <FehlerGrenze bereich="Tab Baufortschritt">
-            <TabBaufortschritt key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} api={api} modellStand={modellStand} sichtbar={aktTab === "baufortschritt"} />
+            <TabBaufortschritt key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} benutzer={userName} projectId={projectId} api={api} modellStand={modellStand} sichtbar={aktTab === "baufortschritt"} />
           </FehlerGrenze>}
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "sollist" ? "block" : "none" }}>

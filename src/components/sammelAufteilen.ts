@@ -9,6 +9,7 @@ import { gruppenJeTask } from "./gruppenReihenfolge";
 import { istSammelgruppe, werteSortieren } from "./gruppieren";
 import { STANDARD_BEGRIFFE } from "./begriffe";
 import type { AlleBegriffe } from "./begriffe";
+import { istJeBauteil } from "./istStand";
 
 /** Umschliessender Quader eines Bauteils (Meter, Modellkoordinaten): Grundriss und Höhe z1 bis z2 */
 export interface Grundriss { x1: number; y1: number; x2: number; y2: number; z1: number; z2: number }
@@ -117,7 +118,7 @@ export function sammelAufteilen(tasks: Task[], gruppen: string[], zuteilung: Map
       }));
       const mengenObjekte = t.mengenObjekte && Object.fromEntries(Object.entries(t.mengenObjekte).map(([k, o]) => [k, Object.fromEntries(Object.entries(o).filter(([g]) => drin.has(g)))])
         .filter(([, o]) => Object.keys(o).length));
-      const ist = t.ist?.fertig ? { ...t.ist, fertig: Object.fromEntries(Object.entries(t.ist.fertig).filter(([g]) => drin.has(g))) } : t.ist;
+      const ist = t.ist && istJeBauteil(t.ist, werte => Object.fromEntries(Object.entries(werte).filter(([g]) => drin.has(g))));
       const neu: Task = { ...t, id: i === 0 ? t.id : crypto.randomUUID(), objektGuids: guids, mengen, mengenObjekte, ...(ist ? { ist } : {}), optimierung: undefined, tagesArbeit: undefined,
         ...(t.berechneteDauerManuell != null ? { berechneteDauerManuell: Math.max(Math.min(1, t.berechneteDauerManuell), Math.round(t.berechneteDauerManuell * anteil)) } : {}) };
       ids.push(neu.id);
