@@ -1,11 +1,12 @@
 // istStand.ts — Baufortschritt (Ist): welche Bauteile wann fertig wurden, Fortschritt und Status je Task und Bauteil.
 // Reine Logik; Oberfläche: TabBaufortschritt.tsx, GanttChart.tsx (dunkles Band, Spalte «Fertig»).
-//  - Gespeichert wird nur Task.ist (je Task und Bauteil das Fertig-Datum); Prozent, Ist-Ende und Status werden berechnet.
+//  - Gespeichert wird nur Task.ist (je Task und Bauteil: in Arbeit seit, fertig am, Kommentar); Prozent, Ist-Ende und Status
+//    werden berechnet.
 //  - Es zählen nur Einträge, deren Bauteil noch in objektGuids steht: ein entferntes und wieder aufgenommenes Bauteil
 //    behält so seinen Stand.
 //  - Soll = Basisplan, falls der Task darin vorkommt, sonst der aktuelle Terminplan.
 //  - Tasks vom Typ «bestand» stehen schon und haben keinen Fortschritt.
-import type { Basisplan, SimProjekt, Task } from "../types";
+import type { Basisplan, IstKommentar, SimProjekt, Task } from "../types";
 import { getOutlineLevel, istGruppe, normalizeDatum, parseDateUniversal } from "../types";
 
 export type IstStatus = "fertig" | "voraus" | "arbeit" | "spaet" | "offen";
@@ -30,6 +31,24 @@ const zaehltMit = (t: Task) => t.typ !== "bestand";
 function fertigAm(t: Task, guid?: string, stichtag?: string): string | undefined {
   const d = guid === undefined ? t.ist?.fertigOhneBauteile : t.ist?.fertig?.[guid];
   return d && (!stichtag || d <= stichtag) ? d : undefined;
+}
+
+/** Seit wann ein Bauteil bzw. (ohne guid) ein Task ohne Bauteile in Arbeit ist */
+export function arbeitSeit(t: Task, guid?: string, stichtag?: string): string | undefined {
+  const d = guid === undefined ? t.ist?.start : t.ist?.arbeit?.[guid];
+  return d && (!stichtag || d <= stichtag) ? d : undefined;
+}
+
+const fruehestes = (daten: (string | undefined)[]) => daten.reduce((a, b) => (b && (!a || b < a) ? b : a), undefined);
+/** Gemeldeter Beginn eines Tasks: die früheste Meldung «In Arbeit» */
+export function istBeginn(t: Task, stichtag?: string): string | undefined {
+  return fruehestes([arbeitSeit(t, undefined, stichtag), ...(t.ist?.arbeit ? t.objektGuids.map(g => arbeitSeit(t, g, stichtag)) : [])]);
+}
+/** Tatsächlicher Start, sonst der geplante; ist nur «Fertig» gemeldet, spätestens am ersten Fertig-Datum */
+export function effektiverStart(t: Task, stichtag?: string): string | undefined {
+  const plan = parseDateUniversal(t.start) ? normalizeDatum(t.start) : undefined;
+  const fertig = fruehestes(t.objektGuids.length ? t.objektGuids.map(g => fertigAm(t, g, stichtag)) : [fertigAm(t, undefined, stichtag)]);
+  return fruehestes([istBeginn(t, stichtag) ?? plan, fertig]);
 }
 
 /** Fertige Bauteile eines Tasks; ein Task ohne Bauteile (auch ein Meilenstein) zählt als eines */
@@ -69,7 +88,7 @@ function statusAus(fertig: string | undefined, begonnen: boolean, soll: { start?
   return begonnen ? "arbeit" : "offen";
 }
 
-const begonnen = (t: Task, stichtag: string) => (!!t.ist?.start && t.ist.start <= stichtag) || fortschritt(t, stichtag).fertig > 0;
+const begonnen = (t: Task, stichtag: string) => !!istBeginn(t, stichtag) || fortschritt(t, stichtag).fertig > 0;
 
 /** Status des ganzen Tasks am Stichtag (YYYY-MM-DD) */
 export function status(t: Task, stichtag: string, basisplan?: Basisplan): IstStatus {
@@ -78,8 +97,8 @@ export function status(t: Task, stichtag: string, basisplan?: Basisplan): IstSta
 
 /** Status jedes Bauteils in diesem Task am Stichtag */
 export function bauteilStatus(t: Task, stichtag: string, basisplan?: Basisplan): Map<string, IstStatus> {
-  const soll = sollTermine(t, basisplan), laeuft = begonnen(t, stichtag);
-  return new Map(t.objektGuids.map(g => [g, statusAus(fertigAm(t, g, stichtag), laeuft, soll, stichtag)]));
+  const soll = sollTermine(t, basisplan);
+  return new Map(t.objektGuids.map(g => [g, statusAus(fertigAm(t, g, stichtag), !!arbeitSeit(t, g, stichtag), soll, stichtag)]));
 }
 
 /** Ein Bauteil in mehreren Tasks: fertig erst, wenn es überall fertig ist; sonst zählt der dringendste offene Stand */
@@ -124,6 +143,25 @@ export function findeInListe(zeilen: IstZeile[], guids: string[]): { zeile: IstZ
     if (mit.length) return { zeile: mit.find(z => !z.task.ist?.fertig?.[guid]) ?? mit[0], guid };
   }
   return null;
+}
+
+/** Tasks nach tatsächlichem, sonst geplantem Start, je Tag zusammengefasst; ohne Termin zuletzt. Gleicher Tag: Reihenfolge des Gantts */
+export function nachStart(zeilen: IstZeile[], stichtag: string): { tag?: string; zeilen: IstZeile[] }[] {
+  const je = new Map<string | undefined, IstZeile[]>();
+  for (const z of zeilen) {
+    if (z.gruppe) continue;
+    const tag = effektiverStart(z.task, stichtag), l = je.get(tag);
+    if (l) l.push(z); else je.set(tag, [z]);
+  }
+  return [...je].map(([tag, zeilen]) => ({ tag, zeilen })).sort((a, b) => (a.tag ?? "9999").localeCompare(b.tag ?? "9999"));
+}
+
+/** Verschiedene Kommentare eines Tasks (gleicher Text an vielen Bauteilen zählt einmal), neuste zuerst */
+export function kommentare(t: Task): IstKommentar[] {
+  const alle = t.objektGuids.length ? t.objektGuids.flatMap(g => t.ist?.kommentar?.[g] ?? []) : t.ist?.kommentarOhneBauteile ? [t.ist.kommentarOhneBauteile] : [];
+  const je = new Map<string, IstKommentar>();
+  for (const k of alle) if (k.am > (je.get(k.text)?.am ?? "")) je.set(k.text, k);
+  return [...je.values()].sort((a, b) => b.am.localeCompare(a.am));
 }
 
 /** Alle Zeilen mit Fortschritt in der Reihenfolge des Gantts; Bestand und Gruppen nur mit Bestand fehlen */
@@ -172,12 +210,12 @@ export function anzahlGemeldet(tasks: Task[]): { bauteile: number; tasks: number
 
 // --- Ändern: immer eine neue Simulation, unveränderte Tasks bleiben dieselben Objekte ---
 
-function mitIst(t: Task, ist: NonNullable<Task["ist"]>): Task {
-  const neu = { ...t }, fertig = ist.fertig && Object.keys(ist.fertig).length ? ist.fertig : undefined;
+type Ist = NonNullable<Task["ist"]>;
+/** Ist-Stand setzen, ohne leere Reste zu speichern */
+function mitIst(t: Task, ist: Ist): Task {
+  const neu = { ...t }, werte = Object.entries(ist).filter(([, w]) => w && (typeof w === "string" || Object.keys(w).length > 0));
   delete neu.ist;
-  if (ist.start || fertig || ist.fertigOhneBauteile) neu.ist = {
-    ...(ist.start ? { start: ist.start } : {}), ...(fertig ? { fertig } : {}), ...(ist.fertigOhneBauteile ? { fertigOhneBauteile: ist.fertigOhneBauteile } : {}),
-  };
+  if (werte.length) neu.ist = Object.fromEntries(werte) as Ist;
   return neu;
 }
 
@@ -186,50 +224,84 @@ function tasksAendern(sim: SimProjekt, ids: string[], fn: (t: Task) => Task): Si
   return { ...sim, tasks: sim.tasks.map(t => wahl.has(t.id) ? fn(t) : t) };
 }
 
-/** Bauteile in diesen Tasks als fertig melden; Bauteile, die nicht im Task liegen, werden übergangen */
-export function bauteileFertigSetzen(sim: SimProjekt, taskIds: string[], guids: string[], datum: string): SimProjekt {
+export type MeldeArt = "fertig" | "arbeit" | "offen";
+
+/** Jene dieser Bauteile, an denen die Meldung in diesem Task etwas Neues ist */
+export function nochZuMelden(t: Task, guids: ReadonlySet<string>, art: MeldeArt, stichtag?: string): string[] {
+  return [...new Set(t.objektGuids)].filter(g => guids.has(g) && (art === "offen" ? !!(t.ist?.fertig?.[g] || t.ist?.arbeit?.[g])
+    : !fertigAm(t, g, stichtag) && (art === "fertig" || !arbeitSeit(t, g, stichtag))));
+}
+
+/** Bauteile in diesen Tasks melden; Bauteile, die nicht im Task liegen, werden übergangen. Frühere Meldungen behalten ihr Datum —
+ *  erst wenn es im Task nichts Neues zu melden gibt, gilt das neue Datum (Korrektur). */
+export function bauteileMelden(sim: SimProjekt, taskIds: string[], guids: string[], art: MeldeArt, datum: string, stichtag?: string): SimProjekt {
   const wahl = new Set(guids);
   return tasksAendern(sim, taskIds, t => {
-    const neu = t.objektGuids.filter(g => wahl.has(g));
-    return neu.length ? mitIst(t, { ...t.ist, fertig: { ...t.ist?.fertig, ...Object.fromEntries(neu.map(g => [g, datum])) } }) : t;
+    const im = t.objektGuids.filter(g => wahl.has(g)), offen = im.filter(g => !fertigAm(t, g, stichtag));
+    const ziel = [nochZuMelden(t, wahl, art, stichtag), art === "arbeit" ? offen : [], art === "offen" ? [] : im].find(l => l.length);
+    if (!ziel) return t;
+    const fertig = { ...t.ist?.fertig }, arbeit = { ...t.ist?.arbeit };
+    for (const g of ziel) {
+      if (art === "fertig") { fertig[g] = datum; if (arbeit[g] > datum) delete arbeit[g]; }
+      else { delete fertig[g]; if (art === "arbeit") arbeit[g] = datum; else delete arbeit[g]; }
+    }
+    return mitIst(t, { ...t.ist, fertig, arbeit });
   });
 }
 
-export function bauteileOffenSetzen(sim: SimProjekt, taskIds: string[], guids: string[]): SimProjekt {
-  const wahl = new Set(guids);
-  return tasksAendern(sim, taskIds, t => t.ist?.fertig && Object.keys(t.ist.fertig).some(g => wahl.has(g))
-    ? mitIst(t, { ...t.ist, fertig: Object.fromEntries(Object.entries(t.ist.fertig).filter(([g]) => !wahl.has(g))) }) : t);
-}
-
-/** Alles, was im Task am Stichtag noch offen ist, als fertig melden — frühere Meldungen behalten ihr Datum */
-export function taskFertigSetzen(sim: SimProjekt, taskId: string, datum: string, stichtag?: string): SimProjekt {
+/** Ganzen Task melden, auch einen ohne Bauteile */
+export function taskMelden(sim: SimProjekt, taskId: string, art: MeldeArt, datum: string, stichtag?: string): SimProjekt {
   const t = sim.tasks.find(x => x.id === taskId);
   if (!t) return sim;
-  if (t.objektGuids.length === 0) return tasksAendern(sim, [taskId], x => mitIst(x, { ...x.ist, fertigOhneBauteile: datum }));
-  return bauteileFertigSetzen(sim, [taskId], t.objektGuids.filter(g => !fertigAm(t, g, stichtag)), datum);
+  if (t.objektGuids.length) return bauteileMelden(sim, [taskId], t.objektGuids, art, datum, stichtag);
+  const start = art === "arbeit" ? datum : art === "fertig" && (t.ist?.start ?? "9999") <= datum ? t.ist?.start : undefined;
+  return tasksAendern(sim, [taskId], x => mitIst(x, { ...x.ist, start, fertigOhneBauteile: art === "fertig" ? datum : undefined }));
 }
 
-/** Meldung eines Tasks ohne Bauteile zurücknehmen */
-export function taskOffenSetzen(sim: SimProjekt, taskId: string): SimProjekt {
-  return tasksAendern(sim, [taskId], t => mitIst(t, { ...t.ist, fertigOhneBauteile: undefined }));
+/** Kommentar an diese Bauteile (bzw. an Tasks ohne Bauteile) schreiben; leerer Text löscht ihn */
+export function kommentieren(sim: SimProjekt, taskIds: string[], guids: string[], kommentar: IstKommentar): SimProjekt {
+  const wahl = new Set(guids), text = kommentar.text.trim(), neu = text ? { ...kommentar, text } : undefined;
+  return tasksAendern(sim, taskIds, t => {
+    if (t.objektGuids.length === 0) return mitIst(t, { ...t.ist, kommentarOhneBauteile: neu });
+    const alle = { ...t.ist?.kommentar };
+    for (const g of t.objektGuids) if (wahl.has(g)) { if (neu) alle[g] = neu; else delete alle[g]; }
+    return mitIst(t, { ...t.ist, kommentar: alle });
+  });
 }
 
-/** Wandern Bauteile in einen anderen Task (umhängen, Task aufteilen, zusammenlegen, löschen), geht ihre Fertigmeldung mit.
+/** Angaben je Bauteil in Task.ist */
+const JE_BAUTEIL = ["fertig", "arbeit", "kommentar"] as const;
+/** Alle Angaben je Bauteil umbauen (Modellwechsel, Task aufteilen) */
+export function istJeBauteil(ist: Ist, fn: <W>(werte: Record<string, W>) => Record<string, W>): Ist {
+  return { ...ist, ...(ist.fertig && { fertig: fn(ist.fertig) }), ...(ist.arbeit && { arbeit: fn(ist.arbeit) }), ...(ist.kommentar && { kommentar: fn(ist.kommentar) }) };
+}
+/** Alle Bauteile, zu denen etwas gespeichert ist */
+export const istBauteile = (ist: Ist | undefined) => JE_BAUTEIL.flatMap(f => Object.keys(ist?.[f] ?? {}));
+
+/** Wandern Bauteile in einen anderen Task (umhängen, Task aufteilen, zusammenlegen, löschen), gehen ihre Meldungen und Kommentare mit.
  *  Läuft in useUndo.ts nach jeder Änderung. Bei einem Modellwechsel, der die IDs umschreibt, ist nichts gewandert: Bauteile und
  *  Meldungen wurden dort gemeinsam umgeschrieben (wendeUmstellungAn). */
 export function istMitnehmen(vorher: Task[], sim: SimProjekt): SimProjekt {
-  if (vorher === sim.tasks || !vorher.some(t => t.ist?.fertig)) return sim;
+  if (vorher === sim.tasks) return sim;
+  return JE_BAUTEIL.reduce((s, feld) => feldMitnehmen(vorher, s, feld), sim);
+}
+function feldMitnehmen(vorher: Task[], sim: SimProjekt, feld: typeof JE_BAUTEIL[number]): SimProjekt {
+  type Wert = string | IstKommentar;
+  const werte = (t?: Task): Record<string, Wert> | undefined => t?.ist?.[feld];
+  const am = (w?: Wert) => (typeof w === "string" ? w : w?.am ?? "");
+  if (!vorher.some(werte)) return sim;
   const neuById = new Map(sim.tasks.map(t => [t.id, t]));
-  const gewandert = new Map<string, string>();
+  const gewandert = new Map<string, Wert>();
   for (const t of vorher) {
-    if (!t.ist?.fertig) continue;
+    const alt = werte(t);
+    if (!alt) continue;
     const n = neuById.get(t.id);
     if (n?.objektGuids === t.objektGuids) continue;
     const noch = new Set(n?.objektGuids);
     for (const g of t.objektGuids) {
-      const d = t.ist.fertig[g];
-      if (!d || noch.has(g) || (n && !n.ist?.fertig?.[g])) continue;
-      if (d > (gewandert.get(g) ?? "")) gewandert.set(g, d);
+      const d = alt[g];
+      if (!d || noch.has(g) || (n && !werte(n)?.[g])) continue;
+      if (am(d) > am(gewandert.get(g))) gewandert.set(g, d);
     }
   }
   if (gewandert.size === 0) return sim;
@@ -240,14 +312,14 @@ export function istMitnehmen(vorher: Task[], sim: SimProjekt): SimProjekt {
     const davor = new Set(alt?.objektGuids);
     const dazu = t.objektGuids.filter(g => gewandert.has(g) && !davor.has(g));
     dazu.forEach(g => vergeben.add(g));
-    return dazu.length ? mitIst(t, { ...t.ist, fertig: { ...Object.fromEntries(dazu.map(g => [g, gewandert.get(g)!])), ...t.ist?.fertig } }) : t;
+    return dazu.length ? mitIst(t, { ...t.ist, [feld]: { ...Object.fromEntries(dazu.map(g => [g, gewandert.get(g)!])), ...werte(t) } }) : t;
   });
   if (vergeben.size === 0) return sim;
   // am alten Ort löschen — sonst gälte die alte Meldung wieder, wenn das Bauteil später zurückkommt
   return { ...sim, tasks: verteilt.map(t => {
-    const alt = altById.get(t.id), f = t.ist?.fertig;
-    if (!alt?.ist?.fertig || !f || alt.objektGuids === t.objektGuids) return t;
+    const alt = altById.get(t.id), f = werte(t);
+    if (!alt || !werte(alt) || !f || alt.objektGuids === t.objektGuids) return t;
     const da = new Set(t.objektGuids), weg = alt.objektGuids.filter(g => vergeben.has(g) && !da.has(g) && f[g]);
-    return weg.length ? mitIst(t, { ...t.ist, fertig: Object.fromEntries(Object.entries(f).filter(([g]) => !weg.includes(g))) }) : t;
+    return weg.length ? mitIst(t, { ...t.ist, [feld]: Object.fromEntries(Object.entries(f).filter(([g]) => !weg.includes(g))) }) : t;
   }) };
 }

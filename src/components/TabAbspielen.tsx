@@ -14,7 +14,6 @@ import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
-import { useBasisplanAnzeige } from "../hooks/useBasisplanAnzeige";
 import { useFortschritt } from "../hooks/useFortschritt";
 import { useKennzahlen } from "../hooks/useKennzahlen";
 import Kennzahlen from "./Kennzahlen";
@@ -42,12 +41,9 @@ function tagVonDatum(s: string, min: Date): number {
 
 export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim, sichtbar = true, ganttHier = true }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
-  const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
   const fortschritt = useFortschritt(aktiveSim);
   const { daten: kennzahlen, menue: kennzahlenMenue } = useKennzahlen(aktiveSim, projectId, sichtbar);
   const kennzahlenZeigen = useRef<((position: number) => void) | null>(null);
-  // ohne die entfallenen Tasks: hier stehen nur Tasks, die sich abspielen lassen
-  const basisplanVorhanden = useMemo(() => basisplanZeilen?.filter(z => z.art !== "entfallen"), [basisplanZeilen]);
   const kalender = aktiveSim?.kalender ?? LEERER_KALENDER;
   const [sekProTag, setSekProTag] = useState(0.5);
   const [farbModusAktiv, setFarbModusAktiv] = useState(false);
@@ -561,7 +557,6 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   const gantt = (
     <GanttChart
       freieTageAusblenden={freieTageAus}
-      basisplanZeilen={basisplanVorhanden}
       fortschritt={fortschritt}
       projectId={projectId}
       zeiteinheit={aktiveSim?.zeiteinheit}
@@ -651,7 +646,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
               label: freieTageAus ? "Wochenende, Ferien und Feiertage einblenden" : "Wochenende, Ferien und Feiertage ausblenden",
               title: "Arbeitsfreie Tage (graue Bänder) im Gantt einklappen bzw. wieder anzeigen",
               onClick: () => setFreieTageAus(!freieTageAus),
-            }, ...basisplanMenue] : []),
+            }] : []),
           ] }] : []),
           ...(kennzahlenMenue.length > 0 ? [{ titel: "Kennzahlen", eintraege: kennzahlenMenue }] : []),
           ...(exportEintraege(aktiveSim, onIfcExport).length > 0 ? [{ titel: "Export", eintraege: exportEintraege(aktiveSim, onIfcExport) }] : []),

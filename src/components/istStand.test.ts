@@ -3,8 +3,10 @@ import type { SimProjekt, Task } from "../types";
 import { basisplanErstellen } from "./basisplan";
 import { gleicheGanttAb } from "./ganttAbgleich";
 import { wendeUmstellungAn } from "./modellVersionHelpers";
-import { anzahlGemeldet, bauteileFertigSetzen, bauteileOffenSetzen, bauteilStatus, findeInListe, fortschritt, ganttFortschritt, istEnde, istMitnehmen, istUebersicht, prozent, status, taskFertigSetzen, taskOffenSetzen } from "./istStand";
+import { anzahlGemeldet, bauteileMelden, bauteilStatus, effektiverStart, findeInListe, fortschritt, ganttFortschritt, istEnde, istMitnehmen, istUebersicht, kommentare, kommentieren, nachStart, prozent, status, taskMelden } from "./istStand";
 
+const bauteileFertigSetzen = (s: SimProjekt, ids: string[], guids: string[], datum: string) => bauteileMelden(s, ids, guids, "fertig", datum);
+const taskFertigSetzen = (s: SimProjekt, id: string, datum: string) => taskMelden(s, id, "fertig", datum);
 const task = (id: string, start: string, end: string, objektGuids: string[] = [], extra: Partial<Task> = {}): Task =>
   ({ id, name: `Task ${id}`, start, end, typ: "neubau", objektGuids, outlineLevel: 2, ...extra }) as Task;
 const gruppe = (id: string, outlineLevel = 1): Task => ({ ...task(id, "", ""), isGroup: true, outlineLevel });
@@ -33,11 +35,11 @@ describe("fortschritt", () => {
   it("Task ohne Bauteile: ganz oder gar nicht", () => {
     const s = taskFertigSetzen(start(), "m", "2027-03-11");
     expect(fortschritt(von(s, "m"))).toEqual({ fertig: 1, alle: 1 });
-    expect(taskOffenSetzen(s, "m").tasks[3]).not.toHaveProperty("ist");
+    expect(taskMelden(s, "m", "offen", "").tasks[3]).not.toHaveProperty("ist");
   });
   it("«Wieder offen» lässt keine leeren Reste zurück", () => {
     const s = bauteileFertigSetzen(start(), ["a"], ["m:::1"], "2027-03-02");
-    expect(bauteileOffenSetzen(s, ["a"], ["m:::1"])).toEqual(start());
+    expect(bauteileMelden(s, ["a"], ["m:::1"], "offen", "")).toEqual(start());
   });
 });
 
@@ -86,7 +88,7 @@ describe("istUebersicht", () => {
   it("zählt jedes Bauteil einmal; in zwei Tasks erst fertig, wenn beide fertig sind", () => {
     const s = bauteileFertigSetzen(start(), ["a"], ["m:::1", "m:::3"], "2027-03-02"), u = istUebersicht(s.tasks, "2027-03-03");
     expect(u.gesamt).toEqual({ fertig: 1, alle: 4 });
-    expect(Object.fromEntries(u.bauteile)).toEqual({ "m:::1": "fertig", "m:::2": "arbeit", "m:::3": "arbeit", "m:::4": "offen" });
+    expect(Object.fromEntries(u.bauteile)).toEqual({ "m:::1": "fertig", "m:::2": "offen", "m:::3": "arbeit", "m:::4": "offen" });
     expect(u.zeilen[0]).toMatchObject({ gruppe: true, fortschritt: { fertig: 2, alle: 5 } });
     expect(u.zeilen[1].pfad).toEqual(["g"]);
   });
@@ -129,5 +131,50 @@ describe("Ist-Stand übersteht Änderungen", () => {
     const ohne = { ...s, tasks: s.tasks.map(t => t.id === "a" ? { ...t, objektGuids: ["m:::2"] } : t) };
     expect(istMitnehmen(s.tasks, ohne)).toBe(ohne);
     expect(fortschritt(von(ohne, "a"))).toEqual({ fertig: 1, alle: 1 });
+  });
+});
+
+describe("in Arbeit und Kommentar", () => {
+  const arbeit = (guids: string[], datum = "2027-03-02") => bauteileMelden(start(), ["a"], guids, "arbeit", datum);
+  it("nur das gemeldete Bauteil ist in Arbeit, der Task auch", () => {
+    const t = von(arbeit(["m:::1"]), "a");
+    expect(Object.fromEntries(bauteilStatus(t, "2027-03-03"))).toEqual({ "m:::1": "arbeit", "m:::2": "offen", "m:::3": "offen" });
+    expect([status(t, "2027-03-01"), status(t, "2027-03-03"), status(t, "2027-03-06")]).toEqual(["offen", "arbeit", "spaet"]);
+  });
+  it("Fertig behält den Beginn und frühere Daten; erst wenn alles gemeldet ist, gilt ein neues Datum", () => {
+    let s = bauteileMelden(arbeit(["m:::1", "m:::2"]), ["a"], ["m:::1"], "fertig", "2027-03-03");
+    expect(von(s, "a").ist).toEqual({ arbeit: { "m:::1": "2027-03-02", "m:::2": "2027-03-02" }, fertig: { "m:::1": "2027-03-03" } });
+    s = taskMelden(s, "a", "fertig", "2027-03-05");
+    expect(von(s, "a").ist!.fertig).toEqual({ "m:::1": "2027-03-03", "m:::2": "2027-03-05", "m:::3": "2027-03-05" });
+    expect(von(taskMelden(s, "a", "fertig", "2027-03-01"), "a").ist).toEqual({ fertig: { "m:::1": "2027-03-01", "m:::2": "2027-03-01", "m:::3": "2027-03-01" } });
+    expect(taskMelden(s, "a", "offen", "")).toEqual(start());
+  });
+  it("«In Arbeit» lässt Fertiges stehen, ausser alles Markierte ist fertig", () => {
+    const s = bauteileMelden(start(), ["a"], ["m:::1"], "fertig", "2027-03-02");
+    expect(von(taskMelden(s, "a", "arbeit", "2027-03-03"), "a").ist).toEqual({ fertig: { "m:::1": "2027-03-02" }, arbeit: { "m:::2": "2027-03-03", "m:::3": "2027-03-03" } });
+    expect(von(bauteileMelden(s, ["a"], ["m:::1"], "arbeit", "2027-03-03"), "a").ist).toEqual({ arbeit: { "m:::1": "2027-03-03" } });
+  });
+  it("Task ohne Bauteile", () => {
+    const s = taskMelden(start(), "m", "arbeit", "2027-03-10");
+    expect(status(von(s, "m"), "2027-03-10")).toBe("arbeit");
+    expect(von(taskMelden(s, "m", "fertig", "2027-03-11"), "m").ist).toEqual({ start: "2027-03-10", fertigOhneBauteile: "2027-03-11" });
+  });
+  it("sortiert nach gemeldetem Beginn, sonst nach dem geplanten Start", () => {
+    const zeilen = (s: SimProjekt) => nachStart(istUebersicht(s.tasks, "2027-03-31").zeilen, "2027-03-31").map(x => [x.tag, x.zeilen.map(z => z.task.id).join()]);
+    expect(zeilen(start())).toEqual([["2027-03-01", "a"], ["2027-03-08", "b"], ["2027-03-11", "m"]]);
+    expect(zeilen(arbeit(["m:::2"], "2027-03-11"))).toEqual([["2027-03-08", "b"], ["2027-03-11", "a,m"]]);
+    expect(effektiverStart(von(bauteileMelden(start(), ["a"], ["m:::1"], "fertig", "2027-02-25"), "a"))).toBe("2027-02-25"); // vor dem Plan fertig
+    expect(effektiverStart(von(bauteileMelden(start(), ["a"], ["m:::1"], "fertig", "2027-03-04"), "a"))).toBe("2027-03-01");
+  });
+  it("Kommentar: gleicher Text zählt einmal, leerer löscht, umgehängte Bauteile und Modellwechsel nehmen ihn mit", () => {
+    const k = { text: " Schalung fehlt ", am: "2027-03-08", von: "Rave" }, s = kommentieren(arbeit(["m:::1"]), ["a"], ["m:::1", "m:::2"], k);
+    expect(kommentare(von(s, "a"))).toEqual([{ ...k, text: "Schalung fehlt" }]);
+    expect(kommentieren(s, ["a"], ["m:::1", "m:::2"], { text: "", am: "" })).toEqual(arbeit(["m:::1"]));
+    const tasks = s.tasks.map(t => t.id === "a" ? { ...t, objektGuids: ["m:::2", "m:::3"] } : t.id === "b" ? { ...t, objektGuids: [...t.objektGuids, "m:::1"] } : t);
+    const r = istMitnehmen(s.tasks, { ...s, tasks });
+    expect(von(r, "b").ist).toEqual({ arbeit: { "m:::1": "2027-03-02" }, kommentar: { "m:::1": { ...k, text: "Schalung fehlt" } } });
+    expect(Object.keys(von(r, "a").ist!)).toEqual(["kommentar"]);
+    expect(wendeUmstellungAn(s.tasks, new Map([["m:::1", "m:::9"]]))[1].ist).toMatchObject({ arbeit: { "m:::9": "2027-03-02" } });
+    expect(kommentare(von(kommentieren(start(), ["m"], [], k), "m"))[0].text).toBe("Schalung fehlt");
   });
 });

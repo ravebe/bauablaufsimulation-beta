@@ -68,12 +68,19 @@ export interface Task {
   tagesArbeit?: { termin: string; basis: string; kraene: string; tage: Record<string, TagesLauf[]> };
   /** Ist-Stand (Tab Baufortschritt, istStand.ts), Daten YYYY-MM-DD. Prozent, Ist-Ende und Status werden berechnet, nicht gespeichert. */
   ist?: {
-    start?: string; // tatsächlicher Beginn
+    arbeit?: Record<string, string>; // objektGuids-Eintrag → in Arbeit seit
     fertig?: Record<string, string>; // objektGuids-Eintrag → fertig am
-    fertigOhneBauteile?: string; // Tasks ohne Bauteile und Meilensteine
+    kommentar?: Record<string, IstKommentar>; // objektGuids-Eintrag → Kommentar, z.B. Grund der Verspätung
+    // Tasks ohne Bauteile und Meilensteine:
+    start?: string; // in Arbeit seit
+    fertigOhneBauteile?: string;
+    kommentarOhneBauteile?: IstKommentar;
   };
   attrGruppe?: Record<string, string>; // Attribut-Werte-Kombination (pset||name → Wert), die diesen Task bei der Attribut-Task-Erzeugung ergeben hat — dient beim erneuten Generieren dazu, denselben Task (inkl. Termine) wiederzuerkennen statt neu anzulegen, siehe AttributTaskErzeugung.tsx
 }
+
+/** Kommentar im Baufortschritt; am = YYYY-MM-DD, von = Benutzername */
+export interface IstKommentar { text: string; am: string; von?: string }
 
 export interface AttrRef { pset: string; name: string; key: string; } // gleiche Form wie AttrItem in modelHelpers.ts
 

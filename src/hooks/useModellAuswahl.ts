@@ -20,6 +20,8 @@ export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImMo
   const aktuell = useRef<ReadonlySet<string>>(auswahl);
   const stand = useRef(0);  // eine Abfrage von vor dem letzten Setzen gilt nicht mehr
   const laeuft = useRef(0); // solange der Viewer noch markiert, liefert er die alte Auswahl
+  /** letzte Antwort des Viewers; null = seit dem Setzen noch keine. Fehlen darin Bauteile (Modell nicht geladen), gilt trotzdem die gesetzte Auswahl */
+  const imModell = useRef<ReadonlySet<string> | null>(null);
   const melden = useRef(onImModell);
   useEffect(() => { melden.current = onImModell; });
 
@@ -33,11 +35,15 @@ export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImMo
       let gelesen = new Set<string>();
       try { gelesen = new Set(auswahlZuGuids(await viewer.getSelection())); } catch { /* Viewer nicht bereit: nichts markiert */ }
       if (weg || nr !== stand.current) return;
-      const alt = aktuell.current, neu = [...gelesen].filter(g => !alt.has(g));
+      const gesetzt = aktuell.current, alt = imModell.current ?? gesetzt;
+      const passt = [...gelesen].every(g => gesetzt.has(g));
+      if (passt && (!imModell.current || gelesen.size === gesetzt.size)) { imModell.current = gelesen; return; }
+      const neu = [...gelesen].filter(g => !alt.has(g));
       if (!neu.length && alt.size === gelesen.size) return;
-      aktuell.current = gelesen;
+      imModell.current = aktuell.current = gelesen;
       setAuswahl(gelesen);
-      if (neu.length) melden.current?.(neu);
+      // ein einzelnes aus vielen markierten angeklickt: auch das ist eine neue Wahl
+      if (neu.length || gelesen.size === 1) melden.current?.(neu.length ? neu : [...gelesen]);
     };
     void lesen();
     const uhr = setInterval(lesen, TAKT_MS);
@@ -47,6 +53,7 @@ export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImMo
   const setzen = useCallback((guids: string[], zeigen = false) => {
     stand.current++;
     aktuell.current = new Set(guids);
+    imModell.current = null;
     setAuswahl(aktuell.current);
     if (!api) return;
     const viewer = api.viewer as unknown as { setSelection: (s: { modelObjectIds: ReturnType<typeof guidsZuBatch> }, m: string) => Promise<void> };
