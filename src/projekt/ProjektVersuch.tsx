@@ -25,14 +25,20 @@ export default function ProjektVersuch() {
   const [schritte, setSchritte] = useState<Schritt[]>([]);
   const [laeuft, setLaeuft] = useState<string | null>("Verbindung zu Trimble Connect");
   const [bereit, setBereit] = useState(false);
+  const [offen, setOffen] = useState(false);
   const [klick, setKlick] = useState("noch kein Klick im Modell");
   const melde = (s: Schritt) => { console.log("[Projekt-Versuch]", s.ok ? "ok" : "FEHLER", s.text, `${s.ms} ms`); setSchritte(v => [...v, s]); };
 
   useEffect(() => {
     let abgebrochen = false;
     let host: HostApi | null = null;
+    // Connect lädt die Projekt-App auf jeder Projektseite im Hintergrund (nur so kennt es den Menüeintrag). Token und Viewer
+    // darum erst anfordern, wenn der Benutzer den Eintrag öffnet, sonst käme die Zugriffsfrage auch im Explorer.
+    let oeffnen = () => {};
+    const geoeffnet = new Promise<void>(r => { oeffnen = r; });
     const onEvent = (event: string, args: unknown) => {
       if (abgebrochen) return;
+      if (event === "extension.command") oeffnen();
       verbindungsEreignis(event, args, host, viewerRef.current).catch(e => console.warn("[Projekt-Versuch] Token nicht erneuert:", text(e)));
       if (event === "viewer.onSelectionChanged") {
         const data = (args as { data?: Auswahl })?.data;
@@ -55,6 +61,9 @@ export default function ProjektVersuch() {
     }
     (async () => {
       const h = host = await schritt("Verbindung zu Trimble Connect", () => verbindeHost(onEvent, "4D Bauablauf DEV"));
+      setLaeuft("wartet auf das Öffnen über die Navigation");
+      await geoeffnet;
+      setOffen(true);
       const projekt = await schritt("Projekt", () => h.project.getProject(), p => p.name);
       const cloud = await schritt("Simulationen laden", () => cloudLaden(h), c => c.status === "ok" ? `${(c.data.sims as SimProjekt[]).length}` : c.status);
       const sims = cloud.status === "ok" ? cloud.data.sims as SimProjekt[] : [];
@@ -116,7 +125,7 @@ export default function ProjektVersuch() {
         {schritte.map((s, i) => <div key={i} style={s.ok ? undefined : { color: "var(--tc-red)" }}>{s.ok ? "✓" : "✗"} {s.text} ({(s.ms / 1000).toFixed(1)} s)</div>)}
         {laeuft && <div>… {laeuft}</div>}
       </div>
-      <iframe ref={iframeRef} src={viewerAdresse()} title="3D-Viewer" allow="fullscreen" style={{ flex: 1, minHeight: 0, width: "100%", border: 0 }} />
+      <iframe ref={iframeRef} src={offen ? viewerAdresse() : undefined} title="3D-Viewer" allow="fullscreen" style={{ flex: 1, minHeight: 0, width: "100%", border: 0 }} />
     </div>
   );
 }
