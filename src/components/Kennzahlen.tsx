@@ -2,7 +2,7 @@
 // direkt ins DOM, weil React-Rendern je Tag die Gantt-Nadel stocken lässt. Alle Wege (Abspielen, Schieber, Klick) laufen darüber.
 import { useLayoutEffect, useRef } from "react";
 import type { Kennzahlen as Daten } from "./abspielKennzahlen";
-import { indexAnPosition, kennzahlText, PERSONAL } from "./abspielKennzahlen";
+import { ERTRAG, indexAnPosition, kennzahlText, PERSONAL, restText } from "./abspielKennzahlen";
 
 interface Props {
   daten: Daten;
@@ -24,7 +24,7 @@ export default function Kennzahlen({ daten, minDate, tagRef, zeigeRef }: Props) 
         if (!feld) return;
         const wert = k.werte[i] ?? 0, anteil = k.gesamt ? Math.min(1, wert / k.gesamt) : 0;
         const text = feld.querySelector("[data-wert]"), prozent = feld.querySelector("[data-prozent]"), balken = feld.querySelector<HTMLElement>("[data-balken]");
-        if (text) text.textContent = `${k.id === PERSONAL ? "Ø " : ""}${kennzahlText(k, wert)} ${k.einheit}`;
+        if (text) text.textContent = `${k.id === PERSONAL ? "Ø " : ""}${kennzahlText(k, wert)}${k.id === ERTRAG ? "" : ` ${k.einheit}`}`;
         if (prozent) prozent.textContent = `${Math.floor(anteil * 100 + 1e-6)} %`;
         if (balken) balken.style.width = `${anteil * 100}%`;
       });
@@ -36,14 +36,14 @@ export default function Kennzahlen({ daten, minDate, tagRef, zeigeRef }: Props) 
 
   const ohneTag = daten.liste.filter(k => k.ohneTag);
   return (
-    <div style={{ marginTop: 8 }}>
-      <div ref={wurzel} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(112px, 1fr))", gap: 6 }}>
+    <div className="kennzahlen" style={{ marginTop: 8 }}>
+      <div ref={wurzel} className="kennzahlen-raster">
         {daten.liste.map(k => (
           <div key={k.id} title={k.id === PERSONAL
             ? "Durchschnittlich an diesem Tag arbeitende Personen (Personenstunden ÷ Std./Tag). Die Tagesspitze zeigt Tab AVOR."
             : "Stand am Ende dieses Tages laut Terminplan"}
             style={{ border: "1px solid var(--tc-border)", borderRadius: 4, padding: "5px 8px", minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: "var(--tc-text-3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{k.label}</div>
+            <div style={{ fontSize: 10, color: "var(--tc-text-3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{k.label}{k.id === ERTRAG ? " CHF" : ""}</div>
             <div data-wert style={{ fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }} />
             {k.gesamt === undefined ? <div style={{ fontSize: 10, color: "var(--tc-text-3)" }}>an diesem Tag</div> : (
               <>
@@ -58,7 +58,7 @@ export default function Kennzahlen({ daten, minDate, tagRef, zeigeRef }: Props) 
       </div>
       {ohneTag.length > 0 && (
         <div style={{ marginTop: 4, fontSize: 10, color: "#7a5a10" }} title="Diese Tasks haben keinen Termin oder liegen nur auf arbeitsfreien Tagen, darum erreicht der letzte Tag das Total nicht.">
-          Ohne Termin: {ohneTag.map(k => `${k.label} ${kennzahlText(k, k.ohneTag!)} ${k.einheit}`).join(", ")}
+          Ohne Termin: {ohneTag.map(k => `${k.label} ${restText(k.ohneTag!)} ${k.einheit}`).join(", ")}
         </div>
       )}
     </div>

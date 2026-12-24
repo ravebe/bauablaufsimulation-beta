@@ -88,6 +88,9 @@ const GANZ = new Intl.NumberFormat("de-CH", { maximumFractionDigits: 0 });
 const EINE = new Intl.NumberFormat("de-CH", { maximumFractionDigits: 1 });
 const MIO = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** Fehlende Menge im Hinweis: klein gegenüber dem Total, darum nie in Mio. */
+export const restText = (rest: number) => (rest >= 100 ? GANZ : EINE).format(rest);
+
 /** Zahl ohne Einheit. Die Grösse des Totals bestimmt die Stellen, damit die Anzeige beim Abspielen nicht springt. */
 export function kennzahlText(k: Kennzahl, wert: number): string {
   if (k.id === ERTRAG && (k.gesamt ?? 0) >= 1e6) return `${MIO.format(wert / 1e6)} Mio.`;

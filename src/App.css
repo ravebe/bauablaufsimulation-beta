@@ -379,3 +379,8 @@ input[type="number"]:not(.pfeile-immer), .no-spinner { -moz-appearance: textfiel
   animation: ladebalken-lauf 1.1s linear infinite; will-change: transform;
 }
 @keyframes ladebalken-lauf { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+
+/* Kennzahlen im Tab Abspielen: im schmalen Panel zwei je Zeile, sonst alle nebeneinander */
+.kennzahlen { container-type: inline-size; }
+.kennzahlen-raster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+@container (min-width: 380px) { .kennzahlen-raster { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); } }
