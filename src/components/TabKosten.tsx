@@ -1,5 +1,5 @@
 // TabKosten.tsx — Ertrag, Lohnkosten und Marge aus den Mengen × Stammdaten-Raten je Task, gruppiert nach Gewerk und
-// Bauteil-Kürzel. Rein lesend, keine Eingabe (Mengen/Kürzel werden im Tab Kalkulation gepflegt).
+// Bauteil-Kürzel. Keine Eingabe (Mengen/Kürzel werden im Tab Kalkulation gepflegt), einzig der Hinweis korrigiert falsche Mengen.
 //  - Ertrag     = Menge × Einheitspreis (Tab Ressourcen "Einheitspreis [CHF/Einh.]")
 //  - Lohnkosten = Menge × Leistungswert × Lohnansatz (Tab Ressourcen "Lohnansatz [CHF/h]")
 //  - Marge      = Ertrag − Lohnkosten
@@ -16,7 +16,7 @@ import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
 import { StatTile, CategoryBarChart, TimeSeriesChart, CockpitAbschnitt, useEingeklappt, FARBEN } from "./cockpitCharts";
 import PlausiHinweis from "./PlausiHinweis";
 
-interface Props { sim: SimProjekt | null; projectId?: string | null; api?: ApiInstance | null; sharedNadelTag?: React.MutableRefObject<number>; }
+interface Props { sim: SimProjekt | null; /** fehlt ohne Schreibrecht */ updateSim?: (s: SimProjekt) => void; projectId?: string | null; api?: ApiInstance | null; sharedNadelTag?: React.MutableRefObject<number>; }
 
 import { fmtZahlFix2 } from "./zahlFormat";
 // Tab Kosten: Beträge und Prozente immer mit genau 2 Nachkommastellen
@@ -33,7 +33,7 @@ function heuteIsoUndDatum(): { iso: string; datum: Date } {
   return { iso, datum };
 }
 
-export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }: Props) {
+export default function TabKosten({ sim, updateSim, projectId = null, api, sharedNadelTag }: Props) {
   const { eingeklappt, toggle: toggleEingeklappt } = useEingeklappt(projectId, "kosten");
   // null = Stammdaten-Reihenfolge (wie Tab Ressourcen), sonst höchster/niedrigster Ertrag zuoberst —
   // sortiert sowohl die Gewerk-Gruppen (nach Gesamtsumme) als auch die Kürzel-Zeilen darin.
@@ -138,7 +138,7 @@ export default function TabKosten({ sim, projectId = null, api, sharedNadelTag }
         <StatTile label="Stand heute" title={"Marge der bis heute (laut Gantt) ausgeführten Arbeiten: kumulierter Ertrag minus kumulierte Lohnkosten bis zum heutigen Tag."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
           sub={`${heute.toLocaleDateString("de-CH")} · Ertrag ${fmtChf(ertragHeute)} − Lohn ${fmtChf(lohnHeute)}`} />
       </div>
-      <PlausiHinweis sim={sim} preise />
+      <PlausiHinweis sim={sim} updateSim={updateSim} preise />
 
       {ausgewaehltesDatumIso && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, fontSize: 11, color: "var(--tc-text-3)" }}>

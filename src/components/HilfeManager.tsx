@@ -122,6 +122,7 @@ const THEMEN: Thema[] = [
     zusammenfassung: "Rein lesende Auswertung von Ertrag (Menge × Einheitspreis), Lohnkosten (Personenstunden × Lohnansatz) und Marge je Gewerk und Leistungsposition.",
     punkte: [
       "Keine Eingabe in diesem Tab — Leistungspositionen/Mengen werden in Kalkulation, Ansätze in Ressourcen gepflegt.",
+      "Gelber Hinweis «Mengen prüfen» (auch im Tab AVOR): Mengen, die nicht stimmen können, z.B. mm² statt m². «Mengen korrigieren» übernimmt die richtigen Werte in einem Klick, ↶ macht es rückgängig.",
       "Zeigt Ertrag, Lohnkosten und Marge (grün, negativ nach unten) je Gewerk sowie Ertrag, Lohnkosten und Marge kumuliert über die Zeit (Marge = Ertrag − Lohnkosten, kann anfangs negativ sein); die Tabelle unten je Leistungsposition mit Marge (negativ rot).",
       "Ist ein Basisplan festgelegt, zeigt die graue gestrichelte Linie «Ertrag Basisplan» den damals geplanten Ertrag. Spätere Änderungen an Preisen, Mengen oder Terminen verändern sie nicht.",
     ],
