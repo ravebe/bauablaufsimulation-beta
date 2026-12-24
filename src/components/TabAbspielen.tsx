@@ -252,7 +252,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   }
 
   // --- Zustand bei Tag aufbauen (Slider/Klick) — BATCHED ---
-  async function zustandBeiTag(tag: number) {
+  async function zustandBeiTag(tag: number, markierungVorher = selbstMarkiert.current) {
     if (!api || !aktiveSim || !minDate) return;
     const alleTasks = aktiveSim.tasks;
     const farbeEin = farbModusRef.current;
@@ -303,6 +303,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     if (colorBaustelleneinrichtung.length > 0) setzeZustandAsync(colorBaustelleneinrichtung, { color: FARBEN.baustelleneinrichtung });
     if (colorDrittprojekt.length > 0) setzeZustandAsync(colorDrittprojekt, { color: FARBEN.drittprojekt });
     if (selGuidsLocal.length > 0) await selektieren(selGuidsLocal);
+    else if (selbstMarkiert.current === markierungVorher) markierungAufheben.current(); // nichts im Bau: vorherige Markierung nicht stehen lassen
 
     const aktive = alleTasks.filter(t => t.objektGuids.length > 0 && istAktiv(t, tag));
     if (aktive.length > 0) { setAktiveTasksAnzeige(aktive); setStatus(aktive.map(t => t.name).join(", ")); }
@@ -486,12 +487,13 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   async function sliderChange(tag: number) {
     if (laeuft) return;
     setCurrentTag(tag); currentTagRef.current = tag;
+    const markierungVorher = selbstMarkiert.current; // ein Klick auf eine Gruppe markiert gleich danach neu, das soll bleiben
     // Debounce: nur letzten Wert ausführen
     if (sliderDebounceRef.current) clearTimeout(sliderDebounceRef.current);
     sliderDebounceRef.current = setTimeout(async () => {
       gestartet.current.clear(); beendet.current.clear();
       tasks.forEach(t => { const s = startPos(t, minDate!); const e = endPos(t, minDate!); if (bis(tag) >= s) gestartet.current.add(t.id); if (von(tag) >= e) beendet.current.add(t.id); });
-      await zustandBeiTag(tag);
+      await zustandBeiTag(tag, markierungVorher);
     }, 150);
   }
 
