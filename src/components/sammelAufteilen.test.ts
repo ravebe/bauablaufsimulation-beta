@@ -9,7 +9,7 @@ import { gruppenJeTask } from "./gruppenReihenfolge";
 
 const g = (id: string, name: string, outlineLevel: number): Task => ({ id, name, outlineLevel, isGroup: true, start: "2026-01-05", end: "2026-01-06", typ: "neubau", objektGuids: [] });
 const t = (id: string, name: string, objektGuids: string[], p: Partial<Task> = {}): Task => ({ id, name, outlineLevel: 3, start: "2026-01-05", end: "2026-01-06", typ: "neubau", objektGuids, ...p });
-const r = (x: number, y: number, b = 0.4, h = b): Grundriss => ({ x1: x - b / 2, x2: x + b / 2, y1: y - h / 2, y2: y + h / 2 });
+const r = (x: number, y: number, b = 0.4, h = b): Grundriss => ({ x1: x - b / 2, x2: x + b / 2, y1: y - h / 2, y2: y + h / 2, z1: 0, z2: 3 });
 
 // Et. 1 links (x 0–10), Et. 2 rechts (10–20); Et. 2 hat kein 2. OG
 const tasks = (): Task[] => [
@@ -63,7 +63,7 @@ describe("Sammelgruppen nach Lage aufteilen", () => {
     const api = { viewer: { getObjectBoundingBoxes: box } } as unknown as ApiInstance;
     const erg = await ladeBoxen(api, [...Array.from({ length: 600 }, (_, i) => `m:::${i}`), "n:::7", "n:::8", "kaputt"]);
     expect(box.mock.calls.map(c => [c[0], c[1].length])).toEqual([["m", 500], ["m", 100], ["n", 2]]);
-    expect(erg.get("n:::8")).toEqual({ x1: 1, y1: 1, x2: 2, y2: 2 });
+    expect(erg.get("n:::8")).toEqual({ x1: 1, y1: 1, x2: 2, y2: 2, z1: 0, z2: 1 });
     expect(erg.has("n:::7")).toBe(false);
   });
 });

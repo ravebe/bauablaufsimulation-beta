@@ -1,0 +1,57 @@
+// tragfolge.test.ts — Stützen und Wände kommen vor der Decke darüber, auch über Etappen hinweg und bei anderer Gliederung.
+import { describe, it, expect } from "vitest";
+import type { Task } from "../types";
+import { vorgaengerListe } from "../types";
+import type { Stammdaten } from "./stammdatenHelpers";
+import type { Grundriss } from "./sammelAufteilen";
+import { tragfolgeErgaenzen } from "./tragfolge";
+import { STANDARD_BEGRIFFE } from "./begriffe";
+
+const t = (id: string, kuerzel: string | undefined, guids: string[], extra: Partial<Task> = {}): Task =>
+  ({ id, name: id, start: "2026-01-05", end: "2026-01-06", typ: "neubau", objektGuids: guids, bauteilKuerzel: kuerzel, ...extra });
+const rate = (kuerzel: string, bezeichnung: string) => ({ kuerzel, bezeichnung });
+const stamm = { gewerke: [{ key: "beton", label: "Beton", einheit: "m³", raten: [rate("D", "Decke"), rate("S", "Stütze"), rate("M", "Mauerwerk nicht tragend"), rate("F", "Slab")] }] } as unknown as Stammdaten;
+const q = (x: number, y: number, breite: number, z1: number, z2: number): Grundriss => ({ x1: x - breite / 2, x2: x + breite / 2, y1: y - breite / 2, y2: y + breite / 2, z1, z2 });
+const boxen = new Map<string, Grundriss>([
+  ["d1", q(5, 5, 10, 3, 3.3)], ["d2", q(15, 5, 10, 3, 3.3)], ["d1oben", q(5, 5, 10, 6.3, 6.6)],
+  ["s1", q(2, 2, 0.4, 0, 3)], ["s2", q(12, 2, 0.4, 0, 2.95)], ["dorn", q(3, 3, 0.1, 2.8, 3.1)], ["m", q(4, 4, 3, 0, 3)],
+]);
+const vor = (tasks: Task[], id: string) => vorgaengerListe(tasks.find(x => x.id === id)!).map(v => v.id);
+
+describe("tragfolge", () => {
+  it("setzt die Stütze vor die Decke darüber, nicht vor andere Decken", () => {
+    const e = tragfolgeErgaenzen([t("D1", "D", ["d1"]), t("D2", "D", ["d2"]), t("Doben", "D", ["d1oben"]), t("S1", "S", ["s1"]), t("S2", "S", ["s2"])], stamm, boxen);
+    expect(vor(e.tasks, "D1")).toEqual(["S1"]);
+    expect(vor(e.tasks, "D2")).toEqual(["S2"]);
+    expect(vor(e.tasks, "Doben")).toEqual([]);
+    expect(e).toMatchObject({ decken: 2, verknuepfungen: 2 });
+    expect(e.tasks[0].autoVorgaenger).toEqual(["S1"]);
+  });
+
+  it("lässt nicht tragende, zu kleine und Bauteile ohne Lage weg", () => {
+    const tasks = [t("D1", "D", ["d1"]), t("M", "M", ["m"]), t("Dorn", "S", ["dorn"]), t("ohne", "S", ["fehlt"])];
+    expect(tragfolgeErgaenzen(tasks, stamm, boxen).tasks).toBe(tasks);
+  });
+
+  it("ergänzt nichts, was schon gesichert ist, und erzeugt keinen Zirkelbezug", () => {
+    const gesichert = [t("D1", "D", ["d1"], { predecessorId: "Z" }), t("Z", undefined, [], { predecessorId: "S1" }), t("S1", "S", ["s1"])];
+    expect(tragfolgeErgaenzen(gesichert, stamm, boxen).tasks).toBe(gesichert);
+    const zirkel = [t("D1", "D", ["d1"]), t("S1", "S", ["s1"], { predecessorId: "D1" })];
+    expect(tragfolgeErgaenzen(zirkel, stamm, boxen).tasks).toBe(zirkel);
+  });
+
+  it("ein beim Optimieren ergänzter Vorgänger zählt nicht als gesichert, er wird zum festen", () => {
+    const tasks = [t("D1", "D", ["d1"], { predecessorId: "S1", optimierung: { vorgaenger: ["S1"] } as Task["optimierung"] }), t("S1", "S", ["s1"])];
+    const e = tragfolgeErgaenzen(tasks, stamm, boxen).tasks[0];
+    expect(vorgaengerListe(e)).toEqual([{ id: "S1", lagDays: 0 }]);
+    expect(e.autoVorgaenger).toEqual(["S1"]);
+    expect(e.optimierung?.vorgaenger).toEqual([]);
+  });
+
+  it("richtet sich nach den Begriffen des Projekts", () => {
+    const tasks = [t("D1", "F", ["d1"]), t("S1", "S", ["s1"])];
+    expect(tragfolgeErgaenzen(tasks, stamm, boxen).verknuepfungen).toBe(0);
+    expect(tragfolgeErgaenzen(tasks, stamm, boxen, { ...STANDARD_BEGRIFFE, platten: ["Slab"] }).verknuepfungen).toBe(1);
+    expect(tragfolgeErgaenzen(tasks, stamm, boxen, { ...STANDARD_BEGRIFFE, platten: ["Slab"], nichtTragend: ["Stütze"] }).verknuepfungen).toBe(0);
+  });
+});

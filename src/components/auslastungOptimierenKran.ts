@@ -7,6 +7,9 @@
 //  - Vergabe je Zeitschritt: zuerst laufende Tasks, dann neue Tasks nach der gewählten Reihenfolge (kritischer Pfad = längste
 //    Restkette über die Nachfolger zuerst), zuletzt Verstärkung; mit lueckenFuellen ziehen untätige Leute eines Kran-Pools Tasks
 //    ohne Vorgänger vor.
+//  - Ein angefangener Task wird in einem Zug fertig: laufende Tasks bekommen Personal in der Folge ihres Beginns, und ein neuer
+//    beginnt erst, wenn die Leute seiner späteren Schritte (z.B. Bewehrung nach der Schalung) rechtzeitig frei werden (startbremse).
+//    Sonst schalt der Baumeister überall an, und die Tasks bleiben wochenlang liegen, weil weniger Bewehrer als Schaler da sind.
 //  - Arbeitstag = Std./Tag (Tab Ressourcen): ein Tag leistet je Person genau so viele Stunden; was keinen Platz mehr hat, geht am
 //    nächsten Tag weiter (eine Arbeit darf sich über mehrere Tage ziehen). Bleibt einem Task am Ende eines Tages höchstens
 //    UEBERSTUNDEN_ANTEIL seiner Arbeit, wird er am selben Tag in Überstunden fertig statt einen weiteren Tag zu belegen.
@@ -30,10 +33,12 @@ import {
 } from "./zeitHelpers";
 import { kraeneDesTasks } from "./kranHelpers";
 import { tagesArbeitBasis, gueltigeTagesArbeit } from "./avorHelpers";
-import { Zeitschritt, vergebeZeitschritt, slotsProTag, kranSchluessel, UEBERSTUNDEN_ANTEIL } from "./ablaufKern";
+import { Zeitschritt, vergebeZeitschritt, slotsProTag, kranSchluessel, kolonnenSchluessel, UEBERSTUNDEN_ANTEIL } from "./ablaufKern";
 import type { KernPhase, KernAufgabe } from "./ablaufKern";
 export { MAX_VERSTAERKUNG, MAX_UEBERZUG, UEBERSTUNDEN_ANTEIL } from "./ablaufKern";
 const EPS = 1e-6;
+/** So viele Arbeitstage darf ein Task zwischen zwei Schritten voraussichtlich auf Personal warten, damit er trotzdem beginnt */
+const WARTEN_ERLAUBT_TAGE = 0.5;
 
 /** Welche Tasks zuerst Personal bekommen, wenn mehrere gleichzeitig möglich sind: "kritischerPfad" = längste Restkette zuerst
  *  (kürzestes Bauprogramm), "startdatum" = frühester aktueller Start zuerst (wenn das Gantt z.B. nach Etappen statt nach Datum
@@ -333,6 +338,47 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
   const zuerst = kranfundamentKette([...zustand.values()].map(z => z.t), optionen.kranfundament);
   const prio = (a: TaskZ, b: TaskZ) => Number(zuerst.has(b.t.id)) - Number(zuerst.has(a.t.id)) || nachReihenfolge(a, b);
   const aufgabe = (z: TaskZ): KernAufgabe<TaskZ> => ({ ref: z, phasen: z.schritte[z.schritt], kranIds: kraeneDesTasks(z.t, kraene) });
+  /** Wer eine Arbeit an diesem Tag leisten kann: Pools unter den Kränen des Tasks, sonst die Kolonne (leer = ohne Grenze oder heute
+   *  niemand da). Gilt den ganzen Tag, darum je Tag gemerkt. */
+  const leuteHeute = { iso: "", je: new Map<PhaseZ, { key: string; anzahl: number }[]>() };
+  const leuteFuer = (zs: Zeitschritt<TaskZ>, iso: string, z: TaskZ, p: PhaseZ): { key: string; anzahl: number }[] => {
+    if (leuteHeute.iso !== iso) { leuteHeute.iso = iso; leuteHeute.je.clear(); }
+    let erg = leuteHeute.je.get(p);
+    if (erg) return erg;
+    const pools = zs.poolsDer(p, kraeneDesTasks(z.t, kraene)).map(x => ({ key: x.key, anzahl: zs.poolGroesseVon(x.key) }));
+    erg = zs.istUnbegrenzt(p.unternehmer) ? [] : (pools.length ? pools : [{ key: kolonnenSchluessel(p.gewerkKey, p.unternehmer), anzahl: p.kolonne }])
+      .map(x => ({ key: x.key, anzahl: Math.min(x.anzahl, zs.grenzeVon(p.unternehmer)) })).filter(x => x.anzahl > 0);
+    leuteHeute.je.set(p, erg);
+    return erg;
+  };
+  /** Prüfung, ob ein neuer Task jetzt beginnen darf: Die Arbeit, die bei den Leuten seiner späteren Schritte schon ansteht (Rückstau in
+   *  Zeitschritten), muss erledigt sein, bis er so weit ist. Ohne Rückstau darf er immer beginnen, der Bau bleibt also nie stehen. */
+  const startbremse = (zs: Zeitschritt<TaskZ>, iso: string, laufend: TaskZ[]) => {
+    const rueckstau = new Map<string, number>();
+    const einreihen = (z: TaskZ) => {
+      for (const p of z.schritte.flat()) {
+        if (p.rest <= EPS) continue;
+        const wer = leuteFuer(zs, iso, z, p);
+        for (const x of wer) rueckstau.set(x.key, (rueckstau.get(x.key) ?? 0) + p.rest / (x.anzahl * slotStd) / wer.length);
+      }
+    };
+    laufend.forEach(einreihen);
+    return (z: TaskZ): boolean => {
+      const sofort = z.schritte[0].flatMap(p => leuteFuer(zs, iso, z, p).map(x => x.key));
+      if (!zuerst.has(z.t.id)) {
+        let bisDahin = WARTEN_ERLAUBT_TAGE * N;
+        for (const [i, schritt] of z.schritte.entries()) {
+          if (i > 0) for (const p of schritt) {
+            const andere = leuteFuer(zs, iso, z, p).filter(x => !sofort.includes(x.key));
+            if (andere.length && Math.min(...andere.map(x => rueckstau.get(x.key) ?? 0)) > bisDahin + EPS) return false;
+          }
+          bisDahin += Math.max(0, ...schritt.map(p => p.rest / (p.kolonne * slotStd)));
+        }
+      }
+      if (sofort.length) einreihen(z); // kann heute beginnen → zählt für die nächsten mit
+      return true;
+    };
+  };
   const maxSlots = 60 * 260 * N; // Schutz: 60 Jahre
   let slot = 0;
 
@@ -358,7 +404,9 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
         if (z.fixDauer !== null) abschliessen(z, f, f + z.fixDauer);
       }
     }
-    const laufend = offen.filter(z => !z.fertig && z.erste !== null).sort(prio);
+    // angefangene zuerst fertig machen: Kranfundamente, dann in der Folge ihres Beginns
+    const laufend = offen.filter(z => !z.fertig && z.erste !== null)
+      .sort((a, b) => Number(zuerst.has(b.t.id)) - Number(zuerst.has(a.t.id)) || a.erste! - b.erste! || prio(a, b));
     const t0 = slot * SLOT;
     const bereit = offen.filter(z => !z.fertig && z.erste === null && z.frueheste !== null && z.frueheste <= t0 + EPS).sort(prio);
     // Lückenfüller: Tasks ohne Vorgänger, deren bisheriger Start noch kommt (frühester zuerst)
@@ -406,7 +454,8 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
       const ueberlappung = Math.min((s + 1) * slotStd, f.lauf.bis) - Math.max(s * slotStd, f.lauf.von);
       if (ueberlappung > EPS) zs.vorbelegen(f.phase, f.kranIds, f.lauf.leute, ueberlappung / slotStd, f.lauf.pool);
     }
-    const vergabe = vergebeZeitschritt(zs, [...laufend, ...bereit].map(aufgabe), fueller.map(aufgabe));
+    const darfBeginnen = startbremse(zs, iso, laufend);
+    const vergabe = vergebeZeitschritt(zs, [...laufend, ...bereit.filter(darfBeginnen)].map(aufgabe), fueller.filter(darfBeginnen).map(aufgabe));
 
     // Arbeit leisten
     for (const v of vergabe) {

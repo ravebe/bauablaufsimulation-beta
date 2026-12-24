@@ -90,7 +90,7 @@ export function optimierungUebernehmen(aktuell: Task[], ergebnis: Task[]): Task[
     const n = neuById.get(t.id);
     if (!n || n === t) return t;
     return { ...t, start: n.start, end: n.end, startZeit: n.startZeit, endZeit: n.endZeit,
-      predecessorId: n.predecessorId, lagDays: n.lagDays, weitereVorgaenger: n.weitereVorgaenger, optimierung: n.optimierung, tagesArbeit: n.tagesArbeit };
+      predecessorId: n.predecessorId, lagDays: n.lagDays, weitereVorgaenger: n.weitereVorgaenger, autoVorgaenger: n.autoVorgaenger, optimierung: n.optimierung, tagesArbeit: n.tagesArbeit };
   });
 }
 
