@@ -5,7 +5,7 @@ import type { SimProjekt, Task } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import { projektzeitraum } from "./avorHelpers";
 import { formatDatum, parseDateUniversal, getOutlineLevel, istGruppe, gruppenDaten, berechneNummern, nsKey, sucheSortiereTasks, TASK_TYP_FARBE, TASK_TYP_LABEL, vorgaengerListe, vorgaengerTitel, automatischeVorgaenger, VORGAENGER_FARBE, massgebenderVorgaenger } from "../types";
-import { LEERER_KALENDER } from "./kalenderHelpers";
+import { LEERER_KALENDER, toIso } from "./kalenderHelpers";
 import { dauerTage, fmtDauer, startPos, endPos, datumZeitBeiPos, schrittTage } from "./zeitHelpers";
 import GanttChart from "./GanttChart";
 import { bindeListenScroll, useSelektionFokus, zentriereZeile } from "./listenScroll";
@@ -15,10 +15,14 @@ import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
 import { useBasisplanAnzeige } from "../hooks/useBasisplanAnzeige";
 import { useFortschritt } from "../hooks/useFortschritt";
+import { useKennzahlen } from "../hooks/useKennzahlen";
+import Kennzahlen from "./Kennzahlen";
 
 interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim: SimProjekt | null; aktivesModellId: string | null; taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer"; sharedNadelTag?: React.MutableRefObject<number>; onIfcExport?: () => void;
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
-  updateSim?: (s: SimProjekt) => void; }
+  updateSim?: (s: SimProjekt) => void;
+  /** Tab ist gerade offen: nur dann werden die Kennzahlen gerechnet */
+  sichtbar?: boolean; }
 
 const FARBEN = TASK_TYP_FARBE;
 // Typen mit demselben Zeit-Verhalten wie "temporaer" (sichtbar von Start bis Ende, dann ausgeblendet) —
@@ -33,10 +37,12 @@ function tagVonDatum(s: string, min: Date): number {
   return Math.round((d.getTime() - min.getTime()) / 86400000);
 }
 
-export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim }: Props) {
+export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim, sichtbar = true }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
   const fortschritt = useFortschritt(aktiveSim);
+  const { daten: kennzahlen, menue: kennzahlenMenue } = useKennzahlen(aktiveSim, projectId, sichtbar);
+  const kennzahlenZeigen = useRef<((position: number) => void) | null>(null);
   // ohne die entfallenen Tasks: hier stehen nur Tasks, die sich abspielen lassen
   const basisplanVorhanden = useMemo(() => basisplanZeilen?.filter(z => z.art !== "entfallen"), [basisplanZeilen]);
   const kalender = aktiveSim?.kalender ?? LEERER_KALENDER;
@@ -420,6 +426,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
         const text = datumRef.current?.firstChild; // denselben Textknoten wie React ändern (nicht ersetzen)
         if (text) text.nodeValue = datumZeitBeiPos(minDate, tagAnzeige, ganzerTagRef.current ? "tage" : aktiveSim!.zeiteinheit, totalTage);
         if (sliderRef.current) sliderRef.current.value = String(tagAnzeige);
+        kennzahlenZeigen.current?.(tagAnzeige);
         if (!ganttOffenRef.current) setCurrentTag(tagAnzeige);
       }
       pruefeTaskEvents(neuerTag);
@@ -536,10 +543,11 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
             onChange={e => sliderChange(Number(e.target.value))} disabled={laeuft} style={{ width: "100%", margin: "4px 0 0" }} />
           {/* Start | aktuelles Datum | Ende — unter dem Slider */}
           <div style={{ display: "flex", alignItems: "baseline", fontSize: 11, color: "var(--tc-text-3)" }}>
-            <span style={{ flex: 1 }}>{formatDatum(minDate.toISOString().slice(0, 10))}</span>
+            <span style={{ flex: 1 }}>{formatDatum(toIso(minDate))}</span>
             <span ref={datumRef} style={{ fontSize: 13, fontWeight: 700, color: "var(--tc-text)" }}>{aktuellesDatum}</span>
-            <span style={{ flex: 1, textAlign: "right" }}>{formatDatum(maxDate.toISOString().slice(0, 10))}</span>
+            <span style={{ flex: 1, textAlign: "right" }}>{formatDatum(toIso(maxDate))}</span>
           </div>
+          {kennzahlen && <Kennzahlen daten={kennzahlen} minDate={minDate} tagRef={currentTagRef} zeigeRef={kennzahlenZeigen} />}
         </div>
       )}
 
@@ -568,7 +576,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
           onClick={() => setGanttOffen(g => !g)}>
           {ganttOffen ? "☰ Liste" : "▤ Gantt"}
         </button>
-        <PunkteMenu title="Optionen / Export" abschnitte={[
+        <PunkteMenu title="Optionen, Kennzahlen, Export" abschnitte={[
           ...((ganttOffen || (aktiveSim.zeiteinheit ?? "tage") !== "tage") ? [{ titel: "Optionen", eintraege: [
             ...((aktiveSim.zeiteinheit ?? "tage") !== "tage" && updateSim ? [{
               label: ganzerTag ? "Genau nach Uhrzeit abspielen" : "Ganzen Tag anzeigen",
@@ -583,6 +591,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
               onClick: () => setFreieTageAus(!freieTageAus),
             }, ...basisplanMenue] : []),
           ] }] : []),
+          ...(kennzahlenMenue.length > 0 ? [{ titel: "Kennzahlen", eintraege: kennzahlenMenue }] : []),
           ...(exportEintraege(aktiveSim, onIfcExport).length > 0 ? [{ titel: "Export", eintraege: exportEintraege(aktiveSim, onIfcExport) }] : []),
         ]} />
       </div>
