@@ -82,31 +82,38 @@ export function sollTermine(t: Task, basisplan?: Basisplan): { start?: string; e
   return { start: iso(quelle.start), end: iso(quelle.end), neu: !!basisplan && !b };
 }
 
-function statusAus(fertig: string | undefined, begonnen: boolean, soll: { start?: string; end?: string }, stichtag: string): IstStatus {
+/** gemeldet = ausdrücklich «In Arbeit»: das geht vor «Verspätet», sonst sähe man die Meldung bei einem Task im Verzug nicht */
+function statusAus(fertig: string | undefined, gemeldet: boolean, begonnen: boolean, soll: { start?: string; end?: string }, stichtag: string): IstStatus {
   if (fertig) return soll.start && fertig < soll.start ? "voraus" : "fertig";
+  if (gemeldet) return "arbeit";
   if (soll.end && soll.end < stichtag) return "spaet";
   return begonnen ? "arbeit" : "offen";
 }
 
-const begonnen = (t: Task, stichtag: string) => !!istBeginn(t, stichtag) || fortschritt(t, stichtag).fertig > 0;
+/** Soll-Ende vorbei und nicht fertig, auch wenn der Task oder das Bauteil in Arbeit ist */
+export function imVerzug(t: Task, stichtag: string, basisplan?: Basisplan, guid?: string): boolean {
+  const ende = sollTermine(t, basisplan).end;
+  return !!ende && ende < stichtag && !(guid === undefined ? istEnde(t, stichtag) : fertigAm(t, guid, stichtag));
+}
 
 /** Status des ganzen Tasks am Stichtag (YYYY-MM-DD) */
 export function status(t: Task, stichtag: string, basisplan?: Basisplan): IstStatus {
-  return statusAus(istEnde(t, stichtag), begonnen(t, stichtag), sollTermine(t, basisplan), stichtag);
+  return statusAus(istEnde(t, stichtag), !!istBeginn(t, stichtag), fortschritt(t, stichtag).fertig > 0, sollTermine(t, basisplan), stichtag);
 }
 
 /** Status jedes Bauteils in diesem Task am Stichtag */
 export function bauteilStatus(t: Task, stichtag: string, basisplan?: Basisplan): Map<string, IstStatus> {
   const soll = sollTermine(t, basisplan);
-  return new Map(t.objektGuids.map(g => [g, statusAus(fertigAm(t, g, stichtag), !!arbeitSeit(t, g, stichtag), soll, stichtag)]));
+  return new Map(t.objektGuids.map(g => [g, statusAus(fertigAm(t, g, stichtag), !!arbeitSeit(t, g, stichtag), false, soll, stichtag)]));
 }
 
-/** Ein Bauteil in mehreren Tasks: fertig erst, wenn es überall fertig ist; sonst zählt der dringendste offene Stand */
+/** Ein Bauteil in mehreren Tasks: fertig erst, wenn es überall fertig ist; sonst zählt «In Arbeit» vor «Verspätet» vor «Offen» */
 function zusammen(liste: IstStatus[]): IstStatus {
   const offen = liste.filter(s => s !== "fertig" && s !== "voraus");
   if (offen.length === 0) return liste.includes("fertig") ? "fertig" : "voraus";
+  if (offen.includes("arbeit")) return "arbeit"; // gemeldet, siehe statusAus
   if (offen.includes("spaet")) return "spaet";
-  return offen.includes("arbeit") || offen.length < liste.length ? "arbeit" : "offen";
+  return offen.length < liste.length ? "arbeit" : "offen";
 }
 
 export interface IstZeile {

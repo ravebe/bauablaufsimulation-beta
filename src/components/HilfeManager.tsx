@@ -154,7 +154,7 @@ const THEMEN: Thema[] = [
       "Melden kann, wer die Simulation bearbeiten darf. Alle anderen sehen den Stand nur an.",
       "Liegt ein Bauteil in mehreren Tasks, fragt die App, welcher Task gemeint ist. In der Übersicht und im 3D gilt es erst als fertig, wenn es in allen seinen Tasks fertig ist.",
       "«Stand am» zeigt den Stand eines beliebigen Tages. Meldungen nach diesem Tag zählen dann noch nicht.",
-      "Status: Fertig = gemeldet. Voraus = fertig vor dem geplanten Beginn. Verspätet = geplantes Ende vorbei und nicht fertig. In Arbeit = so gemeldet; ein Task ist auch in Arbeit, sobald etwas darin fertig ist. Offen = noch nichts gemeldet. Verglichen wird mit dem Basisplan, ohne Basisplan (oder für neue Tasks) mit dem aktuellen Terminplan.",
+      "Status: Fertig = gemeldet. Voraus = fertig vor dem geplanten Beginn. Verspätet = geplantes Ende vorbei, nicht fertig und nicht als «In Arbeit» gemeldet (gemeldete zählen als In Arbeit, mit dem Zusatz «verspätet»). In Arbeit = so gemeldet; ein Task ist auch in Arbeit, sobald etwas darin fertig ist. Offen = noch nichts gemeldet. Verglichen wird mit dem Basisplan, ohne Basisplan (oder für neue Tasks) mit dem aktuellen Terminplan.",
       "Solange dieser Tab offen ist, sind die Bauteile im 3D nach Status eingefärbt. Beim Verlassen erscheinen sie wieder in ihren Modellfarben. Tasks vom Typ Bestand haben keinen Fortschritt.",
       "Im Gantt (Tab Bauteile und Abspielen) zeigt ein dunkles Band im Balken den fertigen Anteil, dazu die Spalte «Fertig». Beides erscheint mit der ersten Meldung.",
       "Die Meldungen überstehen Modellwechsel, erneuten Gantt-Import und das Umhängen von Bauteilen. «Projekt kopieren» nimmt sie nur mit, wenn der Haken «Baufortschritt» gesetzt ist.",
