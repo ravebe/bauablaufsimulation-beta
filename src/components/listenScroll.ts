@@ -46,6 +46,14 @@ export function zentriereZeile(container: HTMLElement, row: HTMLElement) {
   container.scrollTop += dy;
 }
 
+/** Beim Abspielen: die laufenden Tasks im Blick behalten. Gescrollt wird nur, wenn keiner davon sichtbar ist (sonst springt
+ *  die Liste bei jedem Tag); dann steht der erste im oberen Drittel. bereiche = Lage der laufenden Zeilen im Inhalt (px). */
+export function folgeScroll(scrollTop: number, hoehe: number, bereiche: { oben: number; unten: number }[]): number {
+  if (hoehe <= 0 || bereiche.length === 0) return scrollTop;
+  if (bereiche.some(b => b.oben >= scrollTop && b.unten <= scrollTop + hoehe)) return scrollTop;
+  return Math.max(0, bereiche[0].oben - hoehe / 3);
+}
+
 /**
  * Meldet eine NEUE Modell-Selektion (Bauteile im 3D-Modell markiert). Beim Einhängen der Komponente (z.B. Wechsel
  * Liste ↔ Gantt) wird die bestehende Selektion nicht erneut gemeldet, damit die gemerkte Scroll-Lage bleibt.

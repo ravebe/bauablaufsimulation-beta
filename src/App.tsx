@@ -493,6 +493,7 @@ export default function App() {
               sharedNadelTag={sharedNadelTag}
               onIfcExport={aktiveIfcExport}
               updateSim={readOnly ? undefined : updateSim}
+              sichtbar={aktTab === "abspielen"}
             />
           </FehlerGrenze>
         </div>
