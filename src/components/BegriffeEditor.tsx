@@ -13,6 +13,7 @@ const LISTEN: [ListenFeld, string, string][] = [
   ["alleEtappen", "Gilt für alle Etappen", "So beginnt der Name von Gruppen, die zu jeder Etappe gehören"],
   ["geschosse", "Geschoss mit Nummer", "z.B. «Level 2» oder «3. Stock». UG, EG, OG, Attika und Dach kennt die App immer"],
   ["platten", "Platten", "In der Bezeichnung der Leistungsposition: trägt das Geschoss darüber"],
+  ["nichtTragend", "Nicht tragend", "Im Task-Namen oder in der Leistungsposition: darf nach der Decke darüber kommen"],
   ["fundamente", "Fundamente", "In der Bezeichnung der Leistungsposition"],
   ["kranfundament", "Kranfundament", "Im Task-Namen: wird zuerst gebaut"],
   ["kranaussparung", "Kranaussparung", "Im Task-Namen: wird nach dem Kranabbau geschlossen"],

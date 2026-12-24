@@ -206,6 +206,7 @@ export interface Begriffe {
   /** Wörter vor oder nach der Nummer eines Geschosses (UG, EG, OG, Dach usw. kennt die App immer) */ geschosse?: string[];
   /** von Hand festgelegte Reihenfolge von Gruppen, z.B. Geschosse von unten nach oben */ reihenfolge?: string[];
   /** in der Bezeichnung der Leistungsposition: trägt das Geschoss darüber */ platten?: string[];
+  /** im Task-Namen oder in der Bezeichnung der Leistungsposition: trägt die Decke darüber nicht */ nichtTragend?: string[];
   /** in der Bezeichnung der Leistungsposition */ fundamente?: string[];
   /** im Task-Namen */ kranfundament?: string[];
   /** im Task-Namen */ kranaussparung?: string[];

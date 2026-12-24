@@ -13,6 +13,7 @@ export const STANDARD_BEGRIFFE: AlleBegriffe = {
   geschosse: ["Level", "Ebene", "Stock", "Stockwerk", "Etage", "Geschoss"],
   reihenfolge: [],
   platten: ["Decke", "Bodenplatte"],
+  nichtTragend: ["nicht tragend", "nichttragend", "Brüstung", "Fassade", "Dämmung"],
   fundamente: ["Fundament"],
   kranfundament: ["Kranfund"],
   kranaussparung: ["Kranaussparung", "Kranöffnung"],

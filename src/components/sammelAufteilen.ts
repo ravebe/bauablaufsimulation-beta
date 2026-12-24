@@ -10,8 +10,8 @@ import { istSammelgruppe, werteSortieren } from "./gruppieren";
 import { STANDARD_BEGRIFFE } from "./begriffe";
 import type { AlleBegriffe } from "./begriffe";
 
-/** Grundriss eines Bauteils (Meter, Modellkoordinaten) */
-export interface Grundriss { x1: number; y1: number; x2: number; y2: number }
+/** Umschliessender Quader eines Bauteils (Meter, Modellkoordinaten): Grundriss und Höhe z1 bis z2 */
+export interface Grundriss { x1: number; y1: number; x2: number; y2: number; z1: number; z2: number }
 
 const blaetter = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
 
@@ -25,7 +25,7 @@ export function aufteilbareGruppen(tasks: Task[], b: AlleBegriffe = STANDARD_BEG
   return [...erg];
 }
 
-/** Grundrisse der Bauteile aus dem Viewer ("modelId:::runtimeId" → Rechteck). Bauteile ohne Geometrie fehlen. */
+/** Quader der Bauteile aus dem Viewer ("modelId:::runtimeId" → Quader). Bauteile ohne Geometrie fehlen. */
 export async function ladeBoxen(api: ApiInstance, guids: string[]): Promise<Map<string, Grundriss>> {
   const jeModell = new Map<string, number[]>();
   for (const g of new Set(guids)) {
@@ -39,7 +39,7 @@ export async function ladeBoxen(api: ApiInstance, guids: string[]): Promise<Map<
     const boxen = await mitTimeout(api.viewer.getObjectBoundingBoxes(modell, ids.slice(i, i + 500)), 30000, "Lage der Bauteile");
     for (const { id, boundingBox: b } of boxen ?? []) {
       if (!b?.min || !b.max) continue;
-      const r = { x1: b.min.x, y1: b.min.y, x2: b.max.x, y2: b.max.y };
+      const r = { x1: b.min.x, y1: b.min.y, x2: b.max.x, y2: b.max.y, z1: b.min.z, z2: b.max.z };
       if (Object.values(r).every(Number.isFinite) && r.x1 <= r.x2 && r.y1 <= r.y2) erg.set(`${modell}:::${id}`, r);
     }
   }

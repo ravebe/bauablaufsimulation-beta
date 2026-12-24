@@ -41,6 +41,21 @@ describe("Auslastung optimieren mit Kranpersonal", () => {
       .toEqual(["A 2026-11-09–2026-11-10"]);
   });
 
+  it("Task läuft in einem Zug: die Schalung beginnt nicht überall, wenn die wenigen Bewehrer nicht nachkommen", () => {
+    // Je Task 16 h Schalung (½ Tag zu viert) und 16 h Bewehrung (1 Tag zu zweit): die Schalung wäre viermal so schnell wie die Bewehrung
+    const ablauf = { ...stammdaten, gewerke: stammdaten.gewerke.map((g, i) => ({ ...g, raten: g.raten.map(r => ({ ...r, schritt: String(i + 1) })) })) } as Stammdaten;
+    const ts = Array.from({ length: 12 }, (_, i) => task(`T${i}`, { mengen: { sch: 16, bew: 16 } }));
+    const k = kran([{ unternehmer: "Bau AG", personen: 8 }, { unternehmer: "Eisen GmbH", personen: 2 }]);
+    for (const r of ["kritischerPfad", "startdatum", "gantt"] as const) {
+      const neu = optimiereAuslastung(ts, ablauf, KAL, "tage", k, r);
+      const tage = (t: Task) => (Date.parse(t.end) - Date.parse(t.start)) / 864e5 + 1;
+      // Bauende bleibt, was die Bewehrung braucht: 12 Arbeitstage (+ ½ Tag Schalung davor)
+      expect(neu.map(t => t.end).sort().at(-1)! <= "2026-11-25", r).toBe(true);
+      // höchstens 3 Arbeitstage; über ein Wochenende 5 Kalendertage
+      expect(Math.max(...neu.map(tage)), r).toBeLessThanOrEqual(5);
+    }
+  });
+
   it("Kranfundament und sein Vorgänger kommen in jeder Reihenfolge zuerst", () => {
     const ts = [task("A", { mengen: { sch: 64 } }), task("A2", { mengen: { sch: 64 }, predecessorId: "A" }), task("V", { mengen: { sch: 32 } }),
       task("F", { name: "Bodenplatte _ FU_Et. Kranfund.", mengen: { sch: 32 }, predecessorId: "V" })];
