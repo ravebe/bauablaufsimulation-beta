@@ -121,7 +121,7 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
   };
 
   return (
-    <div style={{ padding: 14, fontSize: 12 }}>
+    <div style={{ padding: 14, paddingBottom: markiert.length ? 180 : 14, fontSize: 12 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 12px", marginBottom: 10 }}>
         <div style={{ flex: "1 1 220px", minWidth: 0 }}>
           <div style={{ fontSize: 15, fontWeight: 600 }}>{u.gesamt.fertig} von {u.gesamt.alle} {mitBauteilen ? "Bauteilen" : "Tasks"} fertig, {prozent(u.gesamt)} %</div>
@@ -142,27 +142,28 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, api, model
         ))}
       </div>
 
+      {/* bleibt auch beim Markieren stehen, sonst springt die Liste unter dem Finger weg */}
       {mitBauteilen && (
-        <div style={{ position: "sticky", top: 0, zIndex: 2, padding: "10px 12px", marginBottom: 10, borderRadius: 4, border: `1px solid ${markiert.length ? "#d9a900" : "var(--tc-border)"}`, background: markiert.length ? "#fff8df" : "#f7f9fb" }}>
-          {markiert.length === 0 ? (
-            <div style={{ color: "var(--tc-text-2)", lineHeight: 1.5 }}>
-              {fremd > 0 ? `${anzahlText(fremd, "Bauteil ist", "Bauteile sind")} markiert, ${fremd === 1 ? "gehört" : "gehören"} aber zu keinem Task mit Fortschritt.`
-                : readOnly ? "Du kannst den Stand ansehen. Melden kann, wer diese Simulation bearbeiten darf." : "Bauteile im 3D oder in der Liste markieren, um sie fertig zu melden."}
+        <div style={{ padding: "10px 12px", marginBottom: 10, borderRadius: 4, border: "1px solid var(--tc-border)", background: "#f7f9fb", color: "var(--tc-text-2)", lineHeight: 1.5 }}>
+          {fremd > 0 && markiert.length === 0 ? `${anzahlText(fremd, "Bauteil ist", "Bauteile sind")} markiert, ${fremd === 1 ? "gehört" : "gehören"} aber zu keinem Task mit Fortschritt.`
+            : readOnly ? "Du kannst den Stand ansehen. Melden kann, wer diese Simulation bearbeiten darf." : "Bauteile im 3D oder in der Liste markieren, um sie fertig zu melden."}
+        </div>
+      )}
+      {/* fest am unteren Rand statt sticky: im Viewer scrollt die ganze Seite, sticky würde in langen Listen mitlaufen */}
+      {markiert.length > 0 && (
+        <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 20, padding: "10px 14px", borderTop: "2px solid #d9a900", background: "#fff8df", boxShadow: "0 -4px 12px rgba(0,0,0,.12)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: "anywhere" }}><strong>{anzahlText(markiert.length, "Bauteil", "Bauteile")} markiert:</strong> {betroffen.slice(0, 2).map(t => t.name).join(", ")}{betroffen.length > 2 ? ` und ${betroffen.length - 2} weitere` : ""}</div>
+            <button type="button" className="tc-btn-secondary" style={{ ...KNOPF, fontSize: 12, color: "var(--tc-text-2)" }} onClick={() => setAuswahl([])}>Auswahl aufheben</button>
+          </div>
+          {!readOnly && (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 8 }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>Betoniert am
+                <input type="date" style={FELD} max={heute > stichtag ? heute : stichtag} value={datum} onChange={e => setAm(e.target.value || null)} /></label>
+              <button type="button" className="tc-btn-primary" style={{ ...KNOPF, flex: "1 1 130px", fontSize: 14 }} onClick={() => melden("fertig")}>✓ Fertig</button>
+              <button type="button" className="tc-btn-secondary" style={{ ...KNOPF, color: "var(--tc-text-2)" }} disabled={!betroffen.some(t => markiert.some(g => t.ist?.fertig?.[g]))} onClick={() => melden("offen")}>Wieder offen</button>
             </div>
-          ) : (<>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: "anywhere" }}><strong>{anzahlText(markiert.length, "Bauteil", "Bauteile")} markiert:</strong> {betroffen.slice(0, 2).map(t => t.name).join(", ")}{betroffen.length > 2 ? ` und ${betroffen.length - 2} weitere` : ""}</div>
-              <button type="button" className="tc-btn-secondary" style={{ ...KNOPF, fontSize: 12, color: "var(--tc-text-2)" }} onClick={() => setAuswahl([])}>Auswahl aufheben</button>
-            </div>
-            {!readOnly && (
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 8 }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>Betoniert am
-                  <input type="date" style={FELD} max={heute > stichtag ? heute : stichtag} value={datum} onChange={e => setAm(e.target.value || null)} /></label>
-                <button type="button" className="tc-btn-primary" style={{ ...KNOPF, flex: "1 1 130px", fontSize: 14 }} onClick={() => melden("fertig")}>✓ Fertig</button>
-                <button type="button" className="tc-btn-secondary" style={{ ...KNOPF, color: "var(--tc-text-2)" }} disabled={!betroffen.some(t => markiert.some(g => t.ist?.fertig?.[g]))} onClick={() => melden("offen")}>Wieder offen</button>
-              </div>
-            )}
-          </>)}
+          )}
         </div>
       )}
       {!readOnly && datum > stichtag && <div style={{ marginBottom: 10, color: "#8a5a00" }}>Das Fertig-Datum liegt nach «Stand am». Die Meldung zählt erst ab dem {kurz(datum, "")}.</div>}
