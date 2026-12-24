@@ -437,7 +437,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
           ]} />
         </div>
       </div>
-      <PlausiHinweis sim={sim} />
+      <PlausiHinweis sim={sim} updateSim={readOnly ? undefined : updateSim} />
       {ausgewaehltesDatumIso && (!api || klickErgebnis) && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, marginTop: -8, fontSize: 11, color: "var(--tc-text-3)" }}>
           <span>{!api ? "Klick in ein Diagramm springt zu diesem Tag, aber es ist kein 3D-Modell verbunden" : klickErgebnis}</span>

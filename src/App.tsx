@@ -505,7 +505,7 @@ export default function App() {
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "kosten" ? "block" : "none" }}>
           {geoeffnet("kosten") && <FehlerGrenze bereich="Tab Kosten">
-            <TabKosten sim={aktiveSim} projectId={projectId} api={api} sharedNadelTag={sharedNadelTag} />
+            <TabKosten sim={aktiveSim} updateSim={readOnly ? undefined : updateSim} projectId={projectId} api={api} sharedNadelTag={sharedNadelTag} />
           </FehlerGrenze>}
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "basisplan" ? "block" : "none" }}>
