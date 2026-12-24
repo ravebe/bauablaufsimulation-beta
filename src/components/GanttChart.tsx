@@ -15,7 +15,7 @@ import { ZoomControls } from "./cockpitCharts";
 import type { Zeiteinheit } from "./zeitHelpers";
 import { startZeitpunkt, endZeitpunkt, arbeitsMinutenZwischen, naechsteArbeitszeit, letzteArbeitszeit, endeAusArbeitsMinuten, uhrzeitAusTagesAnteil, rasteUhrzeit, vergleicheZeitpunkte, zeitFelder, schrittTage, schrittMinuten, tagesAnteil, dauerTage, fmtDauer, fmtZeitZusatz, zeitZuMin, ARBEITSBEGINN_MIN, ARBEITSENDE_MIN } from "./zeitHelpers";
 import { markiereInhalt } from "./markiereInhalt";
-import { bindeListenScroll, useSelektionFokus } from "./listenScroll";
+import { bindeListenScroll, folgeScroll, useSelektionFokus } from "./listenScroll";
 
 interface Props {
   projectId?: string | null;
@@ -26,6 +26,8 @@ interface Props {
   laeuft: boolean;
   /** Fliessende Abspiel-Position (Tage, mit Nachkommastellen): Die Nadel wird während des Abspielens direkt im DOM bewegt, ohne React-Render pro Frame — sonst ruckelt/zittert sie, weil der ganze Gantt 60× pro Sekunde neu gezeichnet würde */
   tagRef?: React.MutableRefObject<number>;
+  /** laufende Tasks (Tab Abspielen): im Blick behalten; stabil halten */
+  folgeIds?: string[];
   onTaskClick?: (idx: number, event?: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => void;
   onSliderChange?: (tag: number) => void;
   onNadelClick?: (tag: number) => void;
@@ -82,7 +84,7 @@ function fmtDatum(d: Date, lang: boolean): string {
 }
 function fmtDMY(d: Date): string { return `${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")}.${d.getFullYear()}`; }
 
-function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, projectId = null, tasks, currentTag: currentTagAussen, totalTage: totalTageAussen, minDate: minDateAussen, onTaskClick, onSliderChange: onSliderChangeAussen, onNadelClick: onNadelClickAussen, selectedIds = [], selGuids, taskSort, height, editable, onDateChange, onTaskReorder, onTaskRename, onSetPredecessor, showObjektCount, suchQuery = "", nadelStil = "normal", dateColor = "#2d7dbd", kalender = LEERER_KALENDER, freieTageAusblenden = false, basisplanZeilen, fortschritt }: Props) {
+function GanttChart({ zeiteinheit = "tage", tagRef, folgeIds, laeuft, selektionFokus, projectId = null, tasks, currentTag: currentTagAussen, totalTage: totalTageAussen, minDate: minDateAussen, onTaskClick, onSliderChange: onSliderChangeAussen, onNadelClick: onNadelClickAussen, selectedIds = [], selGuids, taskSort, height, editable, onDateChange, onTaskReorder, onTaskRename, onSetPredecessor, showObjektCount, suchQuery = "", nadelStil = "normal", dateColor = "#2d7dbd", kalender = LEERER_KALENDER, freieTageAusblenden = false, basisplanZeilen, fortschritt }: Props) {
   // Beginnt oder endet der Basisplan ausserhalb des aktuellen Plans, reicht die Zeitachse weiter als der Abspielbereich:
   // vorlauf = zusätzliche Tage links. Nach aussen (Nadel, Klick, Abspielen) zählen die Tage unverändert ab minDateAussen.
   const minZeitAussen = minDateAussen?.getTime();
@@ -167,6 +169,14 @@ function GanttChart({ zeiteinheit = "tage", tagRef, laeuft, selektionFokus, proj
       if (headerRef.current) headerRef.current.scrollLeft = body.scrollLeft;
     }
   });
+  useEffect(() => {
+    const body = bodyRef.current, label = labelRef.current;
+    if (!body || !label || !folgeIds?.length) return;
+    const ids = new Set(folgeIds);
+    const bereiche = sortedRef.current.flatMap((e, i) => (ids.has(e.task.id) ? [{ oben: i * ROW_H, unten: (i + 1) * ROW_H }] : []));
+    const top = folgeScroll(body.scrollTop, body.clientHeight, bereiche);
+    if (top !== body.scrollTop) { label.scrollTop = top; body.scrollTop = top; }
+  }, [folgeIds]);
   const lsZoomKey = nsKey(LS_ZOOM, projectId);
   const lsLabelWKey = nsKey(LS_LABEL_W, projectId);
   const [pxProTag, setPxProTag] = useState(() => { try { return Number(localStorage.getItem(lsZoomKey)) || 6; } catch { return 6; } });

@@ -8,7 +8,7 @@ import { formatDatum, parseDateUniversal, getOutlineLevel, istGruppe, gruppenDat
 import { LEERER_KALENDER, toIso } from "./kalenderHelpers";
 import { dauerTage, fmtDauer, startPos, endPos, datumZeitBeiPos, schrittTage } from "./zeitHelpers";
 import GanttChart from "./GanttChart";
-import { bindeListenScroll, useSelektionFokus, zentriereZeile } from "./listenScroll";
+import { bindeListenScroll, folgeScroll, useSelektionFokus, zentriereZeile } from "./listenScroll";
 import { useDoppelklickHinweis } from "../hooks/useDoppelklickHinweis";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
@@ -21,7 +21,7 @@ import Kennzahlen from "./Kennzahlen";
 interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim: SimProjekt | null; aktivesModellId: string | null; taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer"; sharedNadelTag?: React.MutableRefObject<number>; onIfcExport?: () => void;
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
   updateSim?: (s: SimProjekt) => void;
-  /** Tab ist gerade offen: nur dann werden die Kennzahlen gerechnet */
+  /** Tab ist gerade offen: nur dann werden die Kennzahlen gerechnet; beim Verlassen endet die Markierung */
   sichtbar?: boolean; }
 
 const FARBEN = TASK_TYP_FARBE;
@@ -85,7 +85,6 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   const [selGuids, setSelGuids] = useState<Set<string>>(new Set());
   const [hoverTaskId, setHoverTaskId] = useState<string | null>(null);
   const { sichtbar: hinweisSichtbar, pos: hinweisPos, hinweisRef, melden } = useDoppelklickHinweis();
-  const selRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const modellIds = [...new Set([...(aktiveSim?.modelle.map(m => m.id) ?? []), ...(aktivesModellId ? [aktivesModellId] : [])])].filter(Boolean);
 
@@ -101,6 +100,16 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     if (row) zentriereZeile(c, row);
   });
   const nummern = useMemo(() => berechneNummern(tasks), [tasks]);
+  // Laufende Tasks im Blick behalten (Abspielen und Schieberegler): sonst zeigt die Liste nur, was längst vorbei ist
+  const laufendeIds = useMemo(() => aktiveTasksAnzeige?.filter(t => t.objektGuids.length > 0).map(t => t.id) ?? [], [aktiveTasksAnzeige]);
+  useEffect(() => {
+    const c = listeRef.current;
+    if (!c || laufendeIds.length === 0) return;
+    const ids = new Set(laufendeIds), oben = c.getBoundingClientRect().top - c.scrollTop;
+    const bereiche = [...c.querySelectorAll<HTMLElement>("[data-taskid]")].filter(z => ids.has(z.dataset.taskid!))
+      .map(z => { const r = z.getBoundingClientRect(); return { oben: r.top - oben, unten: r.bottom - oben }; });
+    c.scrollTop = folgeScroll(c.scrollTop, c.clientHeight, bereiche);
+  }, [laufendeIds]);
 
   const { minDate, maxDate, totalTage } = useMemo(() => {
     if (tasks.length === 0) return { minDate: null, maxDate: null, totalTage: 0 };
@@ -120,9 +129,9 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     }
   }, [currentTag]);
 
-  // Selection polling
+  // Selection polling (nicht während des Abspielens)
   useEffect(() => {
-    if (!api) return;
+    if (!api || laeuft) return;
     async function check() {
       try {
         const sel = await (api!.viewer as any).getSelection();
@@ -131,9 +140,25 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
         setSelGuids(guids);
       } catch { setSelGuids(new Set()); }
     }
-    check(); selRef.current = setInterval(check, 1500);
-    return () => { if (selRef.current) clearInterval(selRef.current); };
-  }, [api]);
+    check(); const uhr = setInterval(check, 1500);
+    return () => clearInterval(uhr);
+  }, [api, laeuft]);
+
+  // Vom Abspielen markierte Bauteile beim Verlassen des Tabs wieder abwählen: sonst bietet Tab Bauteile an, sie alle einem Task
+  // hinzuzufügen. Was seither von Hand im 3D markiert wurde, bleibt.
+  const selbstMarkiert = useRef<{ guids: string[]; um: number } | null>(null);
+  const markierungAufheben = useRef(() => {});
+  useEffect(() => {
+    markierungAufheben.current = () => {
+      const m = selbstMarkiert.current;
+      if (!api || !m || laeuftRef.current) return;
+      selbstMarkiert.current = null;
+      const s = new Set(m.guids);
+      const unveraendert = selGuids.size === s.size && [...s].every(g => selGuids.has(g));
+      if (unveraendert || Date.now() - m.um < 3000) (api.viewer as any).setSelection({ modelObjectIds: [] }, "set").catch(() => {}); // frisch markiert: noch nicht gelesen
+    };
+  });
+  useEffect(() => { if (!sichtbar) markierungAufheben.current(); }, [sichtbar, laeuft]);
 
   // --- API Helpers ---
   function zuBatch(guids: string[]): { modelId: string; objectRuntimeIds: number[] }[] {
@@ -173,11 +198,13 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
 
   async function selektieren(guids: string[]) {
     if (!api || guids.length === 0) return;
+    selbstMarkiert.current = { guids, um: Date.now() };
     try { await (api.viewer as any).setSelection({ modelObjectIds: zuBatch(guids) }, "set"); } catch {}
   }
 
   function selektierenAsync(guids: string[]) {
     if (!api || guids.length === 0) return;
+    selbstMarkiert.current = { guids, um: Date.now() };
     (api!.viewer as any).setSelection({ modelObjectIds: zuBatch(guids) }, "set").catch(() => {});
   }
 
@@ -401,8 +428,6 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   const starten = useCallback(async () => {
     if (!api || !aktiveSim || laeuft || modellIds.length === 0 || tasks.length === 0) return;
     stopRef.current = false; setLaeuft(true); laeuftRef.current = true;
-    // Polling pausieren während Playback
-    if (selRef.current) { clearInterval(selRef.current); selRef.current = null; }
     letzterEventTag.current = -1;
     if (currentTagRef.current <= 0) { await startzustand(); if (stopRef.current) { setLaeuft(false); return; } }
     lastTimeRef.current = performance.now();
@@ -441,18 +466,6 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     if (animRef.current) { cancelAnimationFrame(animRef.current); animRef.current = null; }
     setCurrentTag(currentTagRef.current);
     setLaeuft(false); setStatus("■ Gestoppt"); setAktiveTasksAnzeige(null);
-    // Polling wieder starten
-    if (api && !selRef.current) {
-      const check = async () => {
-        try {
-          const sel = await (api!.viewer as any).getSelection();
-          const guids = new Set<string>();
-          if (Array.isArray(sel)) for (const s of sel) { const mid = s?.modelId ?? ""; for (const rId of s?.objectRuntimeIds ?? []) guids.add(`${mid}:::${rId}`); }
-          setSelGuids(guids);
-        } catch { setSelGuids(new Set()); }
-      };
-      selRef.current = setInterval(check, 1500);
-    }
   }
 
   // Leertaste = Play/Stop
@@ -614,6 +627,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
             selectedIds={ganttSelectedIds}
             selGuids={selGuids}
             selektionFokus="einzeln"
+            folgeIds={laufendeIds}
             taskSort={taskSort}
             height={taskListHeight}
             dateColor="#333"
