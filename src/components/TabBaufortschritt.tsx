@@ -8,7 +8,7 @@ import { useStatusFarben } from "../hooks/useStatusFarben";
 import { useGanttOption } from "../hooks/useGanttOption";
 import { ladeObjektAttribute } from "./modelHelpers";
 import type { IstStatus, IstZeile, MeldeArt } from "./istStand";
-import { arbeitSeit, bauteileMelden, bauteilStatus, findeInListe, istBeginn, istEnde, istUebersicht, IST_REIHENFOLGE, IST_STATUS, kommentare, kommentieren, nachStart, nochZuMelden, prozent, sollTermine, taskMelden } from "./istStand";
+import { arbeitSeit, bauteileMelden, bauteilStatus, findeInListe, imVerzug, istBeginn, istEnde, istUebersicht, IST_REIHENFOLGE, IST_STATUS, kommentare, kommentieren, nachStart, nochZuMelden, prozent, sollTermine, taskMelden } from "./istStand";
 
 interface Props {
   sim: SimProjekt | null;
@@ -114,7 +114,7 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, benutzer, 
   const gemeldet = ohneTeile ? !!(ohneTeile.ist?.start || ohneTeile.ist?.fertigOhneBauteile) : betroffen.some(t => nochZuMelden(t, markiertSet, "offen").length > 0);
   // steht an allen markierten Bauteilen derselbe Kommentar, wird er zum Ändern vorgelegt
   const texte = new Set(ohneTeile ? [ohneTeile.ist?.kommentarOhneBauteile?.text ?? ""] : betroffen.flatMap(t => t.objektGuids.filter(g => markiertSet.has(g)).map(g => t.ist?.kommentar?.[g]?.text ?? "")));
-  const spaet = ohneTeile ? u.zeilen.some(z => z.task === ohneTeile && z.status === "spaet") : markiert.some(g => u.bauteile.get(g) === "spaet");
+  const spaet = ohneTeile ? imVerzug(ohneTeile, stichtag, basisplan) : betroffen.some(t => t.objektGuids.some(g => markiertSet.has(g) && imVerzug(t, stichtag, basisplan, g)));
 
   const treffer = u.zeilen.filter(z => !z.gruppe && passt(z.task));
   const gruppenMitTreffer = new Set(treffer.flatMap(z => z.pfad));
@@ -125,8 +125,8 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, benutzer, 
   const taskZeile = (z: IstZeile) => {
     const t = z.task, s = z.status!, soll = sollTermine(t, basisplan), ende = istEnde(t, stichtag), auf = offen.has(t.id), hatTeile = t.objektGuids.length > 0;
     const sollText = `${soll.neu ? "neu, Plan" : "Soll"} ${soll.end && soll.start !== soll.end ? `${kurz(soll.start, stichtag)} – ${kurz(soll.end, stichtag)}` : kurz(soll.start, stichtag)}`;
-    const beginn = istBeginn(t, stichtag), an = ganzer?.id === t.id, worte = kommentare(t);
-    const statusText = !ende && beginn ? `${s === "spaet" ? "Verspätet, in" : "In"} Arbeit seit ${kurz(beginn, stichtag)}` : ende ? `${s === "voraus" ? "Voraus, fertig" : "Fertig"} am ${kurz(ende, stichtag)}` : IST_STATUS[s].label;
+    const beginn = istBeginn(t, stichtag), an = ganzer?.id === t.id, worte = kommentare(t), verzug = imVerzug(t, stichtag, basisplan);
+    const statusText = !ende && beginn ? `In Arbeit seit ${kurz(beginn, stichtag)}${verzug ? ", verspätet" : ""}` : ende ? `${s === "voraus" ? "Voraus, fertig" : "Fertig"} am ${kurz(ende, stichtag)}` : IST_STATUS[s].label;
     const p = prozent(z.fortschritt);
     return (
       <div key={t.id} style={{ borderBottom: "1px solid var(--tc-border-light)", paddingLeft: nachDatum ? 0 : (z.ebene - 1) * 10, background: an ? "#fff8df" : undefined }}>
@@ -140,7 +140,7 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, benutzer, 
             <span style={{ minWidth: 0 }}>
               <span style={{ display: "block", fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" }}>{t.name}</span>
               {nachDatum && z.pfad.length > 0 && <span style={{ display: "block", fontSize: 12, color: "#5b6b79", overflowWrap: "anywhere" }}>{z.pfad.map(id => namen.get(id)).join(" › ")}</span>}
-              <span style={{ display: "block", fontSize: 12, color: s === "spaet" ? "#8f1d2f" : "#4b5a67" }}>{statusText} · {sollText}</span>
+              <span style={{ display: "block", fontSize: 12, color: verzug ? "#8f1d2f" : "#4b5a67" }}>{statusText} · {sollText}</span>
               {worte.slice(0, 2).map(k => <span key={k.text} style={{ display: "block", fontSize: 12, overflowWrap: "anywhere" }}>«{k.text}» <span style={{ color: "#5b6b79" }}>{kurz(k.am, stichtag)}{k.von ? `, ${k.von}` : ""}</span></span>)}
               {worte.length > 2 && <span style={{ display: "block", fontSize: 12, color: "#5b6b79" }}>{anzahlText(worte.length - 2, "weiterer Kommentar", "weitere Kommentare")}</span>}
             </span>
@@ -152,7 +152,7 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, benutzer, 
             </span>
           )}
         </div>
-        {auf && hatTeile && <Teile t={t} status={bauteilStatus(t, stichtag, basisplan)} stichtag={stichtag} api={api} markiert={markiertSet} ziel={ziel?.taskId === t.id ? ziel : null}
+        {auf && hatTeile && <Teile t={t} status={bauteilStatus(t, stichtag, basisplan)} verzug={imVerzug(t, stichtag, basisplan)} stichtag={stichtag} api={api} markiert={markiertSet} ziel={ziel?.taskId === t.id ? ziel : null}
           onKlick={g => { setWahl(null); if (markiertSet.has(g)) setAuswahl(markiert.filter(x => x !== g)); else setAuswahl([...markiert, g], true); }} />}
       </div>
     );
@@ -286,7 +286,7 @@ function Kommentarfeld({ text, verschieden, spaet, onSpeichern }: { text: string
 }
 
 /** Aufgeklappter Task: seine Bauteile als Knöpfe zum Markieren, Namen aus dem Modell */
-function Teile({ t, status, stichtag, api, markiert, ziel, onKlick }: { t: Task; status: Map<string, IstStatus>; stichtag: string; api: ApiInstance | null; markiert: ReadonlySet<string>; ziel: Ziel | null; onKlick: (guid: string) => void }) {
+function Teile({ t, status, verzug, stichtag, api, markiert, ziel, onKlick }: { t: Task; status: Map<string, IstStatus>; verzug: boolean; stichtag: string; api: ApiInstance | null; markiert: ReadonlySet<string>; ziel: Ziel | null; onKlick: (guid: string) => void }) {
   const [gewuenscht, setAnzahl] = useState(TEILE_SCHRITT);
   const [namen, setNamen] = useState<Map<string, string>>(new Map());
   const guids = useMemo(() => [...new Set(t.objektGuids)], [t.objektGuids]);
@@ -309,7 +309,7 @@ function Teile({ t, status, stichtag, api, markiert, ziel, onKlick }: { t: Task;
             style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 8, padding: "4px 8px", textAlign: "left", fontFamily: "inherit", fontSize: 12, color: "var(--tc-text)", cursor: "pointer", borderRadius: 4, border: `1px solid ${an ? "#d9a900" : "var(--tc-border)"}`, background: an ? "#fff8df" : "#fff", boxShadow: an ? "inset 0 0 0 1px #d9a900" : undefined }}>
             <Zeichen s={s} />
             <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{namen.get(g) ?? "Bauteil"} <span style={{ color: "#5b6b79" }}>{i + 1}</span>
-              <span style={{ display: "block", color: "#5b6b79" }}>{d ? `fertig am ${kurz(d, stichtag)}` : seit ? `${s === "spaet" ? "verspätet, in" : "in"} Arbeit seit ${kurz(seit, stichtag)}` : IST_STATUS[s].label}</span>
+              <span style={{ display: "block", color: "#5b6b79" }}>{d ? `fertig am ${kurz(d, stichtag)}` : seit ? `in Arbeit seit ${kurz(seit, stichtag)}${verzug ? ", verspätet" : ""}` : IST_STATUS[s].label}</span>
               {k && <span style={{ display: "block" }}>«{k.text}»</span>}</span>
           </button>
         );

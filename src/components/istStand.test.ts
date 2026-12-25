@@ -3,7 +3,7 @@ import type { SimProjekt, Task } from "../types";
 import { basisplanErstellen } from "./basisplan";
 import { gleicheGanttAb } from "./ganttAbgleich";
 import { wendeUmstellungAn } from "./modellVersionHelpers";
-import { anzahlGemeldet, bauteileMelden, bauteilStatus, effektiverStart, findeInListe, fortschritt, ganttFortschritt, istEnde, istMitnehmen, istUebersicht, kommentare, kommentieren, nachStart, prozent, status, taskMelden } from "./istStand";
+import { anzahlGemeldet, bauteileMelden, bauteilStatus, effektiverStart, findeInListe, fortschritt, ganttFortschritt, imVerzug, istEnde, istMitnehmen, istUebersicht, kommentare, kommentieren, nachStart, prozent, status, taskMelden } from "./istStand";
 
 const bauteileFertigSetzen = (s: SimProjekt, ids: string[], guids: string[], datum: string) => bauteileMelden(s, ids, guids, "fertig", datum);
 const taskFertigSetzen = (s: SimProjekt, id: string, datum: string) => taskMelden(s, id, "fertig", datum);
@@ -139,7 +139,9 @@ describe("in Arbeit und Kommentar", () => {
   it("nur das gemeldete Bauteil ist in Arbeit, der Task auch", () => {
     const t = von(arbeit(["m:::1"]), "a");
     expect(Object.fromEntries(bauteilStatus(t, "2027-03-03"))).toEqual({ "m:::1": "arbeit", "m:::2": "offen", "m:::3": "offen" });
-    expect([status(t, "2027-03-01"), status(t, "2027-03-03"), status(t, "2027-03-06")]).toEqual(["offen", "arbeit", "spaet"]);
+    expect([status(t, "2027-03-01"), status(t, "2027-03-03"), status(t, "2027-03-06")]).toEqual(["offen", "arbeit", "arbeit"]);
+    expect([imVerzug(t, "2027-03-05"), imVerzug(t, "2027-03-06"), imVerzug(t, "2027-03-06", undefined, "m:::1")]).toEqual([false, true, true]);
+    expect([...bauteilStatus(t, "2027-03-06").values()]).toEqual(["arbeit", "spaet", "spaet"]);
   });
   it("Fertig behält den Beginn und frühere Daten; erst wenn alles gemeldet ist, gilt ein neues Datum", () => {
     let s = bauteileMelden(arbeit(["m:::1", "m:::2"]), ["a"], ["m:::1"], "fertig", "2027-03-03");
