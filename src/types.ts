@@ -64,6 +64,8 @@ export interface Task {
   /** Mit «Erst nach …» gesetzte Vorgänger (erstNach.ts), sie gelten als von Hand gesetzt. Solange einer davon Vorgänger ist, lassen
    *  Ablaufregeln und Tragfolge die übrigen Tasks nicht auf diesen warten (nachzuegler in ablaufRegeln.ts). */
   erstNach?: string[];
+  /** Mit «Erst nach …» von einem anderen Task abgetrennt: Tasks aus Attributen neu erzeugen lässt ihn mit seinen Bauteilen stehen */
+  abgetrennt?: true;
   /** Ablauf aus "Auslastung optimieren" (auslastungOptimierenKran.ts): je Arbeitstag, wer an welcher Leistungsposition von wann
    *  bis wann arbeitet (TagesLauf). Tab AVOR zeigt und rechnet genau diesen Ablauf. Gilt nur, solange Termine (termin =
    *  terminSchluessel), Mengen/Leistungspositionen (basis) und Kräne & Personal (kraene) gleich sind — sonst verteilt Tab AVOR

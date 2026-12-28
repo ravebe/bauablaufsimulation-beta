@@ -3,6 +3,8 @@
 // Gruppe und Leistungsposition, Mengen anteilig, Summe gleich). Der Vorgänger gilt als von Hand gesetzt und bleibt beim Optimieren bestehen.
 // Task.erstNach merkt sich ihn: Ablaufregeln und Tragfolge lassen die übrigen Tasks nicht auf die herausgelösten Bauteile warten, sonst
 // ergäbe z.B. «Wände nach Bodenplatte» einen Zirkelbezug (ablaufRegeln.ts, nachzuegler).
+// «Aber vor …» ist freiwillig: Der spätere Task bekommt die Auswahl als Vorgänger von Hand. Sonst behält er seine Rolle, andere warten
+// weiterhin auf ihn. Sind nur einzelne seiner Bauteile gemeint, werden auch sie abgetrennt (spaetereTrennen).
 // Braucht keine bestimmte Gliederung: Das Ziel kommt aus den gleichen Gruppen, sonst aus der Lage im Modell, sonst wählt der Benutzer.
 import type { SimProjekt, Task } from "../types";
 import { istGruppe, vorgaengerListe, mitVorgaengern, vorgaengerStart, kaskadiereNachfolger, zirkelPfad, taskAufStart } from "../types";
@@ -13,6 +15,7 @@ import { LEERE_STAMMDATEN, bezeichnungFuerKuerzel, dauerBerechnetTask, hatKalkul
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { MIN_PRO_ARBEITSTAG, schrittMinuten, startZeitpunkt, endeAusArbeitsMinuten, vergleicheZeitpunkte, zeitFelder } from "./zeitHelpers";
 import { gruppenJeTask } from "./gruppenReihenfolge";
+import { nameTeile } from "./gruppieren";
 import { plattenKuerzel } from "./vorbereiten";
 import { berechneAlleMengen } from "./mengenBerechnung";
 import { istJeBauteil } from "./istStand";
@@ -59,18 +62,33 @@ export function zielFinden(tasks: Task[], teil: AuswahlTeil, kuerzel: string, bo
   return naechster && { ids: [naechster.id], wie: "lage" };
 }
 
+/** Wie die Bauteilart im Modell heisst: der häufigste Namensteil ihrer Tasks, der keine Gruppe nennt («Bodenplatte» statt der Bezeichnung
+ *  der ersten Leistungsposition «Bodenplattenschalung») */
+export function artNamen(tasks: Task[], stammdaten: Stammdaten, b: AlleBegriffe = STANDARD_BEGRIFFE): Map<string, string> {
+  const gruppen = gruppenJeTask(tasks), je = new Map<string, Map<string, number>>();
+  for (const t of blaetter(tasks)) {
+    if (!t.bauteilKuerzel || t.erstNach?.length) continue;
+    const eigene = new Set(gruppen.get(t.id)?.values()), teil = nameTeile(t.name, b.trenner).map(x => x.trim()).find(x => x && !eigene.has(x));
+    if (!teil) continue;
+    const m = je.get(t.bauteilKuerzel) ?? new Map<string, number>();
+    je.set(t.bauteilKuerzel, m.set(teil, (m.get(teil) ?? 0) + 1));
+  }
+  return new Map([...new Set(tasks.flatMap(t => t.bauteilKuerzel ?? []))].map(k => [k, [...(je.get(k) ?? [])].sort((x, y) => y[1] - x[1])[0]?.[0] || bezeichnungFuerKuerzel(stammdaten, k) || k]));
+}
+
 /** Bauteilarten der Simulation und ein Vorschlag, worauf die Auswahl warten soll: Decken und Bodenplatten zuerst, unter ihnen die mit den
  *  meisten Treffern in denselben Gruppen, bei Gleichstand die späteste — die Decke kommt nach der Bodenplatte. */
 export function zielArten(tasks: Task[], teile: AuswahlTeil[], stammdaten: Stammdaten, b: AlleBegriffe = STANDARD_BEGRIFFE): { arten: { kuerzel: string; label: string }[]; vorschlag: string } {
   const eigene = new Set(teile.map(t => t.task.bauteilKuerzel)), ausser = new Set(teile.map(t => t.task.id)), alle = blaetter(tasks);
   const kuerzel = [...new Set(alle.filter(t => !ausser.has(t.id) && !t.erstNach?.length).flatMap(t => t.bauteilKuerzel ?? []))];
+  const namen = artNamen(tasks, stammdaten, b);
   const wert = (k: string) => {
     const ziele = teile.map(t => zielFinden(tasks, t, k, new Map(), ausser)).filter(z => !!z), ids = new Set(ziele.flatMap(z => z.ids));
     return { k, treffer: ziele.length, ende: alle.reduce((m, t) => ids.has(t.id) && t.end > m ? t.end : m, "") };
   };
   const platten = plattenKuerzel(tasks, stammdaten, b).filter(k => kuerzel.includes(k) && !eigene.has(k));
   const vorschlag = platten.map(wert).sort((x, y) => y.treffer - x.treffer || y.ende.localeCompare(x.ende))[0]?.k ?? "";
-  return { vorschlag, arten: kuerzel.map(k => { const text = bezeichnungFuerKuerzel(stammdaten, k); return { kuerzel: k, label: text && text !== k ? `${text} (${k})` : k }; })
+  return { vorschlag, arten: kuerzel.map(k => { const text = namen.get(k); return { kuerzel: k, label: text && text !== k ? `${text} (${k})` : k }; })
     .sort((x, y) => x.label.localeCompare(y.label, "de")) };
 }
 
@@ -88,12 +106,31 @@ function ohneAutomatischAuf(tasks: Task[], task: Task): Task[] {
   });
 }
 
-/** Wartet ein Ziel über von Hand gesetzte Vorgänger selbst auf den Task, geht «Erst nach …» nicht. Liefert dieses Ziel. Betrifft nur ganz
- *  markierte Tasks: Auf einen neu abgetrennten wartet noch niemand. */
-export function wartetSelbst(tasks: Task[], teil: AuswahlTeil, ziele: string[]): string | undefined {
-  if (!teil.ganz) return undefined;
-  const frei = ohneAutomatischAuf(tasks, teil.task);
-  return ziele.find(z => zirkelPfad(frei, teil.task.id, z));
+/** Wer auf den Task wartet, wartet auch auf den von ihm abgetrennten Teil */
+const auchAuf = (tasks: Task[], id: string, neu: string): Task[] => tasks.map(t => {
+  const v = vorgaengerListe(t).find(x => x.id === id);
+  if (!v || t.id === neu) return t;
+  const mit = (l: string[] | undefined) => l?.includes(id) ? [...l, neu] : l;
+  return { ...mitVorgaengern(t, [...vorgaengerListe(t), { id: neu, lagDays: v.lagDays }]), autoVorgaenger: mit(t.autoVorgaenger), regelVorgaenger: mit(t.regelVorgaenger), erstNach: mit(t.erstNach),
+    ...(t.optimierung ? { optimierung: { ...t.optimierung, vorgaenger: mit(t.optimierung.vorgaenger) ?? [] } } : {}) };
+});
+
+const optVon = (t: Task | undefined) => new Set(t?.optimierung?.vorgaenger ?? []);
+const ohneOpt = (tasks: Task[]) => tasks.map(t => { const o = optVon(t); return o.size ? mitVorgaengern(t, vorgaengerListe(t).filter(v => !o.has(v.id))) : t; });
+
+/** frueher wird Vorgänger von spaeter. Vom Optimieren ergänzte Vorgänger, die einen Zirkelbezug ergäben, fallen weg (sie werden dort neu
+ *  bestimmt). null, wenn frueher auch ohne sie schon auf spaeter wartet. */
+function vorgaengerDazu(tasks: Task[], spaeter: string, frueher: string): Task[] | null {
+  if (spaeter === frueher || zirkelPfad(ohneOpt(tasks), spaeter, frueher)) return null;
+  for (let pfad = zirkelPfad(tasks, spaeter, frueher); pfad; pfad = zirkelPfad(tasks, spaeter, frueher)) {
+    const i = pfad.findIndex((id, k) => k + 1 < pfad!.length && optVon(tasks.find(t => t.id === id)).has(pfad![k + 1]));
+    if (i < 0) return null;
+    const [von, auf] = [pfad[i], pfad[i + 1]];
+    tasks = tasks.map(t => t.id === von ? { ...mitVorgaengern(t, vorgaengerListe(t).filter(v => v.id !== auf)), optimierung: { ...t.optimierung!, vorgaenger: t.optimierung!.vorgaenger.filter(x => x !== auf) } } : t);
+  }
+  const ohne = (l: string[] | undefined) => { const r = l?.filter(x => x !== frueher); return r?.length ? r : undefined; };
+  return tasks.map(t => t.id !== spaeter ? t : { ...mitVorgaengern(t, [{ id: frueher, lagDays: Math.max(0, vorgaengerListe(t).find(v => v.id === frueher)?.lagDays ?? 0) }, ...vorgaengerListe(t).filter(v => v.id !== frueher)]),
+    autoVorgaenger: ohne(t.autoVorgaenger), regelVorgaenger: ohne(t.regelVorgaenger), ...(t.optimierung ? { optimierung: { ...t.optimierung, vorgaenger: ohne(t.optimierung.vorgaenger) ?? [] } } : {}) });
 }
 
 /** Zusatz im Namensteil, der keine Gruppe nennt («Frostriegel (nach Decke) _ UG_Et. 3») — so erkennt die Gliederung nach Namen weiterhin
@@ -143,44 +180,75 @@ function abtrennen(task: Task, guids: string[], anteile: Record<string, number>,
       ...(task.berechneteDauerManuell != null ? { berechneteDauerManuell: Math.max(Math.min(1, task.berechneteDauerManuell), Math.round(task.berechneteDauerManuell * (neu ? sonst : 1 - sonst))) } : {}) };
   };
   const opt = new Set(task.optimierung?.vorgaenger ?? []);
-  const neu = mitVorgaengern({ ...teil(true), id: crypto.randomUUID(), name, optimierung: undefined }, vorgaengerListe(task).filter(v => !opt.has(v.id)));
+  const neu = mitVorgaengern({ ...teil(true), id: crypto.randomUUID(), name, abgetrennt: true, optimierung: undefined }, vorgaengerListe(task).filter(v => !opt.has(v.id)));
   return { rest: teil(false), neu };
 }
 
-/** Markierte Bauteile erst nach ihren Zielen: abtrennen, wo nur ein Teil markiert ist, Vorgänger setzen und nach hinten schieben (nie nach
- *  vorne). Teile ohne Ziel und solche, auf die das Ziel von Hand wartet, bleiben unverändert. */
-export function erstNach(sim: SimProjekt, teile: (AuswahlTeil & { ziele: string[] })[], anteile: Anteile = new Map(), b: AlleBegriffe = STANDARD_BEGRIFFE): SimProjekt {
-  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, gruppen = gruppenJeTask(sim.tasks);
+/** Im Modell gewählte spätere Bauteile («aber vor …»): Tasks, von denen nur ein Teil gewählt ist, aufteilen. ids = Tasks der gewählten */
+export function spaetereTrennen(sim: SimProjekt, guids: ReadonlySet<string>, anteile: Anteile = new Map(), b: AlleBegriffe = STANDARD_BEGRIFFE): { sim: SimProjekt; ids: string[] } {
+  const gruppen = gruppenJeTask(sim.tasks), ids: string[] = [];
   let tasks = sim.tasks;
+  for (const { task, guids: g, ganz } of auswahlTeile(sim.tasks, guids)) {
+    if (ganz) { ids.push(task.id); continue; }
+    const { rest, neu } = abtrennen(tasks.find(t => t.id === task.id)!, g, anteile.get(task.id) ?? {}, nameMitZusatz(task.name, gruppen.get(task.id)?.values() ?? [], "später", b.trenner));
+    ids.push(neu.id);
+    tasks = auchAuf(tasks.flatMap(t => t.id === task.id ? [rest, mitDauer(neu, sim)] : [t]), task.id, neu.id);
+  }
+  return { sim: tasks === sim.tasks ? sim : { ...sim, tasks }, ids };
+}
+
+/** Ein abgetrennter Teil dauert so lange wie seine Mengen, nicht wie der ganze Task */
+function mitDauer(t: Task, sim: SimProjekt): Task {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN;
+  if (t.meilenstein || !t.start || !hatKalkulationsWerte(t, stammdaten)) return t;
+  const s = startZeitpunkt(t), minuten = Math.max(dauerBerechnetTask(t, stammdaten, sim.zeiteinheit) * MIN_PRO_ARBEITSTAG, schrittMinuten(sim.zeiteinheit));
+  return { ...t, ...zeitFelder(s, endeAusArbeitsMinuten(s, minuten, sim.kalender ?? LEERER_KALENDER)) };
+}
+
+/** Auswahl eines Tasks: erst nach ziele, aber vor den Tasks in vor (beides darf leer sein) */
+export interface Auftrag extends AuswahlTeil { ziele: string[]; vor?: string[] }
+/** Geht nicht: frueher müsste vor spaeter kommen, wartet aber selbst darauf. task = Task der Auswahl */
+export interface Konflikt { task: string; frueher: string; spaeter: string }
+
+/** Markierte Bauteile einordnen: abtrennen, wo nur ein Teil markiert ist, Vorgänger setzen und nach hinten schieben (nie nach vorne).
+ *  Teile ohne Ziel und ohne vor bleiben unverändert. Bei einem Konflikt ist das Ergebnis unvollständig und nicht zu übernehmen. */
+export function erstNach(sim: SimProjekt, teile: Auftrag[], anteile: Anteile = new Map(), b: AlleBegriffe = STANDARD_BEGRIFFE): { sim: SimProjekt; konflikte: Konflikt[] } {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, gruppen = gruppenJeTask(sim.tasks), namen = artNamen(sim.tasks, stammdaten, b);
+  const konflikte: Konflikt[] = [];
+  let tasks = sim.tasks;
+  /** nach hinten schieben, bis alle Vorgänger fertig sind, samt Nachfolgern */
+  const einreihen = (id: string) => {
+    const t = tasks.find(x => x.id === id)!, frueh = t.start && !t.meilenstein ? vorgaengerStart(tasks, t, kalender) : null;
+    if (!frueh) return;
+    const neu = vergleicheZeitpunkte(frueh, startZeitpunkt(t)) > 0 ? taskAufStart(t, frueh, kalender) : t;
+    tasks = kaskadiereNachfolger(tasks.map(x => x.id === id ? neu : x), id, kalender);
+  };
   for (const teil of teile) {
-    const ziele = teil.ziele.filter(id => id !== teil.task.id && tasks.some(t => t.id === id));
-    const task = tasks.find(t => t.id === teil.task.id);
-    if (!task || !ziele.length || wartetSelbst(tasks, teil, ziele)) continue;
+    const da = (id: string) => tasks.some(t => t.id === id), task = tasks.find(t => t.id === teil.task.id);
+    // der eigene Task als Ziel: der Rest, von dem die Auswahl abgetrennt wird
+    const ziele = teil.ziele.filter(id => da(id) && !(teil.ganz && id === teil.task.id)), vor = (teil.vor ?? []).filter(id => da(id) && !(teil.ganz && id === teil.task.id));
+    if (!task || !(ziele.length || vor.length)) continue;
     let id = task.id;
     if (!teil.ganz) {
-      const art = tasks.find(t => t.id === ziele[0])!, zusatz = `nach ${bezeichnungFuerKuerzel(stammdaten, art.bauteilKuerzel ?? "") || art.name}`;
+      const art = tasks.find(t => t.id === (ziele[0] ?? vor[0]))!, zusatz = `${ziele.length ? "nach" : "vor"} ${namen.get(art.bauteilKuerzel ?? "") ?? art.name}`;
       const { rest, neu } = abtrennen(task, teil.guids, anteile.get(task.id) ?? {}, nameMitZusatz(task.name, gruppen.get(teil.task.id)?.values() ?? [], zusatz, b.trenner));
       id = neu.id;
-      tasks = tasks.flatMap(t => t.id === task.id ? [rest, neu] : [t]);
-    } else tasks = ohneAutomatischAuf(tasks, task);
-    const zielSet = new Set(ziele), ohne = (l: string[] | undefined) => { const r = l?.filter(x => !zielSet.has(x)); return r?.length ? r : undefined; };
-    tasks = tasks.map(t => {
-      if (t.id !== id) return t;
-      const bisher = vorgaengerListe(t), lag = new Map(bisher.map(v => [v.id, v.lagDays]));
-      return { ...mitVorgaengern(t, [...ziele.map(z => ({ id: z, lagDays: Math.max(0, lag.get(z) ?? 0) })), ...bisher.filter(v => !zielSet.has(v.id))]),
-        erstNach: [...new Set([...(t.erstNach ?? []), ...ziele])], autoVorgaenger: ohne(t.autoVorgaenger), regelVorgaenger: ohne(t.regelVorgaenger),
-        ...(t.optimierung ? { optimierung: { ...t.optimierung, vorgaenger: ohne(t.optimierung.vorgaenger) ?? [] } } : {}) };
-    });
-    const neu = tasks.find(t => t.id === id)!, frueh = neu.meilenstein ? null : vorgaengerStart(tasks, neu, kalender);
-    if (!frueh || !neu.start) continue;
-    const start = vergleicheZeitpunkte(frueh, startZeitpunkt(neu)) > 0 ? frueh : startZeitpunkt(neu);
-    let geschoben = taskAufStart(neu, start, kalender);
-    // der abgetrennte Teil dauert so lange wie seine Mengen, nicht wie der ganze Task
-    if (!teil.ganz && hatKalkulationsWerte(neu, stammdaten)) {
-      const s = startZeitpunkt(geschoben), minuten = Math.max(dauerBerechnetTask(neu, stammdaten, sim.zeiteinheit) * MIN_PRO_ARBEITSTAG, schrittMinuten(sim.zeiteinheit));
-      geschoben = { ...geschoben, ...zeitFelder(s, endeAusArbeitsMinuten(s, minuten, kalender)) };
+      tasks = tasks.flatMap(t => t.id === task.id ? [rest, mitDauer(neu, sim)] : [t]);
+      if (!ziele.length) tasks = auchAuf(tasks, task.id, id);
+    } else if (ziele.length) tasks = ohneAutomatischAuf(tasks, task);
+    // rückwärts, damit das erste Ziel zuvorderst steht
+    for (const ziel of [...ziele].reverse()) {
+      const neu = vorgaengerDazu(tasks, id, ziel);
+      if (neu) tasks = neu; else konflikte.push({ task: task.id, frueher: ziel, spaeter: task.id });
     }
-    tasks = kaskadiereNachfolger(tasks.map(t => t.id === id ? geschoben : t), id, kalender);
+    if (ziele.length) tasks = tasks.map(t => t.id === id ? { ...t, erstNach: [...new Set([...(t.erstNach ?? []), ...ziele])] } : t);
+    einreihen(id);
+    for (const spaeter of vor) {
+      const neu = vorgaengerDazu(tasks, spaeter, id);
+      if (!neu) { konflikte.push({ task: task.id, frueher: ziele.find(z => z === spaeter || zirkelPfad(ohneOpt(tasks), spaeter, z)) ?? task.id, spaeter }); continue; }
+      tasks = neu;
+      einreihen(spaeter);
+    }
   }
-  return tasks === sim.tasks ? sim : { ...sim, tasks };
+  return { sim: tasks === sim.tasks ? sim : { ...sim, tasks }, konflikte };
 }
