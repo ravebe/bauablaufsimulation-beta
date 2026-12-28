@@ -82,4 +82,21 @@ describe("tragfolge", () => {
     expect(tragfolgeBremsen([{ decke: "D1", traeger: "S1" }], tasks).map(b => [b.decke.id, b.traeger.id, b.tage])).toEqual([["D1", "S1", 10]]);
     expect(tragfolgeBremsen([{ decke: "D1", traeger: "W" }], tasks)).toEqual([]);
   });
+
+  it("auf Tasks mit Bauteilen aus mehreren Geschossen wartet keine Decke, einzelne Ausreisser zählen nicht", () => {
+    const etagen = new Map<string, Grundriss>([["d0", q(5, 5, 10, 3, 3.3)], ...[0, 1, 2, 3].map(l => [`k${l}`, q(5, 5, 0.4, l * 3.3, l * 3.3 + 3)] as const)]);
+    const verteilt = [t("D0", "D", ["d0"]), t("K", "S", ["k0", "k1", "k2", "k3"])];
+    const e = tragfolgeErgaenzen(verteilt, stamm, etagen);
+    expect(e.tasks).toBe(verteilt);
+    expect(e.gemischt).toEqual(["K"]);
+    etagen.set("k1b", q(6, 5, 0.4, 3.3, 6.3)).set("k1c", q(4, 5, 0.4, 3.3, 6.3));
+    const ausreisser = [t("D0", "D", ["d0"]), t("K", "S", ["k0", "k1", "k1b", "k1c"])];
+    expect(tragfolgeErgaenzen(ausreisser, stamm, etagen)).toMatchObject({ tasks: ausreisser, gemischt: [] });
+  });
+
+  it("wartet nicht auf eine Stütze, die selbst auf eine Decke auf gleicher Höhe oder darüber wartet", () => {
+    const tasks = [t("D1", "D", ["d1"]), t("D2", "D", ["d2"]), t("Doben", "D", ["d1oben"]), t("S1", "S", ["s1"], { predecessorId: "D2" })];
+    expect(tragfolgeErgaenzen(tasks, stamm, boxen).tasks).toBe(tasks);
+    expect(tragfolgeErgaenzen(tasks.map(x => x.id === "S1" ? { ...x, predecessorId: "Doben" } : x), stamm, boxen).verknuepfungen).toBe(0);
+  });
 });

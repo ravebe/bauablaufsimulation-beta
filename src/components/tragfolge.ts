@@ -19,14 +19,20 @@ const FUGE = 0.3;
 
 /** Liegt ein Bauteil im Grundriss mehrerer Decken, gilt die nächste nur, wenn es deutlich näher bei ihrer Mitte liegt als bei der zweiten */
 const DEUTLICH = 0.75;
+/** Teile eines Tasks gehören zum selben Geschoss, wenn ihre Höhenlage höchstens so weit vom Mittelwert des Tasks abweicht (Meter) */
+const GLEICHES_GESCHOSS = 1.5;
 
-export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number; paare: { decke: string; traeger: string }[] }
+export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number; paare: { decke: string; traeger: string }[];
+  /** Tasks, deren tragende Bauteile über mehrere Geschosse verteilt sind (z.B. falsches Geschoss im Modell) — auf sie wartet keine Decke */ gemischt: string[] }
+
+const median = (w: number[]) => [...w].sort((a, b) => a - b)[Math.floor(w.length / 2)];
 
 /** Bauteile, die eine Decke mitträgt, stehen in ihrem Grundriss und enden an ihr. Bei schräg liegenden Gebäuden überlappen sich die Quader
  *  der Decken; dann zählt die, bei deren Mitte das Bauteil deutlich am nächsten liegt. Ist es nicht deutlich, reicht es, wenn eine der
- *  möglichen Decken schon wartet (gesichert) — sonst wird die nächste genommen. So wartet keine Decke auf die Stützen der Nachbaretappe. */
+ *  möglichen Decken schon wartet (gesichert) — sonst wird die nächste genommen. So wartet keine Decke auf die Stützen der Nachbaretappe.
+ *  Nur Bauteile auf der Höhe, auf der die meisten des Tasks enden, zählen; liegt nicht die Mehrheit auf einer Höhe, ist der Task gemischt. */
 export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE,
-  gesichert: (decke: string, traeger: string) => boolean = () => false, ohne: Set<string> = new Set()): Map<string, Set<string>> {
+  gesichert: (decke: string, traeger: string) => boolean = () => false, ohne: Set<string> = new Set(), gemischt: string[] = []): Map<string, Set<string>> {
   const platten = new Set(plattenKuerzel(tasks, stammdaten, b)), erg = new Map<string, Set<string>>();
   if (!platten.size) return erg;
   const bezeichnung = new Map(stammdaten.gewerke.flatMap(g => g.raten.map(r => [r.kuerzel, r.bezeichnung] as const)));
@@ -35,9 +41,11 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
   const decken = echte.filter(istPlatte).flatMap(t => t.objektGuids.flatMap(g => { const r = boxen.get(g); return r ? [{ id: t.id, r }] : []; }));
   for (const t of echte) {
     if (istPlatte(t) || ohne.has(t.id) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
-    for (const g of t.objektGuids) {
-      const s = boxen.get(g);
-      if (!s || s.z2 - s.z1 < MIN_HOEHE) continue;
+    const teile = t.objektGuids.flatMap(g => { const s = boxen.get(g); return s && s.z2 - s.z1 >= MIN_HOEHE ? [s] : []; });
+    if (!teile.length) continue;
+    const hoehe = median(teile.map(s => s.z2)), imGeschoss = teile.filter(s => Math.abs(s.z2 - hoehe) <= GLEICHES_GESCHOSS);
+    if (imGeschoss.length <= teile.length / 2) { gemischt.push(t.id); continue; }
+    for (const s of imGeschoss) {
       const x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2;
       const nah = new Map<string, number>(); // Decke → Abstand von ihrer Mitte (0) bis zum Rand ihres Grundrisses (1)
       for (const { id, r } of decken) {
@@ -55,7 +63,8 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
 }
 
 /** Fehlende Vorgänger «Stütze/Wand → Decke darüber» ergänzen (Task.autoVorgaenger). Schon über andere Vorgänger gesicherte und solche, die
- *  einen Zirkelbezug ergäben (z.B. Kranaussparung), fallen weg. Vorgänger des letzten Optimierens zählen nicht, sie werden neu bestimmt.
+ *  einen Zirkelbezug ergäben (z.B. Kranaussparung), fallen weg, ebenso solche, bei denen das tragende Bauteil selbst auf eine Decke auf
+ *  gleicher Höhe oder darüber wartet: Was unter einer Decke steht, kann nur von tieferen abhängen, sonst zöge eine Etappe die andere nach. Vorgänger des letzten Optimierens zählen nicht, sie werden neu bestimmt.
  *  ohne: Tasks, auf die keine Decke warten soll (Nachzügler, siehe ablaufRegeln.ts). Ändert sich nichts, kommt dasselbe tasks-Array zurück. */
 export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE, ohne: Set<string> = new Set()): Tragfolge {
   const vorher = new Map(tasks.map(t => { const opt = new Set(t.optimierung?.vorgaenger ?? []); return [t.id, vorgaengerListe(t).filter(v => !opt.has(v.id)).map(v => v.id)]; }));
@@ -65,25 +74,33 @@ export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen:
     while (stapel.length) for (const v of vorher.get(stapel.pop()!) ?? []) if (!erg.has(v)) { erg.add(v); stapel.push(v); }
     return erg;
   };
-  const merk = new Map<string, Set<string>>();
+  const merk = new Map<string, Set<string>>(), gemischt: string[] = [];
   const traegt = tragendeTasks(tasks, stammdaten, boxen, b, (decke, s) => {
     let m = merk.get(decke);
     if (!m) merk.set(decke, m = davor(decke));
     return m.has(s);
-  }, ohne);
+  }, ohne, gemischt);
+  const platten = new Set(plattenKuerzel(tasks, stammdaten, b));
+  const hoehe = new Map(tasks.flatMap(t => {
+    if (!t.bauteilKuerzel || !platten.has(t.bauteilKuerzel)) return [];
+    const z = t.objektGuids.flatMap(g => boxen.get(g)?.z1 ?? []);
+    return z.length ? [[t.id, median(z)] as const] : [];
+  }));
   const neu = new Map<string, string[]>();
-  for (const [decke, traeger] of traegt) {
+  // von unten nach oben: Was für eine tiefere Decke ergänzt wurde, zählt bei den höheren schon mit
+  for (const [decke, traeger] of [...traegt].sort((x, y) => hoehe.get(x[0])! - hoehe.get(y[0])!)) {
+    const zuHoch = (id: string) => (hoehe.get(id) ?? -Infinity) > hoehe.get(decke)! - MIN_HOEHE;
     let gesichert = davor(decke);
     for (const s of traeger) {
-      if (gesichert.has(s) || vorher.get(decke)!.length >= MAX_VORGAENGER || davor(s).has(decke)) continue;
+      if (gesichert.has(s) || vorher.get(decke)!.length >= MAX_VORGAENGER || [...davor(s)].some(id => id === decke || zuHoch(id))) continue;
       vorher.get(decke)!.push(s);
       neu.set(decke, [...(neu.get(decke) ?? []), s]);
       gesichert = davor(decke);
     }
   }
-  if (!neu.size) return { tasks, decken: 0, verknuepfungen: 0, paare: [] };
+  if (!neu.size) return { tasks, decken: 0, verknuepfungen: 0, paare: [], gemischt };
   const paare = [...neu].flatMap(([decke, l]) => l.map(traeger => ({ decke, traeger })));
-  return { decken: neu.size, verknuepfungen: paare.length, paare, tasks: tasks.map(t => {
+  return { decken: neu.size, verknuepfungen: paare.length, paare, gemischt, tasks: tasks.map(t => {
     const dazu = neu.get(t.id);
     if (!dazu) return t;
     const optimierung = t.optimierung?.vorgaenger ? { ...t.optimierung, vorgaenger: t.optimierung.vorgaenger.filter(id => !dazu.includes(id)) } : t.optimierung;

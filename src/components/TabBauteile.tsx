@@ -955,9 +955,11 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
               {!nurDauern && auslastungVorschau.tragfolge !== undefined && (auslastungVorschau.tragfolge === null
                 ? <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Die Lage der Bauteile ist nicht lesbar. Ob Stützen und Wände vor der Decke darüber kommen, wurde nicht geprüft. Modell im Viewer laden und nochmals öffnen.</div>
-                : auslastungVorschau.tragfolge.decken > 0 && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff", border: "1px solid var(--tc-border-light)" }}>
-                  <b style={{ color: "var(--tc-text)" }}>Stützen und Wände vor der Decke:</b> {auslastungVorschau.tragfolge.decken} Decke{auslastungVorschau.tragfolge.decken === 1 ? " wartet" : "n warten"} neu,
-                  bis alles steht, was im Modell unter {auslastungVorschau.tragfolge.decken === 1 ? "ihr" : "ihnen"} liegt.
+                : (auslastungVorschau.tragfolge.decken > 0 || auslastungVorschau.tragfolge.gemischt.length > 0) && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff", border: "1px solid var(--tc-border-light)" }}>
+                  <b style={{ color: "var(--tc-text)" }}>Stützen und Wände vor der Decke:</b>{" "}
+                  {auslastungVorschau.tragfolge.decken === 0 ? "Keine Decke wartet neu." : auslastungVorschau.tragfolge.decken === 1
+                    ? "1 Decke wartet neu, bis alles steht, was im Modell unter ihr liegt."
+                    : `${auslastungVorschau.tragfolge.decken} Decken warten neu, bis alles steht, was im Modell unter ihnen liegt.`}
                   {(() => {
                     const bremsen = tragfolgeBremsen(auslastungVorschau.tragfolge.paare, nachher);
                     return bremsen.length > 0 && <details style={{ marginTop: 4 }}>
@@ -965,7 +967,12 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                       <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{bremsen.slice(0, 8).map(b => <li key={b.decke.id}>
                         «{b.decke.name}» wartet {b.tage} Tag{b.tage === 1 ? "" : "e"} länger, auf «{b.traeger.name}» bis {datum(b.traeger.end)}</li>)}</ul>
                     </details>;
-                  })()}</div>)}
+                  })()}
+                  {auslastungVorschau.tragfolge.gemischt.length > 0 && <details style={{ marginTop: 4 }}>
+                    <summary style={{ cursor: "pointer" }}>{auslastungVorschau.tragfolge.gemischt.length} Task{auslastungVorschau.tragfolge.gemischt.length === 1 ? "" : "s"} mit Bauteilen aus mehreren Geschossen, hier nicht geprüft</summary>
+                    <div style={{ marginTop: 4 }}>Vermutlich steht im Modell bei diesen Bauteilen das falsche Geschoss:</div>
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{auslastungVorschau.tragfolge.gemischt.map(id => <li key={id}>{nachher.find(t => t.id === id)?.name}</li>)}</ul>
+                  </details>}</div>)}
               {umstellen && (
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Arbeiten wechseln innerhalb eines Tages: Mit der Zeiteinheit <strong>«{ZEITEINHEIT_LABEL[vorschlag.einheit]}»</strong> beginnen
