@@ -2,6 +2,7 @@
   "title": "4D Bauablauf DEV",
   "url": "https://bauablaufsimulation-beta-git-dev-rave-s-projects.vercel.app",
   "icon": "https://bauablaufsimulation-beta-git-dev-rave-s-projects.vercel.app/icons-dev.svg",
-  "description": "4D Bauablaufsimulation DEV (Testversion, eigener Speicher)",
-  "infoUrl": "https://bauablaufsimulation-beta-git-dev-rave-s-projects.vercel.app"
+  "description": "4D Bauablaufsimulation DEV (Testversion, eigener Speicher): im 3D-Viewer als Seitenpanel, im Projekt als eigene Seite",
+  "infoUrl": "https://bauablaufsimulation-beta-git-dev-rave-s-projects.vercel.app",
+  "extensionType": ["project", "3dviewer"]
 }
