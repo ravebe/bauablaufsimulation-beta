@@ -4,7 +4,7 @@ import type { Task } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import type { Grundriss } from "./sammelAufteilen";
-import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
+import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen, verstreuteTasks } from "./tragfolge";
 import { STANDARD_BEGRIFFE } from "./begriffe";
 
 const t = (id: string, kuerzel: string | undefined, guids: string[], extra: Partial<Task> = {}): Task =>
@@ -103,5 +103,41 @@ describe("tragfolge", () => {
   it("meldet eine lückenhafte Lage erst, wenn mehr als einzelne Bauteile fehlen", () => {
     const t = (fehlt: number) => ({ tasks: [], decken: 0, verknuepfungen: 0, paare: [], gemischt: [], ohneLage: { fehlt, von: 100 } });
     expect([lageLueckenhaft(null), lageLueckenhaft(t(0)), lageLueckenhaft(t(5)), lageLueckenhaft(t(6))]).toEqual([false, false, false, true]);
+  });
+
+  describe("verstreuteTasks", () => {
+    // vier Geschosse zu 3.3 m, je eine Decke darüber
+    const haus = new Map<string, Grundriss>([0, 1, 2, 3].map(l => [`d${l}`, q(5, 5, 10, l * 3.3 + 3, l * 3.3 + 3.3)] as const));
+    const decken = [0, 1, 2, 3].map(l => t(`D${l}`, "D", [`d${l}`]));
+    const stuetzen = (name: string, etagen: number[]) => t(name, "S", etagen.map((l, i) => { haus.set(`${name}${i}`, q(1 + (i % 8), 5, 0.4, l * 3.3, l * 3.3 + 3)); return `${name}${i}`; }));
+    const ids = (tasks: Task[], ohne?: Set<string>) => verstreuteTasks(tasks, stamm, haus, STANDARD_BEGRIFFE, ohne);
+
+    it("meldet einen Task, dessen Mehrheit stimmt, sobald ein Teil in einem anderen Geschoss liegt", () => {
+      const a = stuetzen("A", [3, 3, 3, 3, 3, 3, 3, 0, 1, 2]), b = stuetzen("B", [1, 1, 1, 1]);
+      expect(tragfolgeErgaenzen([...decken, a, b], stamm, haus).gemischt).toEqual([]);
+      expect(ids([...decken, a, b])).toEqual([{ id: "A", ausserhalb: 3 }]);
+      expect(ids([...decken, a, b], new Set(["A"]))).toEqual([]);
+    });
+
+    it("meldet kleine Bauteile ebenso, ein einzelnes unter vielen aber nicht", () => {
+      const klein = t("K", "S", [0, 2, 2].map((l, i) => { haus.set(`klein${i}`, q(3, 3, 0.2, l * 3.3 + 1, l * 3.3 + 1.2)); return `klein${i}`; }));
+      expect(ids([...decken, klein])).toEqual([{ id: "K", ausserhalb: 1 }]);
+      expect(ids([...decken, stuetzen("V", [0, ...Array<number>(29).fill(1)])])).toEqual([]);
+    });
+
+    it("schweigt bei Höhenunterschieden im selben Geschoss, wenn keine Decke dazwischen liegt", () => {
+      haus.set("halleUnten", q(30, 5, 0.4, 0, 1)).set("halleOben", q(30, 5, 0.4, 9, 10)); // hohe Halle neben den Geschossen
+      haus.set("sockel", q(5, 5, 0.4, 0, 0.3)).set("sturz", q(5, 5, 0.4, 2.7, 3)); // unten und oben im selben Geschoss
+      haus.set("einlage", q(5, 5, 0.2, 3.05, 3.25)).set("darauf", q(5, 5, 0.4, 3.3, 6.3)); // in der Decke und darauf
+      expect(ids([...decken, t("Halle", "S", ["halleUnten", "halleOben"]), t("EG", "S", ["sockel", "sturz"]), t("OG", "S", ["einlage", "darauf"])])).toEqual([]);
+    });
+
+    it("schweigt, wenn das Modell nicht nach Geschossen gegliedert ist", () => {
+      const etappen = ["E1", "E2", "E3"].map(n => stuetzen(n, [0, 1, 2, 3]));
+      expect(ids([...decken, ...etappen])).toEqual([]);
+      expect(ids([t("D", "D", ["d0", "d1", "d2", "d3"]), stuetzen("S", [1, 1])])).toEqual([{ id: "D", ausserhalb: 1 }]);
+    });
+
+    it("schweigt ohne Decken im Modell", () => expect(ids([stuetzen("O", [0, 3])])).toEqual([]));
   });
 });

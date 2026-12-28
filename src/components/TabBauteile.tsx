@@ -18,7 +18,7 @@ import type { KranVariante } from "./kranVorschlag";
 import { optimiereImHintergrund } from "./optimierLauf";
 import { ladeBoxen } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
-import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
+import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen, verstreuteTasks } from "./tragfolge";
 import type { Tragfolge } from "./tragfolge";
 import { begriffeVon } from "./begriffe";
 import { terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
@@ -400,8 +400,11 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       const alle = [...new Set(sim.tasks.flatMap(t => t.objektGuids))], fehlt = alle.filter(g => !boxen.has(g));
       if (api && fehlt.length) for (const [g, r] of await ladeBoxen(api, fehlt)) boxen.set(g, r);
       if (gemerkt && boxen.size === vorher) return gemerkt; // nichts dazugekommen (Modell lädt noch oder fehlt)
-      if (boxen.size) tragfolge = { ...tragfolgeErgaenzen(sim.tasks, sim.stammdaten ?? LEERE_STAMMDATEN, boxen, begriffeVon(sim),
-        nachzuegler(sim.tasks, sim.ablaufRegeln ?? [], sim.stammdaten ?? LEERE_STAMMDATEN)), ohneLage: { fehlt: alle.filter(g => !boxen.has(g)).length, von: alle.length } };
+      if (boxen.size) {
+        const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, begriffe = begriffeVon(sim), spaet = nachzuegler(sim.tasks, sim.ablaufRegeln ?? [], stammdaten);
+        tragfolge = { ...tragfolgeErgaenzen(sim.tasks, stammdaten, boxen, begriffe, spaet), verstreut: verstreuteTasks(sim.tasks, stammdaten, boxen, begriffe, spaet),
+          ohneLage: { fehlt: alle.filter(g => !boxen.has(g)).length, von: alle.length } };
+      }
     } catch (e) { console.warn("[Optimieren] Lage der Bauteile nicht lesbar", e); }
     const erg = { stand: modellStand, sim, basis: tragfolge?.verknuepfungen ? { ...sim, tasks: tragfolge.tasks } : sim, tragfolge };
     if (tragfolge) tragMerk.current = erg; // sonst beim nächsten Mal nochmals versuchen
