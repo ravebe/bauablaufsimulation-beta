@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import App from "../App";
 import { cloudLaden, type FertigeVerbindung } from "../hooks/useApi";
+import { mitWiederholung } from "../hooks/mitTimeout";
 import { lsGet, lsSet } from "../hooks/lokalSpeicher";
 import { waehleAktivId } from "../hooks/syncHelpers";
 import { AKTIV_KEY, nsKey, type SimProjekt } from "../types";
@@ -75,7 +76,7 @@ export default function ProjektApp() {
       if (abgebrochen) return;
       setOffen(true);
       setSchritt("Simulationen laden");
-      const projekt = await h.project.getProject();
+      const projekt = await mitWiederholung(() => h.project.getProject());
       const cloud = await cloudLaden(h);
       const sims = cloud.status === "ok" ? cloud.data.sims as SimProjekt[] : [];
       const aktivId = waehleAktivId(lsGet(nsKey(AKTIV_KEY, projekt.id)), cloud.status === "ok" ? cloud.data.aktivId as string | null : null, sims);

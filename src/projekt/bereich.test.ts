@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ermittleBereich } from "./bereich";
+import { ermittleBereich, inEigenerProjektseite } from "./bereich";
 
 const inConnect = (getHost?: () => Promise<{ name?: string }>) =>
   vi.stubGlobal("window", { parent: {}, TrimbleConnectWorkspace: { connect: async () => ({ extension: { getHost } }) } });
@@ -28,6 +28,18 @@ describe("ermittleBereich", () => {
     await vi.runAllTimersAsync();
     expect(await b).toBe("projekt");
   });
+  it("Connect antwortet erst beim fünften Versuch → eigene Seite", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    inConnect(() => ++n < 5 ? new Promise(() => {}) : Promise.resolve({ name: "project" }));
+    const b = ermittleBereich();
+    await vi.runAllTimersAsync();
+    expect(await b).toBe("projekt");
+  });
+  it("ohne getHost → Seitenpanel, ohne zu warten", async () => {
+    inConnect(undefined);
+    expect(await ermittleBereich()).toBe("viewer");
+  });
   it("Connect antwortet nie → Seitenpanel", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -35,5 +47,21 @@ describe("ermittleBereich", () => {
     const b = ermittleBereich();
     await vi.runAllTimersAsync();
     expect(await b).toBe("viewer");
+  });
+});
+
+describe("inEigenerProjektseite", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const seite = (ancestorOrigins?: string[]) => vi.stubGlobal("window", { location: { origin: "https://app", ancestorOrigins } });
+
+  it("erkennt den Viewer, den die eigene Projektseite einbettet", () => {
+    seite(["https://connect", "https://app", "https://connect"]);
+    expect(inEigenerProjektseite()).toBe(true);
+  });
+  it("direkt in Connect oder ohne Angabe des Browsers: nein", () => {
+    seite(["https://connect"]);
+    expect(inEigenerProjektseite()).toBe(false);
+    seite(undefined);
+    expect(inEigenerProjektseite()).toBe(false);
   });
 });

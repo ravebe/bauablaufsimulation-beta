@@ -24,6 +24,8 @@ export type ViewerApi = Pick<ApiInstance, "viewer"> & {
 };
 
 const VIEWER_VERSUCHE = 12;
+// Zeitlimit je Anfrage. Ohne Angabe bricht die Workspace API nach 10 s ab, das reicht nicht, wenn Connect langsam lädt.
+const HOST_MS = 30000, VIEWER_MS = 90000;
 
 function workspace(): WorkspaceGlobal {
   const w = (window as unknown as { TrimbleConnectWorkspace?: WorkspaceGlobal }).TrimbleConnectWorkspace;
@@ -35,8 +37,8 @@ export const viewerAdresse = () => workspace().getConnectEmbedUrl?.() ?? "https:
 
 /** Verbindet mit Connect aussen und trägt die App in die linke Navigation ein */
 export async function verbindeHost(onEvent: EreignisHandler, titel: string): Promise<HostApi> {
-  const api = await mitTimeout(workspace().connect(window.parent, onEvent), 15000, "Trimble Connect") as HostApi;
-  await mitTimeout(api.ui.setMenu({ title: titel, icon: `${location.origin}/icons-dev.svg`, command: "bauablauf" }), 10000, "Menü");
+  const api = await mitTimeout(workspace().connect(window.parent, onEvent, HOST_MS), HOST_MS, "Trimble Connect") as HostApi;
+  await mitTimeout(api.ui.setMenu({ title: titel, icon: `${location.origin}/icons-dev.svg`, command: "bauablauf" }), HOST_MS, "Menü");
   return api;
 }
 
@@ -47,7 +49,7 @@ export async function verbindeHost(onEvent: EreignisHandler, titel: string): Pro
 export async function verbindeViewer(iframe: HTMLIFrameElement, onEvent: EreignisHandler, abgebrochen: () => boolean): Promise<ViewerApi> {
   for (let versuch = 1; ; versuch++) {
     if (abgebrochen()) throw new Error("abgebrochen");
-    try { return await mitTimeout(workspace().connect(iframe, onEvent, 30000), 5000, "3D-Viewer") as ViewerApi; }
+    try { return await mitTimeout(workspace().connect(iframe, onEvent, VIEWER_MS), 5000, "3D-Viewer") as ViewerApi; }
     catch (e) { if (versuch >= VIEWER_VERSUCHE) throw e; }
   }
 }
@@ -57,7 +59,7 @@ export async function starteViewer(host: HostApi, viewer: ViewerApi, projectId: 
   const accessToken = await holeAccessToken(host);
   if (await mitTimeout(viewer.embed.setTokens({ accessToken }), 30000, "Anmeldung im 3D-Viewer") === false) throw new Error("Der 3D-Viewer nimmt das Token nicht an");
   const oeffnen = async (config: { projectId: string; modelId?: string }) => {
-    if (await mitTimeout(viewer.embed.init3DViewer(config), 60000, "Start des 3D-Viewers") === false) throw new Error("Der 3D-Viewer konnte das Projekt nicht öffnen");
+    if (await mitTimeout(viewer.embed.init3DViewer(config), VIEWER_MS, "Start des 3D-Viewers") === false) throw new Error("Der 3D-Viewer konnte das Projekt nicht öffnen");
   };
   // init3DViewer nimmt nur eine Version für alle Modelle: bei gepinnten Versionen zuerst ohne Modelle öffnen und dann einzeln laden
   // (wie beim Aktivieren einer Simulation im Tab Projekte), sonst würde zuerst die neueste Version geladen
