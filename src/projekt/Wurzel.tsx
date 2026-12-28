@@ -1,11 +1,20 @@
-// Wurzel.tsx — Seitenpanel im 3D-Viewer oder Projekt-App (linke Navigation in Connect, public/manifest-dev-projekt.json)
-import { lazy, Suspense } from "react";
+// Wurzel.tsx — eine Extension für beide Bereiche von Connect (extensionType in public/manifest-dev.json): im 3D-Viewer das
+// Seitenpanel, im Projekt (linke Navigation) die eigene Seite mit eingebettetem Viewer. Welcher Bereich es ist, sagt Connect.
+import { lazy, Suspense, useEffect, useState } from "react";
 import App from "../App";
+import { ermittleBereich, type Bereich } from "./bereich";
 import "./projekt.css";
 
 const ProjektApp = lazy(() => import("./ProjektApp"));
-const IST_PROJEKT_APP = location.pathname.startsWith("/projekt");
+const LADEN = <p className="projekt-start">Wird geladen…</p>;
 
 export default function Wurzel() {
-  return IST_PROJEKT_APP ? <Suspense fallback={<p className="projekt-start">Wird geladen…</p>}><ProjektApp /></Suspense> : <App />;
+  const [bereich, setBereich] = useState<Bereich | null>(null);
+  useEffect(() => {
+    let da = true;
+    ermittleBereich().then(b => { if (da) setBereich(b); });
+    return () => { da = false; };
+  }, []);
+  if (!bereich) return LADEN;
+  return bereich === "projekt" ? <Suspense fallback={LADEN}><ProjektApp /></Suspense> : <App />;
 }
