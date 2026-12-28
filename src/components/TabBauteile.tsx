@@ -688,7 +688,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       </div>
 
       {aktiveSim && !readOnly && aktiveSim.tasks.length > 1 && (
-        <VorschlagLeiste key={aktiveSim.id} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
+        <VorschlagLeiste key={`vorschlaege-${aktiveSim.id}`} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
           pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || vorbereitenOffen}
           mitTragfolge={mitTragfolge} onReihenfolge={r => optimierenStarten(r, aktiveSim.autoNachfuehren?.luecken ?? true)} onPersonal={p => personalVorschlagOeffnen(p)}
           onVorbereiten={() => setVorbereitenOffen(true)} onTask={id => { setUnbenutzt(null); setSelectedIds([id]); }} />
