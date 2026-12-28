@@ -120,7 +120,7 @@ export default function AttributTaskErzeugung({ api, sim, onUpdate, done }: Prop
       const gruppen = new Map<string, { attrGruppe: Record<string, string>; baseName: string; guids: string[] }>();
       let ohneAttribute = 0;
       const ausgeschlossen = new Set(ausgeschlosseneGuids(sim)); // aus der Simulation entfernte Bauteile übergehen
-      const abgetrennt = sim.tasks.filter(t => t.abgetrennt); // mit «Erst nach …» abgetrennt: bleiben, wie sie sind
+      const abgetrennt = sim.tasks.filter(t => t.abgetrennt || t.erstNach?.length); // mit «Erst nach …» abgetrennt oder verschoben: bleiben, wie sie sind
       for (const t of abgetrennt) for (const g of t.objektGuids) ausgeschlossen.add(g);
       for (const [guid, w] of werte) {
         if (ausgeschlossen.has(guid)) continue;
