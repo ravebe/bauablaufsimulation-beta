@@ -4,7 +4,7 @@ import type { Task } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import type { Grundriss } from "./sammelAufteilen";
-import { tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
+import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
 import { STANDARD_BEGRIFFE } from "./begriffe";
 
 const t = (id: string, kuerzel: string | undefined, guids: string[], extra: Partial<Task> = {}): Task =>
@@ -98,5 +98,10 @@ describe("tragfolge", () => {
     const tasks = [t("D1", "D", ["d1"]), t("D2", "D", ["d2"]), t("Doben", "D", ["d1oben"]), t("S1", "S", ["s1"], { predecessorId: "D2" })];
     expect(tragfolgeErgaenzen(tasks, stamm, boxen).tasks).toBe(tasks);
     expect(tragfolgeErgaenzen(tasks.map(x => x.id === "S1" ? { ...x, predecessorId: "Doben" } : x), stamm, boxen).verknuepfungen).toBe(0);
+  });
+
+  it("meldet eine lückenhafte Lage erst, wenn mehr als einzelne Bauteile fehlen", () => {
+    const t = (fehlt: number) => ({ tasks: [], decken: 0, verknuepfungen: 0, paare: [], gemischt: [], ohneLage: { fehlt, von: 100 } });
+    expect([lageLueckenhaft(null), lageLueckenhaft(t(0)), lageLueckenhaft(t(5)), lageLueckenhaft(t(6))]).toEqual([false, false, false, true]);
   });
 });

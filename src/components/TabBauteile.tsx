@@ -18,7 +18,7 @@ import type { KranVariante } from "./kranVorschlag";
 import { optimiereImHintergrund } from "./optimierLauf";
 import { ladeBoxen } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
-import { tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
+import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
 import type { Tragfolge } from "./tragfolge";
 import { begriffeVon } from "./begriffe";
 import { terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
@@ -391,15 +391,17 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   /** Simulation mit den Vorgängern aus der Tragfolge: Stützen und Wände vor der Decke darüber. Ist die Lage nicht lesbar (Modell nicht
    *  geladen, keine Verbindung), wird ohne sie optimiert und die Vorschau sagt es. */
   async function mitTragfolge(sim: SimProjekt) {
-    if (tragMerk.current?.sim === sim && tragMerk.current.stand === modellStand) return tragMerk.current;
+    const gemerkt = tragMerk.current?.sim === sim && tragMerk.current.stand === modellStand ? tragMerk.current : null;
+    if (gemerkt && !lageLueckenhaft(gemerkt.tragfolge)) return gemerkt;
     let tragfolge: Tragfolge | null = null;
     try {
-      if (lageMerk.current?.stand !== modellStand) lageMerk.current = { stand: modellStand, boxen: new Map() };
-      const boxen = lageMerk.current!.boxen;
-      const fehlt = sim.tasks.flatMap(t => t.objektGuids).filter(g => !boxen.has(g));
+      if (!lageMerk.current || lageMerk.current.stand !== modellStand) lageMerk.current = { stand: modellStand, boxen: new Map() };
+      const boxen = lageMerk.current.boxen, vorher = boxen.size;
+      const alle = [...new Set(sim.tasks.flatMap(t => t.objektGuids))], fehlt = alle.filter(g => !boxen.has(g));
       if (api && fehlt.length) for (const [g, r] of await ladeBoxen(api, fehlt)) boxen.set(g, r);
-      if (boxen.size) tragfolge = tragfolgeErgaenzen(sim.tasks, sim.stammdaten ?? LEERE_STAMMDATEN, boxen, begriffeVon(sim),
-        nachzuegler(sim.tasks, sim.ablaufRegeln ?? [], sim.stammdaten ?? LEERE_STAMMDATEN));
+      if (gemerkt && boxen.size === vorher) return gemerkt; // nichts dazugekommen (Modell lädt noch oder fehlt)
+      if (boxen.size) tragfolge = { ...tragfolgeErgaenzen(sim.tasks, sim.stammdaten ?? LEERE_STAMMDATEN, boxen, begriffeVon(sim),
+        nachzuegler(sim.tasks, sim.ablaufRegeln ?? [], sim.stammdaten ?? LEERE_STAMMDATEN)), ohneLage: { fehlt: alle.filter(g => !boxen.has(g)).length, von: alle.length } };
     } catch (e) { console.warn("[Optimieren] Lage der Bauteile nicht lesbar", e); }
     const erg = { stand: modellStand, sim, basis: tragfolge?.verknuepfungen ? { ...sim, tasks: tragfolge.tasks } : sim, tragfolge };
     if (tragfolge) tragMerk.current = erg; // sonst beim nächsten Mal nochmals versuchen
@@ -1007,6 +1009,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <div style={{ marginTop: 4 }}>Vermutlich steht im Modell bei diesen Bauteilen das falsche Geschoss:</div>
                     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{auslastungVorschau.tragfolge.gemischt.map(id => <li key={id}>{nachher.find(t => t.id === id)?.name}</li>)}</ul>
                   </details>}</div>)}
+              {!nurDauern && auslastungVorschau.tragfolge && lageLueckenhaft(auslastungVorschau.tragfolge) && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
+                Bei {auslastungVorschau.tragfolge.ohneLage!.fehlt} von {auslastungVorschau.tragfolge.ohneLage!.von} Bauteilen ist die Lage nicht bekannt. Ob ihre Decken auf Stützen und Wände warten, wurde nicht geprüft. Alle Modelle im Viewer laden und nochmals öffnen.</div>}
               {umstellen && (
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Arbeiten wechseln innerhalb eines Tages: Mit der Zeiteinheit <strong>«{ZEITEINHEIT_LABEL[vorschlag.einheit]}»</strong> beginnen

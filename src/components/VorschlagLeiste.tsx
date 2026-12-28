@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt } from "../types";
 import { lsGetJson, lsSet } from "../hooks/lokalSpeicher";
+import { lageLueckenhaft } from "./tragfolge";
 import type { Tragfolge } from "./tragfolge";
 import type { OptimierReihenfolge } from "./auslastungOptimieren";
 import { RICHTWERT_PERSONEN_PRO_KRAN } from "./kranHelpers";
@@ -12,6 +13,7 @@ import { REIHENFOLGE_LABEL, sofortVorschlaege, ueberRichtwert, zeitVorschlaege }
 import type { PersonalVorschlag, ZeitVorschlaege } from "./vorschlaege";
 
 const WARTEN_MS = 2500; // erst rechnen, wenn eine Weile nichts mehr geändert wurde
+const LAGE_MS = 20000, LAGE_VERSUCHE = 3; // fehlt die Lage vieler Bauteile, lädt das Modell vielleicht noch: so oft nochmals fragen
 
 interface Props {
   sim: SimProjekt;
@@ -25,7 +27,7 @@ interface Props {
   onVorbereiten: () => void;
   onTask: (id: string) => void;
 }
-interface Stand { sim: SimProjekt; modellStand?: number; zeit: ZeitVorschlaege; tragfolge: Tragfolge | null }
+interface Stand { sim: SimProjekt; modellStand?: number; zeit: ZeitVorschlaege; tragfolge: Tragfolge | null; versuch: number }
 
 const datum = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const tage = (n: number) => `${n} Tag${n === 1 ? "" : "e"}`;
@@ -52,7 +54,7 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
         const { basis, tragfolge } = await tragfolgeRef.current(sim);
         if (abbruch.signal.aborted) return;
         const zeit = await zeitVorschlaege(sim, basis, abbruch.signal, !geduldig);
-        if (zeit && !abbruch.signal.aborted) setStand({ sim, modellStand, zeit, tragfolge });
+        if (zeit && !abbruch.signal.aborted) setStand({ sim, modellStand, zeit, tragfolge, versuch: 0 });
       } catch (e) {
         console.warn("[Vorschläge] nicht berechenbar", e);
         if (!abbruch.signal.aborted) setFehler(sim);
@@ -60,6 +62,21 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
     }, geduldig ? 0 : WARTEN_MS);
     return () => { clearTimeout(start); abbruch.abort(); };
   }, [noetig, sim, modellStand, geduldig]);
+
+  const nachfragen = !!aktuell && !pause && !noetig && aktuell.versuch < LAGE_VERSUCHE && (!aktuell.tragfolge || lageLueckenhaft(aktuell.tragfolge));
+  useEffect(() => {
+    if (!nachfragen || !aktuell) return;
+    const abbruch = new AbortController();
+    const start = setTimeout(async () => {
+      try {
+        const { basis, tragfolge } = await tragfolgeRef.current(aktuell.sim);
+        if (abbruch.signal.aborted) return;
+        const neu = tragfolge && tragfolge !== aktuell.tragfolge ? await zeitVorschlaege(aktuell.sim, basis, abbruch.signal, !geduldig) : aktuell.zeit;
+        if (neu && !abbruch.signal.aborted) setStand({ ...aktuell, zeit: neu, tragfolge, versuch: aktuell.versuch + 1 });
+      } catch (e) { console.warn("[Vorschläge] Lage der Bauteile nicht lesbar", e); }
+    }, LAGE_MS);
+    return () => { clearTimeout(start); abbruch.abort(); };
+  }, [nachfragen, aktuell, geduldig]);
 
   const zeit = aktuell?.zeit;
   const eintraege: { id: string; titel: string; wirkung?: string; tage?: number; text: React.ReactNode; knopf: React.ReactNode }[] = [];
@@ -86,6 +103,10 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name} ({t.objektGuids.length})</span>
         {knopf("Zeigen", () => onTask(t.id))}</div>)}
       {gemischt.length > 5 && <div style={{ marginTop: 3 }}>… und {gemischt.length - 5} weitere</div>}</>, knopf: null });
+
+  if (aktuell && aktuell.versuch >= LAGE_VERSUCHE && (!aktuell.tragfolge || lageLueckenhaft(aktuell.tragfolge))) { const l = aktuell.tragfolge?.ohneLage;
+    eintraege.push({ id: "lage", titel: "Lage im Modell", wirkung: "prüfen", knopf: null,
+      text: <>{l ? `Bei ${l.fehlt} von ${l.von} Bauteilen` : "Bei allen Bauteilen"} ist die Lage nicht bekannt. Lade alle Modelle dieser Simulation im Viewer, sonst prüft die App nicht, ob Decken auf ihre Stützen und Wände warten.</> }); }
 
   const sichtbar = eintraege.filter(e => !aus.includes(e.id)), versteckt = eintraege.length - sichtbar.length;
   const setzeAus = (liste: string[]) => { setAus(liste); lsSet(ausKey(sim.id), JSON.stringify(liste)); };
