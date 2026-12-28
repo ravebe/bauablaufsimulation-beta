@@ -2,7 +2,7 @@
 // einer Änderung kurz verzögert im Hintergrund. Es wird nichts geändert: Die Knöpfe öffnen die Vorschau von «Auslastung optimieren»,
 // «Bauablauf erstellen» oder wählen den Task. «Ausblenden» gilt für genau diesen Vorschlag; ändert er sich, erscheint er wieder.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { SimProjekt } from "../types";
+import type { SimProjekt, Task } from "../types";
 import { lsGetJson, lsSet } from "../hooks/lokalSpeicher";
 import { lageLueckenhaft } from "./tragfolge";
 import type { Tragfolge } from "./tragfolge";
@@ -96,6 +96,20 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
   }
   if (grundlagen.length) eintraege.push({ id: `grundlagen|${grundlagen.map(g => g.text).join("|")}`, titel: "Grundlagen", wirkung: "prüfen",
     text: <>{grundlagen.map(g => <div key={g.id}>{g.text}.</div>)}Termine und Kosten hängen davon ab.</>, knopf: knopf("Beheben …", onVorbereiten) });
+  // Je Task die Decke, die am spätesten fertig wird
+  const zuFrueh = new Map<string, { task: Task; decke: Task }>();
+  for (const p of aktuell?.tragfolge?.zuFrueh ?? []) {
+    const task = sim.tasks.find(t => t.id === p.task), decke = sim.tasks.find(t => t.id === p.decke);
+    if (task && decke && (zuFrueh.get(p.task)?.decke.end ?? "") < decke.end) zuFrueh.set(p.task, { task, decke });
+  }
+  const ohneDecke = [...zuFrueh.values()].sort((a, b) => a.task.start.localeCompare(b.task.start));
+  if (ohneDecke.length) eintraege.push({ id: `ohneDecke|${ohneDecke.map(v => v.task.id).sort().join("|")}`, titel: "Beginnt vor der Decke darunter", wirkung: "prüfen",
+    text: <>Diese Wände oder Stützen beginnen, bevor die Decke oder Bodenplatte fertig ist, auf der sie im Modell stehen. «Auslastung optimieren» lässt sie warten.
+      {ohneDecke.slice(0, 5).map(({ task: t, decke }) => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
+        <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name}</span>
+          <span style={{ color: "var(--tc-text-3)" }}>ab {datum(t.start)}, «{decke.name}» erst am {datum(decke.end)} fertig</span></span>
+        {knopf("Zeigen", () => onTask(t.id))}</div>)}
+      {ohneDecke.length > 5 && <div style={{ marginTop: 3 }}>… und {ohneDecke.length - 5} weitere</div>}</>, knopf: null });
   const verstreut = (aktuell?.tragfolge?.verstreut ?? []).flatMap(v => { const task = sim.tasks.find(t => t.id === v.id); return task ? [{ task, ausserhalb: v.ausserhalb }] : []; });
   if (verstreut.length) eintraege.push({ id: `verstreut|${verstreut.map(v => v.task.id).sort().join("|")}`, titel: "Task über mehrere Geschosse", wirkung: "prüfen",
     text: <>Ein Teil der Bauteile liegt in einem anderen Geschoss als der Rest. Vermutlich steht im Modell das falsche Geschoss. Ist es Absicht (z.B. Treppenhaus), blende den Hinweis aus.
@@ -107,7 +121,7 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
 
   if (aktuell && aktuell.versuch >= LAGE_VERSUCHE && (!aktuell.tragfolge || lageLueckenhaft(aktuell.tragfolge))) { const l = aktuell.tragfolge?.ohneLage;
     eintraege.push({ id: "lage", titel: "Lage im Modell", wirkung: "prüfen", knopf: null,
-      text: <>{l ? `Bei ${l.fehlt} von ${l.von} Bauteilen` : "Bei allen Bauteilen"} ist die Lage nicht bekannt. Lade alle Modelle dieser Simulation im Viewer, sonst prüft die App nicht, ob Decken auf ihre Stützen und Wände warten.</> }); }
+      text: <>{l ? `Bei ${l.fehlt} von ${l.von} Bauteilen` : "Bei allen Bauteilen"} ist die Lage nicht bekannt. Lade alle Modelle dieser Simulation im Viewer, sonst prüft die App nicht, ob Decken, Stützen und Wände in der richtigen Reihenfolge kommen.</> }); }
 
   const sichtbar = eintraege.filter(e => !aus.includes(e.id)), versteckt = eintraege.length - sichtbar.length;
   const setzeAus = (liste: string[]) => { setAus(liste); lsSet(ausKey(sim.id), JSON.stringify(liste)); };

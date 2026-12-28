@@ -43,6 +43,15 @@ describe("erstNach", () => {
     expect(erg.tasks.findIndex(x => x.id === neu[0].id)).toBe(erg.tasks.findIndex(x => x.id === "F1") + 1);
   });
 
+  it("nimmt den gewählten Namen, oder verschiebt auf Wunsch den ganzen Task", () => {
+    const s = simRegelnAnwenden(sim(etappe(1))), [teil] = wahl(s, ["f1a"]);
+    expect(erstNach(s, [{ ...teil, name: " Zwischenwände " }]).tasks.find(x => x.erstNach)).toMatchObject({ name: "Zwischenwände", objektGuids: ["f1a"] });
+    expect(erstNach(s, [{ ...teil, name: "  " }]).tasks.find(x => x.erstNach)?.name).toBe("Frostriegel (nach Decke) _ UG_Et. 1");
+    const ganz = erstNach(s, [{ ...teil, ganz: true }]).tasks;
+    expect(ganz).toHaveLength(s.tasks.length);
+    expect(ganz.find(x => x.id === "F1")).toMatchObject({ erstNach: ["D1"], objektGuids: ["f1a", "f1b", "f1c", "f1d"] });
+  });
+
   it("die Ablaufregeln bleiben ganz: Niemand wartet auf die herausgelösten Bauteile", () => {
     const s = simRegelnAnwenden(sim(etappe(1)));
     for (const guids of [["f1a"], ["f1a", "f1b", "f1c", "f1d"], ["b1"]]) {

@@ -65,6 +65,13 @@ describe("Auslastung optimieren mit Kranpersonal", () => {
     }
   });
 
+  it("nach einer Regel «Erst nach …» gilt ein Task in der Etappe «Kranfund.» nicht mehr als Kranfundament", () => {
+    const ts = [task("A", { mengen: { sch: 64 } }), task("A2", { mengen: { sch: 64 }, predecessorId: "A" }), task("V", { mengen: { sch: 32 } }),
+      task("F", { name: "Bodenplatte _ FU_Et. Kranfund.", mengen: { sch: 32 }, predecessorId: "V", erstNach: ["V"] })];
+    const neu = optimiereAuslastung(ts, stammdaten, KAL, "tage", kran([{ unternehmer: "Bau AG", personen: 4 }]), "gantt");
+    expect([...neu].sort((a, b) => a.start.localeCompare(b.start)).map(t => t.id)).toEqual(["A", "A2", "V", "F"]);
+  });
+
   it("Task mit zwei Kränen: das Personal beider Kräne arbeitet, auch im Tagesablauf", () => {
     // je Kran 4 Leute der Bau AG; beide Wände dürfen an beide Kräne → parallel statt nacheinander nur mit Kran 1
     const kraene = ["k1", "k2"].map(id => ({ id, name: id, personal: [{ id: "p", unternehmer: "Bau AG", personen: 4 }] })) as Kran[];

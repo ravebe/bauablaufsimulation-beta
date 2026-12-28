@@ -3,10 +3,13 @@
 // anderen Etappe steckt als die Decke über ihr), wird der Task der Stütze automatischer Vorgänger der Decke. Braucht keine bestimmte
 // Gliederung und keine Attribute: Decken erkennt die App am Begriff «Platten», nicht tragende Bauteile am Begriff «Nicht tragend»
 // (Tab Ressourcen → Bauablauf → 4., begriffe.ts).
+// Umgekehrt beginnt eine Wand oder Stütze erst, wenn die Decke oder Bodenplatte fertig ist, auf der sie steht (deckenDarunter) — die
+// Ablaufregeln vergleichen dafür nur die Gruppen und übersehen die Decke der Nachbaretappe.
 import type { Task } from "../types";
 import { istGruppe, vorgaengerListe, mitVorgaengern, MAX_VORGAENGER } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import type { Grundriss } from "./sammelAufteilen";
+import { startZeitpunkt, endZeitpunkt, vergleicheZeitpunkte } from "./zeitHelpers";
 import { bleibtStehen } from "./ablaufRegeln";
 import { plattenKuerzel } from "./vorbereiten";
 import { STANDARD_BEGRIFFE, enthaeltBegriff } from "./begriffe";
@@ -22,7 +25,11 @@ const DEUTLICH = 0.75;
 /** Teile eines Tasks gehören zum selben Geschoss, wenn ihre Höhenlage höchstens so weit vom Mittelwert des Tasks abweicht (Meter) */
 const GLEICHES_GESCHOSS = 1.5;
 
-export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number; paare: { decke: string; traeger: string }[];
+/** Ein Bauteil und die Decke oder Bodenplatte, auf der es steht (Task-IDs) */
+export interface StehtAuf { task: string; decke: string }
+export interface Tragfolge { tasks: Task[]; decken: number; /** neue Verknüpfungen, paare und stehtAuf zusammen */ verknuepfungen: number; paare: { decke: string; traeger: string }[];
+  /** Tasks, die neu auf die Decke unter ihnen warten */ stehtAuf: StehtAuf[];
+  /** Tasks, die nach den heutigen Terminen beginnen, bevor die Decke unter ihnen fertig ist */ zuFrueh: StehtAuf[];
   /** Tasks, deren tragende Bauteile über mehrere Geschosse verteilt sind (z.B. falsches Geschoss im Modell) — auf sie wartet keine Decke */ gemischt: string[];
   /** Bauteile, deren Lage der Viewer nicht liefert (Modell nicht oder nicht fertig geladen) — sie wurden nicht geprüft */ ohneLage?: { fehlt: number; von: number };
   /** Tasks mit Bauteilen, die in einem anderen Geschoss liegen als die übrigen des Tasks (verstreuteTasks) — nur ein Hinweis */ verstreut?: Verstreut[] }
@@ -68,6 +75,40 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
   return erg;
 }
 
+/** Task → Decken und Bodenplatten, auf denen seine Wände und Stützen stehen: Das Bauteil beginnt an ihrer Oberkante und seine Mitte liegt in
+ *  ihrem Grundriss. Bei überlappenden Quadern gilt dasselbe wie oben: die deutlich nächste, sonst reicht eine schon gesicherte.
+ *  ohne: Nachzügler, auf sie wartet niemand (z.B. die Decke der Kranaussparung). */
+export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE,
+  gesichert: (task: string, decke: string) => boolean = () => false, ohne: Set<string> = new Set()): Map<string, Set<string>> {
+  const platten = new Set(plattenKuerzel(tasks, stammdaten, b)), erg = new Map<string, Set<string>>();
+  if (!platten.size) return erg;
+  const bezeichnung = new Map(stammdaten.gewerke.flatMap(g => g.raten.map(r => [r.kuerzel, r.bezeichnung] as const)));
+  const echte = tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i) && !bleibtStehen(t) && t.objektGuids.length > 0);
+  const istPlatte = (t: Task) => !!t.bauteilKuerzel && platten.has(t.bauteilKuerzel);
+  const decken = echte.filter(t => istPlatte(t) && !ohne.has(t.id)).flatMap(t => t.objektGuids.flatMap(g => { const r = boxen.get(g); return r ? [{ id: t.id, r }] : []; }));
+  for (const t of echte) {
+    if (istPlatte(t) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
+    const teile = t.objektGuids.flatMap(g => { const s = boxen.get(g); return s && s.z2 - s.z1 >= MIN_HOEHE ? [s] : []; });
+    if (!teile.length) continue;
+    const hoehe = median(teile.map(s => s.z1)), imGeschoss = teile.filter(s => Math.abs(s.z1 - hoehe) <= GLEICHES_GESCHOSS);
+    if (imGeschoss.length <= teile.length / 2) continue; // über mehrere Geschosse verteilt
+    for (const s of imGeschoss) {
+      const x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2;
+      const nah = new Map<string, number>();
+      for (const { id, r } of decken) {
+        if (s.z1 < r.z1 - 0.05 || Math.abs(s.z1 - r.z2) > FUGE || x < r.x1 || x > r.x2 || y < r.y1 || y > r.y2) continue;
+        const d = Math.hypot((2 * x - r.x1 - r.x2) / (r.x2 - r.x1 || 1), (2 * y - r.y1 - r.y2) / (r.y2 - r.y1 || 1));
+        nah.set(id, Math.min(d, nah.get(id) ?? Infinity));
+      }
+      const [erste, zweite] = [...nah].sort((a, b) => a[1] - b[1]);
+      if (!erste || (zweite && erste[1] > DEUTLICH * zweite[1] && [...nah.keys()].some(id => gesichert(t.id, id)))) continue;
+      const m = erg.get(t.id);
+      if (m) m.add(erste[0]); else erg.set(t.id, new Set([erste[0]]));
+    }
+  }
+  return erg;
+}
+
 /** Erst ab diesem Anteil gilt ein Task als verstreut: ein einzelnes verirrtes unter vielen Bauteilen ändert am Ablauf nichts */
 const MIN_ANTEIL = 0.05;
 /** Ist mehr als dieser Anteil der Tasks verstreut, sind die Tasks nicht nach Geschossen gegliedert — dann ist es Absicht und kein Fehler */
@@ -103,7 +144,7 @@ export function verstreuteTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Ma
   return erg.length > 2 && erg.length > geprueft * ABSICHT ? [] : erg.sort((p, q) => q.ausserhalb - p.ausserhalb);
 }
 
-/** Fehlende Vorgänger «Stütze/Wand → Decke darüber» ergänzen (Task.autoVorgaenger). Schon über andere Vorgänger gesicherte und solche, die
+/** Fehlende Vorgänger «Stütze/Wand → Decke darüber» und «Decke darunter → Stütze/Wand» ergänzen (Task.autoVorgaenger). Schon über andere Vorgänger gesicherte und solche, die
  *  einen Zirkelbezug ergäben (z.B. Kranaussparung), fallen weg, ebenso solche, bei denen das tragende Bauteil selbst auf eine Decke auf
  *  gleicher Höhe oder darüber wartet: Was unter einer Decke steht, kann nur von tieferen abhängen, sonst zöge eine Etappe die andere nach. Vorgänger des letzten Optimierens zählen nicht, sie werden neu bestimmt.
  *  ohne: Tasks, auf die keine Decke warten soll (Nachzügler, siehe ablaufRegeln.ts). Ändert sich nichts, kommt dasselbe tasks-Array zurück. */
@@ -139,9 +180,25 @@ export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen:
       gesichert = davor(decke);
     }
   }
-  if (!neu.size) return { tasks, decken: 0, verknuepfungen: 0, paare: [], gemischt };
   const paare = [...neu].flatMap(([decke, l]) => l.map(traeger => ({ decke, traeger })));
-  return { decken: neu.size, verknuepfungen: paare.length, paare, gemischt, tasks: tasks.map(t => {
+
+  // Danach umgekehrt: Wände und Stützen warten auf die Decke unter ihnen
+  const merkTask = new Map<string, Set<string>>(), je = new Map(tasks.map(t => [t.id, t])), stehtAuf: StehtAuf[] = [], zuFrueh: StehtAuf[] = [];
+  const darunter = deckenDarunter(tasks, stammdaten, boxen, b, (task, decke) => {
+    let m = merkTask.get(task);
+    if (!m) merkTask.set(task, m = davor(task));
+    return m.has(decke);
+  }, ohne);
+  for (const [task, decken] of darunter) for (const decke of [...decken].sort((x, y) => hoehe.get(y)! - hoehe.get(x)!)) {
+    const [w, d] = [je.get(task)!, je.get(decke)!];
+    if (w.start && d.end && vergleicheZeitpunkte(startZeitpunkt(w), endZeitpunkt(d)) < 0) zuFrueh.push({ task, decke });
+    if (vorher.get(task)!.length >= MAX_VORGAENGER || davor(task).has(decke) || davor(decke).has(task)) continue;
+    vorher.get(task)!.push(decke);
+    neu.set(task, [...(neu.get(task) ?? []), decke]);
+    stehtAuf.push({ task, decke });
+  }
+  if (!neu.size) return { tasks, decken: 0, verknuepfungen: 0, paare, stehtAuf, zuFrueh, gemischt };
+  return { decken: new Set(paare.map(p => p.decke)).size, verknuepfungen: paare.length + stehtAuf.length, paare, stehtAuf, zuFrueh, gemischt, tasks: tasks.map(t => {
     const dazu = neu.get(t.id);
     if (!dazu) return t;
     const optimierung = t.optimierung?.vorgaenger ? { ...t.optimierung, vorgaenger: t.optimierung.vorgaenger.filter(id => !dazu.includes(id)) } : t.optimierung;

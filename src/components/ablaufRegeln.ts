@@ -59,7 +59,7 @@ function bedingungTrifft(b: RegelBedingung, t: Task, m: Merkmale, gruppen: Map<n
 export const bleibtStehen = (t: Task) => !!t.meilenstein || (!t.bauteilKuerzel && t.berechneteDauerManuell == null);
 
 /** Mit «Erst nach …» herausgelöst (erstNach.ts) und der Vorgänger besteht noch */
-const istErstNach = (t: Task) => !!t.erstNach?.length && vorgaengerListe(t).some(v => t.erstNach!.includes(v.id));
+export const istErstNach = (t: Task) => !!t.erstNach?.length && vorgaengerListe(t).some(v => t.erstNach!.includes(v.id));
 
 /** Nachzügler: Tasks aus Regeln «erst nach dem Kranabbau» (z.B. Decke der Kranaussparung) und mit «Erst nach …» herausgelöste Bauteile —
  *  andere warten nie auf sie */

@@ -100,8 +100,32 @@ describe("tragfolge", () => {
     expect(tragfolgeErgaenzen(tasks.map(x => x.id === "S1" ? { ...x, predecessorId: "Doben" } : x), stamm, boxen).verknuepfungen).toBe(0);
   });
 
+  describe("Stützen und Wände nach der Decke darunter", () => {
+    // Decken zweier Etappen nebeneinander, darauf die Wände einer einzigen Etappe
+    const lage = new Map<string, Grundriss>([["u1", q(5, 5, 10, 0, 0.3)], ["u2", q(15, 5, 10, 0, 0.3)], ["w1", q(5, 5, 2, 0.3, 3)], ["w2", q(15, 5, 2, 0.32, 3)], ["b", q(15, 6, 1, 0.3, 1.2)]]);
+    const decken = (extra: Partial<Task> = {}) => [t("U1", "D", ["u1"]), t("U2", "D", ["u2"], { start: "2026-01-12", end: "2026-01-16", ...extra })];
+    const wand = (extra: Partial<Task> = {}) => t("W", "S", ["w1", "w2"], { start: "2026-01-07", end: "2026-01-09", predecessorId: "U1", ...extra });
+
+    it("wartet auch auf die Decke der Nachbaretappe und meldet, dass sie heute zu früh beginnt", () => {
+      const e = tragfolgeErgaenzen([...decken(), wand()], stamm, lage);
+      expect(vor(e.tasks, "W")).toEqual(["U2", "U1"]);
+      expect(e.tasks[2].autoVorgaenger).toEqual(["U2"]);
+      expect(e).toMatchObject({ decken: 0, verknuepfungen: 1, stehtAuf: [{ task: "W", decke: "U2" }], zuFrueh: [{ task: "W", decke: "U2" }] });
+    });
+
+    it("lässt Gesichertes, Zirkelbezüge, Nachzügler und Brüstungen weg", () => {
+      const gesichert = [...decken(), wand({ predecessorId: "U2", weitereVorgaenger: [{ id: "U1", lagDays: 0 }], start: "2026-01-19", end: "2026-01-20" })];
+      expect(tragfolgeErgaenzen(gesichert, stamm, lage)).toMatchObject({ tasks: gesichert, stehtAuf: [], zuFrueh: [] });
+      const zirkel = [...decken({ predecessorId: "W" }), wand()];
+      // nicht verknüpft, aber gemeldet
+      expect(tragfolgeErgaenzen(zirkel, stamm, lage)).toMatchObject({ stehtAuf: [], zuFrueh: [{ task: "W", decke: "U2" }] });
+      expect(tragfolgeErgaenzen([...decken(), wand()], stamm, lage, STANDARD_BEGRIFFE, new Set(["U2"])).verknuepfungen).toBe(0);
+      expect(tragfolgeErgaenzen([...decken(), t("B", "S", ["b"])], stamm, lage).verknuepfungen).toBe(0);
+    });
+  });
+
   it("meldet eine lückenhafte Lage erst, wenn mehr als einzelne Bauteile fehlen", () => {
-    const t = (fehlt: number) => ({ tasks: [], decken: 0, verknuepfungen: 0, paare: [], gemischt: [], ohneLage: { fehlt, von: 100 } });
+    const t = (fehlt: number) => ({ tasks: [], decken: 0, verknuepfungen: 0, paare: [], stehtAuf: [], zuFrueh: [], gemischt: [], ohneLage: { fehlt, von: 100 } });
     expect([lageLueckenhaft(null), lageLueckenhaft(t(0)), lageLueckenhaft(t(5)), lageLueckenhaft(t(6))]).toEqual([false, false, false, true]);
   });
 

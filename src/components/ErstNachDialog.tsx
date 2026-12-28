@@ -10,9 +10,10 @@ import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { begriffeVon } from "./begriffe";
 import { ladeBoxen } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
-import { auswahlTeile, erstNach, mengenAnteile, spaetereTrennen, zielArten, zielFinden } from "./erstNach";
+import { auswahlTeile, erstNach, mengenAnteile, neuerName, spaetereTrennen, zielArten, zielFinden } from "./erstNach";
 import type { Anteile } from "./erstNach";
 import { simRegelnAnwenden } from "./ablaufRegeln";
+import { istKranfundament } from "./auslastungOptimierenKran";
 import { simNachfuehren } from "./nachfuehren";
 import { standHeute } from "./vorschlaege";
 
@@ -32,7 +33,7 @@ const AUTO = "|auto", KEINS = "", MODELL = "|modell";
 type Seite = "nach" | "vor";
 const SEITEN: Seite[] = ["nach", "vor"];
 const LEER: ReadonlySet<string> = new Set();
-const TAKT_MS = 700;
+const TAKT_MS = 200; // jeder Klick ersetzt die Auswahl im Viewer: Bei längerem Takt ging von zwei raschen Klicks der erste verloren
 
 export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar, onSchliessen, onUebernehmen }: Props) {
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, begriffe = useMemo(() => begriffeVon(sim), [sim]);
@@ -43,6 +44,8 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
   const [picks, setPicks] = useState<Record<Seite, ReadonlySet<string>>>({ nach: LEER, vor: LEER }); // im Modell gewählt
   const [pickt, setPickt] = useState<Seite | "eigene" | null>(null); // Klicks im Modell gelten für dieses Feld
   const [wahl, setWahl] = useState<Record<string, string>>({}); // "nach|Task" → KEINS oder von Hand gewählter Task
+  const [bleibt, setBleibt] = useState<ReadonlySet<string>>(LEER); // Tasks, die ganz verschoben werden, obwohl nur ein Teil markiert ist
+  const [neueNamen, setNeueNamen] = useState<Record<string, string>>({}); // Task → Name für den neuen Task
   const [boxen, setBoxen] = useState<ReadonlyMap<string, Grundriss>>(new Map());
   const [anteile, setAnteile] = useState<{ eigene: Anteile; vor?: { guids: ReadonlySet<string>; je: Anteile } } | null>(null);
 
@@ -116,9 +119,9 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
     const w = wahl[`${s}|${id}`] ?? AUTO;
     return !istArt(s) || w === KEINS ? [] : w === AUTO ? gefunden[s].get(id)?.ids ?? [] : [w];
   };
-  const auftraege = teile.map(t => ({ ...t, ziele: tasksFuer("nach", t.task.id), vor: tasksFuer("vor", t.task.id) }));
+  const auftraege = teile.map(t => ({ ...t, ganz: t.ganz || bleibt.has(t.task.id), name: neueNamen[t.task.id], ziele: tasksFuer("nach", t.task.id), vor: tasksFuer("vor", t.task.id) }));
   const gueltig = auftraege.filter(a => a.ziele.length || a.vor.length);
-  const schluessel = JSON.stringify(gueltig.map(a => [a.task.id, a.ziele, a.vor]));
+  const schluessel = JSON.stringify(gueltig.map(a => [a.task.id, a.ziele, a.vor, a.ganz, a.name]));
   const wartetAufKlick = SEITEN.some(s => art[s] === MODELL && !picks[s].size);
   const neu = useMemo(() => {
     if (!bereit || !gueltig.length || wartetAufKlick || beides) return null;
@@ -178,6 +181,20 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
     </div>;
   };
 
+  /** Nur ein Teil eines Tasks ist markiert: neuer Task oder den ganzen verschieben? */
+  const alsTask = (z: typeof teile[number]) => {
+    const { id, name: bisher, objektGuids } = z.task, ganzer = bleibt.has(id), a = auftraege.find(x => x.task.id === id)!;
+    const setze = (ganz: boolean) => setBleibt(b => { const s = new Set(b); if (ganz) s.add(id); else s.delete(id); return s; });
+    const wahlZeile: React.CSSProperties = { display: "flex", alignItems: "baseline", gap: 6, cursor: "pointer" };
+    return <fieldset style={{ border: "none", margin: "4px 0 0", padding: 0, fontSize: 11, lineHeight: 1.6 }}>
+      <legend style={{ padding: 0 }}>{z.guids.length} von {objektGuids.length} Bauteilen {z.guids.length === 1 ? "ist" : "sind"} markiert. In einen neuen Task?</legend>
+      <label style={wahlZeile}><input type="radio" name={`neu-${id}`} checked={!ganzer} onChange={() => setze(false)} />Ja, neuer Task</label>
+      {!ganzer && <input aria-label={`Name des neuen Tasks aus ${bisher}`} value={neueNamen[id] ?? neuerName(basis, z.task, a.ziele, a.vor, stammdaten, begriffe)}
+        style={{ ...auswahl, margin: "2px 0" }} onChange={e => { const wert = e.target.value; setNeueNamen(x => ({ ...x, [id]: wert })); }} />}
+      <label style={wahlZeile}><input type="radio" name={`neu-${id}`} checked={ganzer} onChange={() => setze(true)} />Nein, den ganzen Task mit allen {objektGuids.length} Bauteilen einordnen</label>
+    </fieldset>;
+  };
+
   return (
     // Beim Anklicken im Modell bleibt die Seite frei: In der Projekt-App liegt der 3D-Viewer im selben Fenster
     <div style={{ position: "fixed", inset: 0, background: pickt ? "none" : "rgba(0,0,0,.4)", pointerEvents: pickt ? "none" : undefined, zIndex: 1000, display: "flex", alignItems: "center", justifyContent: pickt ? "flex-start" : "center", padding: 12 }}
@@ -192,7 +209,8 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
             <div key={z.task.id} style={{ padding: "8px 0", borderTop: "1px solid var(--tc-border-light)" }}>
               <div style={{ display: "flex", gap: 4, color: "var(--tc-text)", fontWeight: 600 }}><span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name(z.task.id)}</span>
                 {teile.length > 1 && entfernen(z.task.name, () => setMarkiert(m => ohneGuids(m, z.guids)))}</div>
-              <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{z.ganz ? `ganzer Task, ${n(z.guids.length, "Bauteil", "Bauteile")}` : `${z.guids.length} von ${z.task.objektGuids.length} Bauteilen, als eigener Task`}</div>
+              {z.ganz ? <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{z.guids.length === 1 ? "Sein einziges Bauteil ist markiert" : `Alle ${z.guids.length} Bauteile sind markiert`}, es braucht keinen neuen Task.</div> : alsTask(z)}
+              {istKranfundament(z.task, begriffe.kranfundament) && tasksFuer("nach", z.task.id).length > 0 && <div style={warnung}>Laut Name ist das ein Kranfundament. Mit «Erst nach» zählt {z.ganz || bleibt.has(z.task.id) ? "der Task" : "der neue Task"} nicht mehr dazu, und kein Kran wartet darauf. Bitte prüfe, ob du das richtige Bauteil markiert hast.</div>}
               {SEITEN.map(s => zeile(s, z.task.id, z.task.name))}
               {neu?.konflikte.filter(k => k.task === z.task.id).map((k, i) => <div key={i} role="alert" style={{ ...warnung, color: "#c0392b" }}>
                 {k.frueher === k.spaeter ? `Geht nicht: «${name(k.frueher)}» kann nicht zugleich davor und danach kommen.` : `Geht nicht: «${name(k.frueher)}» wartet heute schon auf «${name(k.spaeter)}».`}</div>)}
