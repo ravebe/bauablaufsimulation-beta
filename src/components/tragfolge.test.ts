@@ -4,7 +4,7 @@ import type { Task } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import type { Grundriss } from "./sammelAufteilen";
-import { tragfolgeErgaenzen } from "./tragfolge";
+import { tragfolgeErgaenzen, tragfolgeBremsen } from "./tragfolge";
 import { STANDARD_BEGRIFFE } from "./begriffe";
 
 const t = (id: string, kuerzel: string | undefined, guids: string[], extra: Partial<Task> = {}): Task =>
@@ -53,5 +53,33 @@ describe("tragfolge", () => {
     expect(tragfolgeErgaenzen(tasks, stamm, boxen).verknuepfungen).toBe(0);
     expect(tragfolgeErgaenzen(tasks, stamm, boxen, { ...STANDARD_BEGRIFFE, platten: ["Slab"] }).verknuepfungen).toBe(1);
     expect(tragfolgeErgaenzen(tasks, stamm, boxen, { ...STANDARD_BEGRIFFE, platten: ["Slab"], nichtTragend: ["Stütze"] }).verknuepfungen).toBe(0);
+  });
+
+  // schräg liegendes Gebäude: die Quader der Decken links (Mitte x = 0) und rechts (Mitte x = 10) überlappen sich
+  const schraeg = (x: number) => new Map<string, Grundriss>([["li", q(0, 0, 16, 3, 3.3)], ["re", q(10, 0, 16, 3, 3.3)], ["s", q(x, 0, 0.4, 0, 3)]]);
+  const zwei = (extra: Partial<Task> = {}) => [t("Links", "D", ["li"], extra), t("Rechts", "D", ["re"]), t("S", "S", ["s"])];
+
+  it("bei überlappenden Quadern wartet nur die Decke, bei deren Mitte die Stütze steht", () => {
+    const e = tragfolgeErgaenzen(zwei(), stamm, schraeg(3));
+    expect(e.paare).toEqual([{ decke: "Links", traeger: "S" }]);
+    // auch wenn die andere Decke schon wartet (Stütze in der falschen Etappe)
+    expect(tragfolgeErgaenzen(zwei({ predecessorId: "S" }), stamm, schraeg(7)).paare).toEqual([{ decke: "Rechts", traeger: "S" }]);
+  });
+
+  it("steht die Stütze zwischen zwei Decken, reicht es, wenn eine davon schon wartet", () => {
+    const tasks = zwei({ predecessorId: "S" });
+    expect(tragfolgeErgaenzen(tasks, stamm, schraeg(5.2)).tasks).toBe(tasks);
+    expect(tragfolgeErgaenzen(zwei(), stamm, schraeg(5.2)).paare).toEqual([{ decke: "Rechts", traeger: "S" }]);
+  });
+
+  it("wartet nie auf Nachzügler", () => {
+    const tasks = zwei();
+    expect(tragfolgeErgaenzen(tasks, stamm, schraeg(3), STANDARD_BEGRIFFE, new Set(["S"])).tasks).toBe(tasks);
+  });
+
+  it("nennt, um wie viele Tage eine Decke länger wartet als wegen ihrer übrigen Vorgänger", () => {
+    const tasks = [t("D1", "D", [], { predecessorId: "S1", weitereVorgaenger: [{ id: "W", lagDays: 0 }] }), t("W", "S", [], { end: "2026-01-10" }), t("S1", "S", [], { end: "2026-01-20" })];
+    expect(tragfolgeBremsen([{ decke: "D1", traeger: "S1" }], tasks).map(b => [b.decke.id, b.traeger.id, b.tage])).toEqual([["D1", "S1", 10]]);
+    expect(tragfolgeBremsen([{ decke: "D1", traeger: "W" }], tasks)).toEqual([]);
   });
 });
