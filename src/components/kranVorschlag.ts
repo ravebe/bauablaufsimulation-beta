@@ -21,7 +21,7 @@ import { durchschnittlicheAuslastung, isoPlus, kranstundenProKranUndBucket, pers
 const MAX_LAEUFE = 24;
 
 export interface KranVariante {
-  art: "heute" | "ausgewogen" | "schnell";
+  art: "heute" | "ausgewogen" | "schnell" | /** Vorschläge: eine Kolonne mehr (vorschlaege.ts) */ "kolonne";
   kraene: Kran[]; unternehmer: UnternehmerPersonal[] | undefined;
   tasks: Task[]; ende: string; auslastung: number; wochenUeber: number;
 }

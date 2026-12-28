@@ -44,6 +44,8 @@ import type { AutoVorgaengerModus } from "./autoVorgaenger";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
 import VorbereitenDialog from "./VorbereitenDialog";
+import VorschlagLeiste from "./VorschlagLeiste";
+import type { PersonalVorschlag } from "./vorschlaege";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
 import { useFreieTageAusblenden } from "../hooks/useFreieTageAusblenden";
@@ -112,7 +114,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     /** Simulation, mit der gerechnet wurde: samt Vorgängern aus der Tragfolge (null = Lage der Bauteile nicht lesbar) */ basis?: SimProjekt; tragfolge?: Tragfolge | null; /** Option «Stützen und Wände vor der Decke» */ tragen?: boolean;
     /** gewählte Variante aus «Kräne vorschlagen» — wird mit den Terminen übernommen */ variante?: KranVariante } | null>(null);
   // Hinweis vor dem Optimieren, wenn schon Fertigmeldungen da sind (Tab Baufortschritt)
-  const [istWarnung, setIstWarnung] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; bauteile: number; tasks: number } | null>(null);
+  const [istWarnung, setIstWarnung] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; bauteile: number; tasks: number; danach?: () => void } | null>(null);
   // Vorschau wird im Hintergrund gerechnet (optimierLauf.ts): die gewählten Einstellungen; das bisherige Ergebnis bleibt bis dahin stehen
   const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; tragen: boolean } | null>(null);
   const vorschauAbbruch = useRef<AbortController | null>(null);
@@ -408,6 +410,18 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     if (zeitplanStatus?.bereit && n.bauteile + n.tasks > 0) setIstWarnung({ reihenfolge, luecken, ...n });
     else auslastungVorschauOeffnen(reihenfolge, luecken);
   }
+  /** Vorschlag «Engpass» (VorschlagLeiste.tsx): Vorschau mit den schon gerechneten Varianten, wie nach «Kräne vorschlagen» */
+  async function personalVorschlagOeffnen(p: PersonalVorschlag, gewarnt = false) {
+    if (!aktiveSim) return;
+    const luecken = aktiveSim.autoNachfuehren?.luecken ?? true, sim = aktiveSim;
+    const n = anzahlGemeldet(sim.tasks);
+    if (!gewarnt && n.bauteile + n.tasks > 0) { setIstWarnung({ reihenfolge: p.reihenfolge, luecken, ...n, danach: () => personalVorschlagOeffnen(p, true) }); return; }
+    const { basis, tragfolge } = await mitTragfolge(sim);
+    setAutoNachfuehren(!!sim.autoNachfuehren);
+    setKranSuche({ varianten: [p.heute, p.variante] });
+    setAuslastungVorschau({ modus: "optimieren", reihenfolge: p.reihenfolge, luecken, abBeginn: sim.autoNachfuehren?.abBeginn !== false, gruppen: bauablaufReihenfolge(sim), basis, tragfolge, tragen: true,
+      ergebnisse: [{ einheit: sim.zeiteinheit ?? "tage", tasks: p.variante.tasks }], variante: p.variante });
+  }
   const vorschauSchliessen = () => { kranSucheVerwerfen(); vorschauAbbruch.current?.abort(); setVorschauRechnet(null); setAuslastungVorschau(null); };
   const kranSucheVerwerfen = () => { if (kranSuche && "laeuft" in kranSuche) kranSuche.abbruch.abort(); setKranSuche(null); };
   async function kranVorschlagStarten() {
@@ -673,6 +687,13 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         </div>
       </div>
 
+      {aktiveSim && !readOnly && aktiveSim.tasks.length > 1 && (
+        <VorschlagLeiste key={`vorschlaege-${aktiveSim.id}`} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
+          pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || vorbereitenOffen}
+          mitTragfolge={mitTragfolge} onReihenfolge={r => optimierenStarten(r, aktiveSim.autoNachfuehren?.luecken ?? true)} onPersonal={p => personalVorschlagOeffnen(p)}
+          onVorbereiten={() => setVorbereitenOffen(true)} onTask={id => { setUnbenutzt(null); setSelectedIds([id]); }} />
+      )}
+
       {werkzeugBestaetigung && aktiveSim && (() => {
         const entfernen = werkzeugBestaetigung === "entfernen";
         const anzahl = aktiveSim.tasks.filter(t => vorgaengerListe(t).length > 0).length;
@@ -724,7 +745,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, padding: "0 16px 14px" }}>
               <button className="tc-btn-secondary" autoFocus onClick={() => setIstWarnung(null)}>Abbrechen</button>
-              <button className="tc-btn-primary" onClick={() => { const { reihenfolge, luecken } = istWarnung; setIstWarnung(null); auslastungVorschauOeffnen(reihenfolge, luecken); }}>Trotzdem optimieren</button>
+              <button className="tc-btn-primary" onClick={() => { const { reihenfolge, luecken, danach } = istWarnung; setIstWarnung(null); if (danach) danach(); else auslastungVorschauOeffnen(reihenfolge, luecken); }}>Trotzdem optimieren</button>
             </div>
           </div>
         </div>
@@ -936,7 +957,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                             <input type="radio" name="kranvariante" checked={gewaehlt} style={{ marginTop: 3 }} onChange={() => setAuslastungVorschau({ ...auslastungVorschau,
                               ergebnisse: [{ einheit: aktiveSim.zeiteinheit ?? "tage", tasks: v.tasks }], variante: v.art === "heute" ? undefined : v })} />
                             <span style={{ minWidth: 0 }}>
-                              <b style={{ color: "var(--tc-text)" }}>{{ heute: "Heutige Kräne", ausgewogen: "Ausgewogen", schnell: "Schnellstes Bauende" }[v.art]}</b>
+                              <b style={{ color: "var(--tc-text)" }}>{{ heute: "Heutige Kräne", ausgewogen: "Ausgewogen", schnell: "Schnellstes Bauende", kolonne: "Eine Kolonne mehr" }[v.art]}</b>
                               {" "}Bauende {datum(v.ende)}, Auslastung {prozent(v.auslastung)}, {v.wochenUeber === 0 ? "nie" : `${v.wochenUeber} Woche${v.wochenUeber === 1 ? "" : "n"}`} über der Kran-Kapazität
                               {v.art !== "heute" && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{kranText(aktiveSim.kraene ?? [], v.kraene)}</div>}
                             </span>
