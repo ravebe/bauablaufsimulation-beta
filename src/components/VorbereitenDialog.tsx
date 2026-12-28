@@ -1,7 +1,7 @@
 // VorbereitenDialog.tsx — Werkzeuge → «Bauablauf erstellen»: schlägt Gliederung, Korrekturen und Ablaufregeln vor und setzt die gewählten in
 // einem Schritt um (vorbereiten.ts, gruppieren.ts). Zuerst eine kurze Liste zum Abwählen, alle Einstellungen unter «Einzeln anpassen».
 // Danach öffnet sich «Auslastung optimieren» mit der schnellsten Reihenfolge.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt, Begriffe } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
@@ -13,10 +13,17 @@ import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
 import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
 import BegriffeEditor from "./BegriffeEditor";
 import { fmtZahl } from "./zahlFormat";
+import { REIHENFOLGE_LABEL, standHeute } from "./vorschlaege";
+import type { Wirkung } from "./vorschlaege";
 
-interface Props { api: ApiInstance | null; sim: SimProjekt; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void }
+interface Props { api: ApiInstance | null; sim: SimProjekt; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void;
+  /** rechnet, was die gewählten Punkte samt Optimieren bringen, ohne etwas zu ändern — null, wenn nicht berechenbar */
+  wirkung?: (neu: SimProjekt, signal: AbortSignal) => Promise<Wirkung | null> }
+const WIRKUNG_MS = 800; // erst rechnen, wenn kurz nichts mehr an- oder abgewählt wurde
 
 const feld: React.CSSProperties = { fontSize: 11, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff", maxWidth: "100%" };
+const datum = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
+const prozent = (x: number) => `${fmtZahl(Math.round(x * 1000) / 10)}\u00a0%`;
 const n = (anzahl: number, einzahl: string, mehrzahl: string) => `${anzahl} ${anzahl === 1 ? einzahl : mehrzahl}`;
 
 function Abschnitt({ titel, erledigt, children }: { titel: string; erledigt?: string; children?: React.ReactNode }) {
@@ -71,7 +78,7 @@ export default function VorbereitenDialog({ sim, ...rest }: Props) {
 }
 
 interface InhaltProps extends Props { setBegriffe: (b: Begriffe | undefined) => void; begriffeOffen: boolean; setBegriffeOffen: (b: boolean) => void }
-function Inhalt({ api, sim, onSchliessen, onUebernehmen, setBegriffe, begriffeOffen, setBegriffeOffen }: InhaltProps) {
+function Inhalt({ api, sim, onSchliessen, onUebernehmen, wirkung, setBegriffe, begriffeOffen, setBegriffeOffen }: InhaltProps) {
   const begriffe = useMemo(() => begriffeVon(sim), [sim]);
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN;
   const quellen = useMemo(() => gruppenQuellen(sim.tasks, begriffe.trenner), [sim.tasks, begriffe]);
@@ -148,6 +155,21 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, setBegriffe, begriffeOf
     loeschen: leer.map(t => t.id).filter(id => !leerBehalten.includes(id)), kuerzelErsatz: ersatz, baubeginn: sim.baubeginn ? undefined : baubeginn || undefined,
     geschossRegel: regel && regelNoetig, fundamentRegel: fundRegel && fundamentNoetig, bodenplatteRegel: bodenRegel && bodenplatteNoetig, deckeRegel: deckeAn && !!decke, kranaussparungRegel: kranRegel && kranRegelNoetig, altVorgaenger }), [bodenRegel, bodenplatteNoetig, deckeAn, decke, aufteilen, wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, fundRegel, fundamentNoetig, kranRegel, kranRegelNoetig, altVorgaenger]);
   const ergebnis = useMemo(() => vorbereiten(sim, optionen), [sim, optionen]);
+  const heute = useMemo(() => standHeute(sim), [sim]);
+  const [gerechnet, setGerechnet] = useState<{ sim: SimProjekt; w: Wirkung | null } | null>(null);
+  const wirkungRef = useRef(wirkung);
+  useEffect(() => { wirkungRef.current = wirkung; });
+  useEffect(() => {
+    if (!wirkungRef.current) return;
+    const abbruch = new AbortController(), neu = ergebnis.sim;
+    const start = setTimeout(async () => {
+      let w: Wirkung | null = null;
+      try { w = await wirkungRef.current!(neu, abbruch.signal); } catch (e) { console.warn("[Bauablauf erstellen] Wirkung nicht berechenbar", e); }
+      if (!abbruch.signal.aborted) setGerechnet({ sim: neu, w });
+    }, WIRKUNG_MS);
+    return () => { clearTimeout(start); abbruch.abort(); };
+  }, [ergebnis]);
+  const wirkungJetzt = gerechnet?.sim === ergebnis.sim ? gerechnet : null;
   const umschalten = (liste: string[], id: string) => liste.includes(id) ? liste.filter(x => x !== id) : [...liste, id];
   const quellenWahl = (wert: string, setzen: (s: string) => void, leerText: string) => (
     <select value={wert} style={feld} onChange={e => setzen(e.target.value)}>
@@ -281,6 +303,10 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, setBegriffe, begriffeOf
           </>}
         </div>
         <div style={{ borderTop: "1px solid var(--tc-border-light)", padding: "10px 16px 12px", background: "#f5f9ff" }}>
+          {wirkung && <div role="status" style={{ fontSize: 12, color: "var(--tc-text-2)", marginBottom: 8, lineHeight: 1.5 }}>
+            {!wirkungJetzt ? "Bauende wird gerechnet …" : !wirkungJetzt.w ? "Das neue Bauende lässt sich noch nicht rechnen." : <>
+              Bauende {datum(heute.ende)} → <b style={{ color: "var(--tc-text)" }}>{datum(wirkungJetzt.w.ende)}</b>
+              {wirkungJetzt.w.auslastung != null && <>, Auslastung {heute.auslastung != null && `${prozent(heute.auslastung)} → `}<b style={{ color: "var(--tc-text)" }}>{prozent(wirkungJetzt.w.auslastung)}</b></>} mit «{REIHENFOLGE_LABEL[wirkungJetzt.w.reihenfolge]}»</>}</div>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             <button className="tc-btn-primary" style={{ flex: "1 1 220px" }} onClick={() => onUebernehmen(ergebnis.sim, true)}>Bauablauf erstellen</button>
             <button className="tc-btn-secondary" onClick={() => onUebernehmen(ergebnis.sim, false)}>Ohne Optimieren übernehmen</button>

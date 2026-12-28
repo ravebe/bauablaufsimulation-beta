@@ -3,7 +3,7 @@
 import { describe, it, expect } from "vitest";
 import type { Kran, SimProjekt, Task } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
-import { mitMehrPersonal, sofortVorschlaege, ueberRichtwert, zeitVorschlaege, MIN_TAGE } from "./vorschlaege";
+import { besteReihenfolge, standHeute, mitMehrPersonal, sofortVorschlaege, ueberRichtwert, zeitVorschlaege, MIN_TAGE } from "./vorschlaege";
 import { optimierungUebernehmen } from "./auslastungOptimieren";
 
 const rate = (unternehmer: string, leistung: number, personen: number, schritt: string) =>
@@ -63,5 +63,17 @@ describe("Grundlagen", () => {
     const k = [kran(9, 3)];
     expect(mitMehrPersonal(k, "Firma B", 2)[0].personal!.map(p => p.personen)).toEqual([9, 5]);
     expect(k[0].personal![1].personen).toBe(3);
+  });
+});
+
+describe("besteReihenfolge", () => {
+  it("nennt Bauende und Auslastung der schnellsten Reihenfolge, ohne die Simulation zu ändern", async () => {
+    const s = simMit(kran(9, 3)), vorher = JSON.stringify(s);
+    const w = (await besteReihenfolge(s, s, new AbortController().signal))!, v = (await rechne(s))!;
+    expect(w).toMatchObject({ reihenfolge: v.reihenfolge!.reihenfolge, ende: v.reihenfolge!.ende, auslastung: v.reihenfolge!.auslastung });
+    expect(w.ende < standHeute(s).ende).toBe(true);
+    expect(JSON.stringify(s)).toBe(vorher);
+    const abbruch = new AbortController(); abbruch.abort();
+    expect(await besteReihenfolge(s, s, abbruch.signal)).toBeNull();
   });
 });

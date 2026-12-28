@@ -85,11 +85,17 @@ function rechner(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal) {
 const frueheste = (laeufe: Map<OptimierReihenfolge, Task[]>) => REIHENFOLGEN.filter(r => laeufe.has(r))
   .reduce<OptimierReihenfolge | null>((b, r) => !b || bauende(laeufe.get(r)!) < bauende(laeufe.get(b)!) ? r : b, null);
 
-/** Reihenfolge mit dem frühesten Bauende (für «Bauablauf erstellen») — null bei Abbruch oder wenn keine fertig wurde */
-export async function besteReihenfolge(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal): Promise<OptimierReihenfolge | null> {
+export interface Wirkung { reihenfolge: OptimierReihenfolge; ende: string; auslastung: number | null }
+/** Bauende und Auslastung, wie sie im Gantt stehen */
+export const standHeute = (sim: SimProjekt): Omit<Wirkung, "reihenfolge"> => ({ ende: bauende(sim.tasks),
+  auslastung: durchschnittlicheAuslastung(sim.tasks, sim.kraene ?? [], sim.stammdaten ?? LEERE_STAMMDATEN, sim.kalender ?? LEERER_KALENDER, sim.unternehmerPersonal) });
+
+/** Reihenfolge mit dem frühesten Bauende und was sie bringt (für «Bauablauf erstellen») — null bei Abbruch oder wenn keine fertig wurde */
+export async function besteReihenfolge(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal): Promise<Wirkung | null> {
   const rechnen = rechner(sim, basis, signal), laeufe = new Map<OptimierReihenfolge, Task[]>();
   await Promise.all(REIHENFOLGEN.map(async r => { const t = await rechnen(r, sim.kraene ?? [], sim.unternehmerPersonal); if (t) laeufe.set(r, t); }));
-  return signal.aborted ? null : frueheste(laeufe);
+  const beste = signal.aborted ? null : frueheste(laeufe);
+  return beste && { reihenfolge: beste, ...standHeute({ ...sim, tasks: laeufe.get(beste)! }) };
 }
 
 /** basis = Simulation, mit der die Vorschau rechnet (samt Vorgängern aus der Tragfolge). null, wenn abgebrochen. ungeduldig: nach einem
