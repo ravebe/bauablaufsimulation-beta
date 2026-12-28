@@ -421,7 +421,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     const abbruch = vorschauAbbruch.current = new AbortController();
     setVorschauRechnet({ reihenfolge: "gruppen", luecken: true, abBeginn: aktiveSim.autoNachfuehren?.abBeginn !== false, tragen: true });
     let beste: OptimierReihenfolge | null = null;
-    try { beste = await besteReihenfolge(aktiveSim, (await mitTragfolge(aktiveSim)).basis, abbruch.signal); }
+    try { beste = (await besteReihenfolge(aktiveSim, (await mitTragfolge(aktiveSim)).basis, abbruch.signal))?.reihenfolge ?? null; }
     catch (e) { console.warn("[Bauablauf erstellen] Vergleich der Reihenfolgen nicht möglich", e); }
     if (!abbruch.signal.aborted) auslastungVorschauOeffnen(beste ?? "gruppen", aktiveSim.autoNachfuehren?.luecken ?? true);
   }
@@ -744,7 +744,9 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       })()}
 
       {vorbereitenOffen && aktiveSim && !readOnly && (
-        <VorbereitenDialog key={aktiveSim.id} api={api} sim={aktiveSim} onSchliessen={() => setVorbereitenOffen(false)}
+        <VorbereitenDialog key={aktiveSim.id} api={api} sim={aktiveSim}
+          wirkung={async (neu, signal) => pruefeZeitplanBereitschaft(neu.tasks, neu.stammdaten ?? LEERE_STAMMDATEN).bereit ? besteReihenfolge(neu, (await mitTragfolge(neu)).basis, signal) : null}
+          onSchliessen={() => setVorbereitenOffen(false)}
           onUebernehmen={(neu, optimieren) => { updateSim(neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
       )}
 
