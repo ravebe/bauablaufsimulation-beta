@@ -23,7 +23,11 @@ const DEUTLICH = 0.75;
 const GLEICHES_GESCHOSS = 1.5;
 
 export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number; paare: { decke: string; traeger: string }[];
-  /** Tasks, deren tragende Bauteile über mehrere Geschosse verteilt sind (z.B. falsches Geschoss im Modell) — auf sie wartet keine Decke */ gemischt: string[] }
+  /** Tasks, deren tragende Bauteile über mehrere Geschosse verteilt sind (z.B. falsches Geschoss im Modell) — auf sie wartet keine Decke */ gemischt: string[];
+  /** Bauteile, deren Lage der Viewer nicht liefert (Modell nicht oder nicht fertig geladen) — sie wurden nicht geprüft */ ohneLage?: { fehlt: number; von: number } }
+
+/** Einzelne Bauteile ohne Lage sind normal; fehlen mehr als 5 %, ist die Prüfung lückenhaft */
+export const lageLueckenhaft = (t: Tragfolge | null | undefined): boolean => !!t?.ohneLage && t.ohneLage.fehlt > t.ohneLage.von * 0.05;
 
 const median = (w: number[]) => [...w].sort((a, b) => a - b)[Math.floor(w.length / 2)];
 

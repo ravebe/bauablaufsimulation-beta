@@ -158,7 +158,8 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, setBegriffe, begriffeOf
   const regelHaken = <>
     {bodenplatteNoetig && <Haken an={bodenRegel} setAn={setBodenRegel}>Bodenplatte erst nach den Fundamenten</Haken>}
     {decke && <Haken an={deckeAn} setAn={setDeckeWahl}>Decke erst nach den Wänden und Stützen ihres Geschosses
-      {deckeOben === false && <div style={{ fontSize: 11, color: "#8a5a00" }}>Nicht angehakt: Im Modell liegt die Decke unter den Wänden ihres Geschosses.</div>}</Haken>}
+      {deckeOben === false && <div style={{ fontSize: 11, color: "#8a5a00" }}>Nicht angehakt: Im Modell liegt die Decke unter den Wänden ihres Geschosses.</div>}
+      {deckeOben === undefined && (boxen || boxFehler) && <div style={{ fontSize: 11, color: "#8a5a00" }}>Nicht am Modell geprüft, die Lage dieser Bauteile ist nicht bekannt.</div>}</Haken>}
   </>;
   // Kurze Liste: jeder Punkt in einem Satz, dieselben Haken wie unter «Einzeln anpassen»
   const werteKurz = (id: string, i: number) => { const w = gruppen.ebenen[i]?.length ? gruppen.ebenen[i] : quellen.find(q => q.id === id)?.beispiele ?? []; return w.slice(0, 4).join(", ") + (w.length > 4 ? " …" : ""); };
@@ -183,7 +184,9 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, setBegriffe, begriffeOf
     {fundamentNoetig && <Haken an={fundRegel} setAn={setFundRegel}>Obere Fundamente erst nach den unteren derselben Etappe</Haken>}
     {kranRegelNoetig && <Haken an={kranRegel} setAn={setKranRegel}>Kranaussparungen erst nach dem Kranabbau schliessen</Haken>}
     {!sim.baubeginn && <label>Baubeginn <input type="date" value={baubeginn} style={feld} onChange={e => setBaubeginn(e.target.value)} /></label>}
-    {(!altVorgaenger || ergebnis.widersprueche.length > 0) && <Haken an={altVorgaenger} setAn={setAltVorgaenger}>{altVorgaenger ? n(ergebnis.widersprueche.length, "Vorgänger", "Vorgänger") : "Vorgänger"} von Hand entfernen, die diesen Regeln widersprechen</Haken>}
+    {(!altVorgaenger || ergebnis.widersprueche.length > 0) && <Haken an={altVorgaenger} setAn={setAltVorgaenger}>Vorgänger von Hand entfernen, die den Regeln widersprechen
+      {ergebnis.widersprueche.slice(0, 3).map((w, i) => <div key={i} style={{ fontSize: 11, color: "var(--tc-text-3)" }}>«{w.task}» wartete auf «{w.vorgaenger}»</div>)}
+      {ergebnis.widersprueche.length > 3 && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>… und {ergebnis.widersprueche.length - 3} weitere</div>}</Haken>}
     {ergebnis.ohneHalt.length > 0 && <div style={{ color: "#8a5a00" }}>{n(ergebnis.ohneHalt.length, "Task", "Tasks")} über dem untersten Geschoss {ergebnis.ohneHalt.length === 1 ? "wartet" : "warten"} danach auf nichts. Welche, steht unter «Einzeln anpassen».</div>}
   </div>;
   const kraeneOk = !kran.ohne.length && !kran.unbenutzt.length;
