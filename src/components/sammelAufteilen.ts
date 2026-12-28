@@ -1,4 +1,4 @@
-// sammelAufteilen.ts — «Bauablauf vorbereiten»: Bauteile ohne eigene Etappe («X», «Et. X») nach ihrer Lage im Modell auf die Etappen
+// sammelAufteilen.ts — «Bauablauf erstellen»: Bauteile ohne eigene Etappe («X», «Et. X») nach ihrer Lage im Modell auf die Etappen
 // verteilen. Ohne das wartet jeder solche Task auf die Decken aller Etappen darunter und alle Decken des Geschosses auf ihn — der ganze
 // Bau steht je Geschoss einmal still. Reine Funktionen, nur ladeBoxen() fragt den Viewer.
 import type { Task } from "../types";

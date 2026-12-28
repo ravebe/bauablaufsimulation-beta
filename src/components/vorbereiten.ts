@@ -1,4 +1,4 @@
-// vorbereiten.ts — Werkzeuge → «Bauablauf vorbereiten»: prüft, was einem sauberen Bauablauf im Weg steht (keine Gruppen, unmögliche oder
+// vorbereiten.ts — Werkzeuge → «Bauablauf erstellen»: prüft, was einem sauberen Bauablauf im Weg steht (keine Gruppen, unmögliche oder
 // fehlende Mengen, Tasks ohne Kran, leere Tasks, fehlende Regel zum Geschoss darunter), und behebt die gewählten Punkte in einem Schritt.
 // Reine Funktionen — Dialog in VorbereitenDialog.tsx. Danach «Auslastung optimieren».
 import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";
@@ -237,6 +237,51 @@ export function fundamentRegel(sim: SimProjekt, tasks: Task[], ebene: number): A
     vor: [{ feld: "kuerzel", werte: fund }], nach: [{ feld: "kuerzel", werte: fund }], bezug: "darunter", ebene, wartetage: 0 };
 }
 
+/** Wartet nach schon in der gleichen Gruppe auf vor? (eine oder mehrere eigene Regeln, auch auf einer gröberen Ebene) */
+const schonGeregelt = (sim: SimProjekt, vor: string[], nach: string[], ebene: number): boolean => {
+  const werte = (b: AblaufRegel["vor"]) => b.length === 1 && b[0].feld === "kuerzel" && !b[0].nicht ? b[0].werte : [];
+  const regeln = (sim.ablaufRegeln ?? []).filter(r => r.aktiv && (r.bezug === "ueberall" || (r.bezug === "gleich" && (r.ebene ?? 1) <= ebene)));
+  return vor.every(v => nach.every(n => regeln.some(r => werte(r.vor).includes(v) && werte(r.nach).includes(n))));
+};
+const gleicheGruppe = (name: string, vor: string[], nach: string[], ebene: number): AblaufRegel => ({ id: `regel-${crypto.randomUUID()}`, name, aktiv: true,
+  vor: [{ feld: "kuerzel", werte: vor }], nach: [{ feld: "kuerzel", werte: nach }], bezug: "gleich", ebene, wartetage: 0 });
+
+/** Regel «Bodenplatte nach den Fundamenten» derselben Gruppe auf Ebene 1 (z.B. Etappe) — null ohne beides oder wenn schon geregelt */
+export function bodenplatteRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, b = begriffeVon(sim);
+  const platten = kuerzelMit(tasks, stammdaten, b.bodenplatten), fund = kuerzelMit(tasks, stammdaten, b.fundamente).filter(k => !platten.includes(k));
+  if (ebene < 1 || !platten.length || !fund.length || schonGeregelt(sim, fund, platten, 1)) return null;
+  return gleicheGruppe("Bodenplatte nach Fundamenten", fund, platten, 1);
+}
+
+/** Regel «Decke nach Wänden und Stützen» desselben Geschosses (tiefste Ebene) — null ohne beides oder wenn schon geregelt. Setzt wie
+ *  «Geschoss nach Platte darunter» voraus, dass die Decke zum Geschoss unter ihr gehört; das prüft deckeUeberWaenden im Modell. */
+export function deckeRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, b = begriffeVon(sim);
+  const boden = kuerzelMit(tasks, stammdaten, b.bodenplatten), platten = plattenKuerzel(tasks, stammdaten, b), decken = platten.filter(k => !boden.includes(k));
+  const weg = new Set([...platten, ...kuerzelMit(tasks, stammdaten, b.fundamente), ...kuerzelMit(tasks, stammdaten, b.nichtTragend)]);
+  const waende = kuerzelMit(tasks, stammdaten, b.waende).filter(k => !weg.has(k));
+  if (ebene < 1 || !decken.length || !waende.length || schonGeregelt(sim, waende, decken, ebene)) return null;
+  return gleicheGruppe("Decke nach Wänden und Stützen", waende, decken, ebene);
+}
+
+/** Liegt die Decke im Modell über den Wänden und Stützen ihrer Gruppe? Jede Gruppe mit beidem stimmt ab; undefined = Lage nicht bekannt */
+export function deckeUeberWaenden(regel: AblaufRegel, tasks: Task[], boxen: Map<string, Grundriss>): boolean | undefined {
+  const lage = gruppenJeTask(tasks), je = new Map<string, { wand: number[]; decke: number[] }>();
+  for (const t of echteTasks(tasks)) {
+    const art = regel.vor[0].werte.includes(t.bauteilKuerzel ?? "") ? "wand" : regel.nach[0].werte.includes(t.bauteilKuerzel ?? "") ? "decke" : null;
+    const g = lage.get(t.id);
+    if (!art || !g?.get(regel.ebene!)) continue;
+    const key = [...g].filter(([e]) => e <= regel.ebene!).sort((x, y) => x[0] - y[0]).map(([, w]) => w).join("|");
+    const m = je.get(key) ?? { wand: [], decke: [] };
+    for (const guid of t.objektGuids) { const r = boxen.get(guid); if (r) m[art].push((r.z1 + r.z2) / 2); }
+    je.set(key, m);
+  }
+  const mitte = (w: number[]) => [...w].sort((a, b) => a - b)[Math.floor(w.length / 2)];
+  const stimmen = [...je.values()].filter(m => m.wand.length && m.decke.length).map(m => mitte(m.decke) > mitte(m.wand));
+  return stimmen.length ? stimmen.filter(Boolean).length * 2 >= stimmen.length : undefined;
+}
+
 /** Fundamente von «Geschoss nach Platte darunter» ausnehmen (siehe fundamentRegel) */
 const ohneFundamente = (r: AblaufRegel, fund: string[], ebene: number, platten: string[]): AblaufRegel =>
   r.bezug === "darunter" && r.ebene === ebene && r.nach.length === 0 && r.vor.length === 1 && r.vor[0].feld === "kuerzel" && !r.vor[0].nicht && platten.every(p => r.vor[0].werte.includes(p))
@@ -271,6 +316,8 @@ export interface VorbereitenOptionen {
   baubeginn?: string;
   geschossRegel: boolean;
   fundamentRegel?: boolean;
+  bodenplatteRegel?: boolean;
+  deckeRegel?: boolean;
   kranaussparungRegel?: boolean;
   /** automatische Vorgänger (Auto-Vorgänger, Optimieren) verwerfen und Vorgänger von Hand entfernen, die einer Regel widersprechen */
   altVorgaenger: boolean;
@@ -310,6 +357,8 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
     const r = fundamentRegel(neu, neu.tasks, ebenen);
     if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []).map(x => ohneFundamente(x, r.vor[0].werte, ebenen, plattenKuerzel(neu.tasks, stammdaten, begriffe))), r] };
   }
+  if (o.bodenplatteRegel) { const r = bodenplatteRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
+  if (o.deckeRegel) { const r = deckeRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.kranaussparungRegel) { const r = kranaussparungRegel(neu, neu.tasks); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };
   const rechnen = () => regelnAnwenden(neu.tasks, neu.ablaufRegeln ?? [], stammdaten, bauablaufReihenfolge(neu), neu.kalender ?? LEERER_KALENDER);

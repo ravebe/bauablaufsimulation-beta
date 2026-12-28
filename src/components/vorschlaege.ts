@@ -7,7 +7,8 @@
 import type { SimProjekt, Task, Kran, UnternehmerPersonal } from "../types";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
-import { mengenBefunde, kranBefund, fehlendeKuerzel, tasksOhneAufwand } from "./vorbereiten";
+import { regelWirkt } from "./ablaufRegeln";
+import { mengenBefunde, plattenKuerzel, kranBefund, fehlendeKuerzel, tasksOhneAufwand } from "./vorbereiten";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { begriffeVon } from "./begriffe";
 import { optimiereImHintergrund } from "./optimierLauf";
@@ -26,12 +27,13 @@ export const REIHENFOLGE_LABEL: Record<OptimierReihenfolge, string> = {
   gruppen: "Nach Gruppen", kritischerPfad: "Kritischer Pfad", startdatum: "Startdatum", gantt: "Gantt-Reihenfolge",
 };
 
-export interface Grundlage { id: "mengen" | "kran" | "position" | "aufwand"; text: string }
+export interface Grundlage { id: "regeln" | "mengen" | "kran" | "position" | "aufwand"; text: string }
 
-/** Was vor dem Optimieren stimmen sollte — alles davon behebt «Bauablauf vorbereiten» */
+/** Was vor dem Optimieren stimmen sollte — alles davon behebt «Bauablauf erstellen» */
 export function sofortVorschlaege(sim: SimProjekt): Grundlage[] {
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, erg: Grundlage[] = [];
   const tasks = (n: number) => `${n} Task${n === 1 ? "" : "s"}`;
+  if (!sim.ablaufRegeln?.some(regelWirkt) && plattenKuerzel(sim.tasks, stammdaten, begriffeVon(sim)).length) erg.push({ id: "regeln", text: "Keine Ablaufregeln: Decken warten nicht auf Wände, Geschosse nicht auf die Decke darunter" });
   const mengen = mengenBefunde(sim.tasks, stammdaten);
   if (mengen.length) erg.push({ id: "mengen", text: `Mengen, die nicht stimmen können: ${[...new Set(mengen.map(b => b.bezeichnung))].join(", ")}` });
   const { ohne, unbenutzt } = kranBefund(sim.tasks, sim.kraene ?? [], stammdaten);
@@ -71,19 +73,32 @@ export function mitMehrPersonal(kraene: Kran[], unternehmer: string, mehr: numbe
 const meistePersonen = (kraene: Kran[]) => Math.max(0, ...kraene.flatMap(k =>
   [k.verfuegbarVon, ...(k.personal ?? []).map(p => p.von), "2000-01-01"].filter((d): d is string => !!d).map(d => kranPersonalTotalAmTag(k, d))));
 
+/** Ein Lauf mit den Einstellungen der Simulation: Tasks nach dem Optimieren — null bei Abbruch oder überschrittenem Zeitlimit */
+function rechner(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal) {
+  const gruppen = bauablaufReihenfolge(sim), luecken = sim.autoNachfuehren?.luecken ?? true, abBeginn = sim.autoNachfuehren?.abBeginn !== false;
+  return async (reihenfolge: OptimierReihenfolge, kraene: Kran[], unternehmer: UnternehmerPersonal[] | undefined): Promise<Task[] | null> => {
+    const e = await optimiereImHintergrund({ tasks: basis.tasks, stammdaten: sim.stammdaten ?? LEERE_STAMMDATEN, kalender: sim.kalender ?? LEERER_KALENDER, einheit: sim.zeiteinheit ?? "tage",
+      simEinheit: sim.zeiteinheit, kraene, reihenfolge, luecken, optionen: { gruppen, abBeginn, baubeginn: sim.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament } }, signal);
+    return e && !e.abgebrochen ? e.tasks : null;
+  };
+}
+const frueheste = (laeufe: Map<OptimierReihenfolge, Task[]>) => REIHENFOLGEN.filter(r => laeufe.has(r))
+  .reduce<OptimierReihenfolge | null>((b, r) => !b || bauende(laeufe.get(r)!) < bauende(laeufe.get(b)!) ? r : b, null);
+
+/** Reihenfolge mit dem frühesten Bauende (für «Bauablauf erstellen») — null bei Abbruch oder wenn keine fertig wurde */
+export async function besteReihenfolge(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal): Promise<OptimierReihenfolge | null> {
+  const rechnen = rechner(sim, basis, signal), laeufe = new Map<OptimierReihenfolge, Task[]>();
+  await Promise.all(REIHENFOLGEN.map(async r => { const t = await rechnen(r, sim.kraene ?? [], sim.unternehmerPersonal); if (t) laeufe.set(r, t); }));
+  return signal.aborted ? null : frueheste(laeufe);
+}
+
 /** basis = Simulation, mit der die Vorschau rechnet (samt Vorgängern aus der Tragfolge). null, wenn abgebrochen. ungeduldig: nach einem
  *  langsamen ersten Lauf anhalten. */
 export async function zeitVorschlaege(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal, ungeduldig = true): Promise<ZeitVorschlaege | null> {
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, kraene = sim.kraene ?? [];
   const heute = bauende(sim.tasks);
   if (!heute) return { heute };
-  const gruppen = bauablaufReihenfolge(sim), luecken = sim.autoNachfuehren?.luecken ?? true, abBeginn = sim.autoNachfuehren?.abBeginn !== false;
-  /** Tasks nach dem Optimieren — null bei Abbruch oder überschrittenem Zeitlimit */
-  const rechnen = async (reihenfolge: OptimierReihenfolge, k: Kran[], unternehmer: UnternehmerPersonal[] | undefined): Promise<Task[] | null> => {
-    const e = await optimiereImHintergrund({ tasks: basis.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene: k,
-      reihenfolge, luecken, optionen: { gruppen, abBeginn, baubeginn: sim.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament } }, signal);
-    return e && !e.abgebrochen ? e.tasks : null;
-  };
+  const rechnen = rechner(sim, basis, signal);
   const laeufe = new Map<OptimierReihenfolge, Task[]>();
   const beginn = performance.now();
   const erster = await rechnen(REIHENFOLGEN[0], kraene, sim.unternehmerPersonal);
@@ -93,7 +108,7 @@ export async function zeitVorschlaege(sim: SimProjekt, basis: SimProjekt, signal
   await Promise.all(REIHENFOLGEN.slice(1).map(async r => { const t = await rechnen(r, kraene, sim.unternehmerPersonal); if (t) laeufe.set(r, t); }));
   if (signal.aborted) return null;
 
-  const beste = REIHENFOLGEN.filter(r => laeufe.has(r)).reduce<OptimierReihenfolge | null>((b, r) => !b || bauende(laeufe.get(r)!) < bauende(laeufe.get(b)!) ? r : b, null);
+  const beste = frueheste(laeufe);
   if (!beste) return { heute };
   const erg: ZeitVorschlaege = { heute }, besteTasks = laeufe.get(beste)!, besteEnde = bauende(besteTasks);
   if (tageFrueher(heute, besteEnde) >= MIN_TAGE) erg.reihenfolge = { art: "reihenfolge", reihenfolge: beste, ende: besteEnde, tage: tageFrueher(heute, besteEnde),

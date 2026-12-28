@@ -45,6 +45,7 @@ import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
 import VorbereitenDialog from "./VorbereitenDialog";
 import VorschlagLeiste from "./VorschlagLeiste";
+import { besteReihenfolge } from "./vorschlaege";
 import type { PersonalVorschlag } from "./vorschlaege";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
@@ -126,13 +127,13 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   const [kranSuche, setKranSuche] = useState<{ laeuft: number; abbruch: AbortController } | { varianten: KranVariante[] } | null>(null);
   // «Automatisch nachführen» im Dialog (SimProjekt.autoNachfuehren, siehe nachfuehren.ts) — gilt beim Übernehmen
   const [autoNachfuehren, setAutoNachfuehren] = useState(false);
-  // «Bauablauf vorbereiten» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
+  // «Bauablauf erstellen» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
   const [vorbereitenOffen, setVorbereitenOffen] = useState(false);
   const [optimierenDanach, setOptimierenDanach] = useState(false);
   useEffect(() => {
     if (!optimierenDanach) return;
     setOptimierenDanach(false);
-    if (zeitplanStatus?.bereit) optimierenStarten("gruppen");
+    if (zeitplanStatus?.bereit) optimierenMitBester();
     else { setWerkzeugOffen(true); setZeitplanHinweisOffen(true); }
   }, [optimierenDanach]); // eslint-disable-line react-hooks/exhaustive-deps
   const [neuInputOffen, setNeuInputOffen] = useState(false);
@@ -410,6 +411,18 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     if (zeitplanStatus?.bereit && n.bauteile + n.tasks > 0) setIstWarnung({ reihenfolge, luecken, ...n });
     else auslastungVorschauOeffnen(reihenfolge, luecken);
   }
+  /** Nach «Bauablauf erstellen»: alle Reihenfolgen rechnen und die Vorschau mit der schnellsten öffnen */
+  async function optimierenMitBester(gewarnt = false) {
+    if (!aktiveSim) return;
+    const n = anzahlGemeldet(aktiveSim.tasks);
+    if (!gewarnt && n.bauteile + n.tasks > 0) { setIstWarnung({ reihenfolge: "gruppen", luecken: true, ...n, danach: () => optimierenMitBester(true) }); return; }
+    const abbruch = vorschauAbbruch.current = new AbortController();
+    setVorschauRechnet({ reihenfolge: "gruppen", luecken: true, abBeginn: aktiveSim.autoNachfuehren?.abBeginn !== false, tragen: true });
+    let beste: OptimierReihenfolge | null = null;
+    try { beste = await besteReihenfolge(aktiveSim, (await mitTragfolge(aktiveSim)).basis, abbruch.signal); }
+    catch (e) { console.warn("[Bauablauf erstellen] Vergleich der Reihenfolgen nicht möglich", e); }
+    if (!abbruch.signal.aborted) auslastungVorschauOeffnen(beste ?? "gruppen", aktiveSim.autoNachfuehren?.luecken ?? true);
+  }
   /** Vorschlag «Engpass» (VorschlagLeiste.tsx): Vorschau mit den schon gerechneten Varianten, wie nach «Kräne vorschlagen» */
   async function personalVorschlagOeffnen(p: PersonalVorschlag, gewarnt = false) {
     if (!aktiveSim) return;
@@ -563,10 +576,10 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <button
                       style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer", borderBottom: "0.5px solid #eef1f4" }}
                       onClick={() => { setVorbereitenOffen(true); setWerkzeugOffen(false); }}>
-                      <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Bauablauf vorbereiten …</div>}>
+                      <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Bauablauf erstellen …</div>}>
                         <div style={{ maxWidth: 300 }}>
-                        Gliedert die Tasks nach Etappe und Geschoss, korrigiert unmögliche oder fehlende Mengen, teilt Kräne zu, räumt leere Tasks auf und
-                        sichert die Reihenfolge der Geschosse. Alles mit Vorschau, danach optimieren.
+                        Legt Gliederung und Ablaufregeln automatisch an, korrigiert Mengen und Kräne und rechnet die schnellste Reihenfolge.
+                        Du siehst zuerst eine kurze Liste und nimmst weg, was nicht stimmt.
                         </div>
                       </Hinweis>
                     </button>

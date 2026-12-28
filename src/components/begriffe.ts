@@ -1,5 +1,5 @@
 // begriffe.ts — Begriffe je Projekt (SimProjekt.begriffe): wie in diesem Modell Etappen, Geschosse, Platten, Fundamente usw. heissen.
-// Modelle sind ganz unterschiedlich gegliedert und attributiert — alles, was die App aus Namen erkennt («Bauablauf vorbereiten», Kräne
+// Modelle sind ganz unterschiedlich gegliedert und attributiert — alles, was die App aus Namen erkennt («Bauablauf erstellen», Kräne
 // vorschlagen, Kranfundamente beim Optimieren), fragt diese Begriffe ab. Gespeichert wird nur, was vom Standard abweicht; eine leere
 // Liste schaltet die Erkennung aus. Bearbeiten: BegriffeEditor.tsx.
 import type { Begriffe } from "../types";
@@ -13,6 +13,8 @@ export const STANDARD_BEGRIFFE: AlleBegriffe = {
   geschosse: ["Level", "Ebene", "Stock", "Stockwerk", "Etage", "Geschoss"],
   reihenfolge: [],
   platten: ["Decke", "Bodenplatte"],
+  bodenplatten: ["Bodenplatte"],
+  waende: ["Wand", "Wände", "Stütze", "Pfeiler"],
   nichtTragend: ["nicht tragend", "nichttragend", "Brüstung", "Fassade", "Dämmung"],
   fundamente: ["Fundament"],
   kranfundament: ["Kranfund"],

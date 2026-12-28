@@ -71,7 +71,7 @@ describe("Begriffe je Projekt", () => {
   });
 });
 
-describe("Bauablauf vorbereiten mit einem anders benannten Modell", () => {
+describe("Bauablauf erstellen mit einem anders benannten Modell", () => {
   const stammdaten = { ...LEERE_STAMMDATEN, arbeitszeitStdProTag: 8, gewerke: [{ key: "bet", label: "Concrete", einheit: "m3", raten: [
     { kuerzel: "S", bezeichnung: "Slab", leistungswertHProEinheit: 1, anzahlPersonen: 2, chfProEinheit: 5 },
     { kuerzel: "W", bezeichnung: "Wall", leistungswertHProEinheit: 1, anzahlPersonen: 2, chfProEinheit: 200 }] }] } as Stammdaten;

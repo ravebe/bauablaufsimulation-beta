@@ -214,6 +214,8 @@ export interface Begriffe {
   /** von Hand festgelegte Reihenfolge von Gruppen, z.B. Geschosse von unten nach oben */ reihenfolge?: string[];
   /** in der Bezeichnung der Leistungsposition: trägt das Geschoss darüber */ platten?: string[];
   /** im Task-Namen oder in der Bezeichnung der Leistungsposition: trägt die Decke darüber nicht */ nichtTragend?: string[];
+  /** in der Bezeichnung der Leistungsposition: Platten auf den Fundamenten (Teil von platten) */ bodenplatten?: string[];
+  /** in der Bezeichnung der Leistungsposition: steht unter der Decke desselben Geschosses */ waende?: string[];
   /** in der Bezeichnung der Leistungsposition */ fundamente?: string[];
   /** im Task-Namen */ kranfundament?: string[];
   /** im Task-Namen */ kranaussparung?: string[];
