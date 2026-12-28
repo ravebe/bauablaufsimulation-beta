@@ -85,17 +85,21 @@ function rechner(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal) {
 const frueheste = (laeufe: Map<OptimierReihenfolge, Task[]>) => REIHENFOLGEN.filter(r => laeufe.has(r))
   .reduce<OptimierReihenfolge | null>((b, r) => !b || bauende(laeufe.get(r)!) < bauende(laeufe.get(b)!) ? r : b, null);
 
-export interface Wirkung { reihenfolge: OptimierReihenfolge; ende: string; auslastung: number | null }
+export interface Wirkung { reihenfolge: OptimierReihenfolge; ende: string; auslastung: number | null;
+  /** Reihenfolgen, die auch beim zweiten Versuch das Zeitlimit überschritten — eine davon könnte schneller sein */ offen?: OptimierReihenfolge[] }
 /** Bauende und Auslastung, wie sie im Gantt stehen */
-export const standHeute = (sim: SimProjekt): Omit<Wirkung, "reihenfolge"> => ({ ende: bauende(sim.tasks),
+export const standHeute = (sim: SimProjekt): Pick<Wirkung, "ende" | "auslastung"> => ({ ende: bauende(sim.tasks),
   auslastung: durchschnittlicheAuslastung(sim.tasks, sim.kraene ?? [], sim.stammdaten ?? LEERE_STAMMDATEN, sim.kalender ?? LEERER_KALENDER, sim.unternehmerPersonal) });
 
 /** Reihenfolge mit dem frühesten Bauende und was sie bringt (für «Bauablauf erstellen») — null bei Abbruch oder wenn keine fertig wurde */
 export async function besteReihenfolge(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal): Promise<Wirkung | null> {
   const rechnen = rechner(sim, basis, signal), laeufe = new Map<OptimierReihenfolge, Task[]>();
   await Promise.all(REIHENFOLGEN.map(async r => { const t = await rechnen(r, sim.kraene ?? [], sim.unternehmerPersonal); if (t) laeufe.set(r, t); }));
+  // Ist der Rechner ausgelastet, überschreiten gleichzeitige Läufe das Zeitlimit: die fehlenden nochmals, einer nach dem andern
+  const offen: OptimierReihenfolge[] = [];
+  for (const r of REIHENFOLGEN) if (!laeufe.has(r) && !signal.aborted) { const t = await rechnen(r, sim.kraene ?? [], sim.unternehmerPersonal); if (t) laeufe.set(r, t); else offen.push(r); }
   const beste = signal.aborted ? null : frueheste(laeufe);
-  return beste && { reihenfolge: beste, ...standHeute({ ...sim, tasks: laeufe.get(beste)! }) };
+  return beste && { reihenfolge: beste, ...standHeute({ ...sim, tasks: laeufe.get(beste)! }), ...(offen.length ? { offen } : {}) };
 }
 
 /** basis = Simulation, mit der die Vorschau rechnet (samt Vorgängern aus der Tragfolge). null, wenn abgebrochen. ungeduldig: nach einem

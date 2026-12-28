@@ -119,7 +119,9 @@ export default function AttributTaskErzeugung({ api, sim, onUpdate, done }: Prop
       // gewählten Attribute einen Wert haben, gehören zu einer Gruppe (= zukünftiger Task).
       const gruppen = new Map<string, { attrGruppe: Record<string, string>; baseName: string; guids: string[] }>();
       let ohneAttribute = 0;
-      const ausgeschlossen = ausgeschlosseneGuids(sim); // aus der Simulation entfernte Bauteile übergehen
+      const ausgeschlossen = new Set(ausgeschlosseneGuids(sim)); // aus der Simulation entfernte Bauteile übergehen
+      const erstNach = sim.tasks.filter(t => t.erstNach?.length); // mit «Erst nach …» herausgelöst: bleiben, wie sie sind
+      for (const t of erstNach) for (const g of t.objektGuids) ausgeschlossen.add(g);
       for (const [guid, w] of werte) {
         if (ausgeschlossen.has(guid)) continue;
         if (selectedAttrs.some(a => !w[a.key])) { ohneAttribute++; continue; }
@@ -151,8 +153,8 @@ export default function AttributTaskErzeugung({ api, sim, onUpdate, done }: Prop
       // Bestehende, per Attribut-Erzeugung entstandene Tasks anhand des Gruppen-Schlüssels
       // wiedererkennen — Termine/ID bleiben erhalten, nur Name/Bauteile werden aufgefrischt.
       const bestehendeByKey = new Map<string, Task>();
-      for (const t of sim.tasks) if (t.attrGruppe) bestehendeByKey.set(gruppenSchluessel(t.attrGruppe), t);
-      const unveraenderteTasks = sim.tasks.filter(t => !t.attrGruppe);
+      for (const t of sim.tasks) if (t.attrGruppe && !erstNach.includes(t)) bestehendeByKey.set(gruppenSchluessel(t.attrGruppe), t);
+      const unveraenderteTasks = sim.tasks.filter(t => !t.attrGruppe || erstNach.includes(t));
 
       const heute = ersterArbeitstagAb(new Date().toISOString().slice(0, 10), sim.kalender ?? LEERER_KALENDER); // Tasks beginnen nur an Arbeitstagen
       let neu = 0, aktualisiert = 0;

@@ -58,13 +58,18 @@ function bedingungTrifft(b: RegelBedingung, t: Task, m: Merkmale, gruppen: Map<n
  *  nicht als «dann beginnt» und schieben sie nicht — als «Erst fertig» (z.B. Baubewilligung vor dem Aushub) gelten sie. */
 export const bleibtStehen = (t: Task) => !!t.meilenstein || (!t.bauteilKuerzel && t.berechneteDauerManuell == null);
 
-/** Nachzügler: Tasks aus Regeln «erst nach dem Kranabbau» (z.B. Decke der Kranaussparung) — andere warten nie auf sie */
+/** Mit «Erst nach …» herausgelöst (erstNach.ts) und der Vorgänger besteht noch */
+const istErstNach = (t: Task) => !!t.erstNach?.length && vorgaengerListe(t).some(v => t.erstNach!.includes(v.id));
+
+/** Nachzügler: Tasks aus Regeln «erst nach dem Kranabbau» (z.B. Decke der Kranaussparung) und mit «Erst nach …» herausgelöste Bauteile —
+ *  andere warten nie auf sie */
 export function nachzuegler(tasks: Task[], regeln: AblaufRegel[], stammdaten: Stammdaten = LEERE_STAMMDATEN): Set<string> {
   const aktive = regeln.filter(r => r.nachKran && regelWirkt(r));
-  if (!aktive.length) return new Set();
+  const erst = tasks.filter(istErstNach).map(t => t.id);
+  if (!aktive.length) return new Set(erst);
   const gruppen = gruppenJeTask(tasks);
-  return new Set(tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i)
-    && aktive.some(r => r.nach.every(b => bedingungTrifft(b, t, merkmale(t, stammdaten), gruppen.get(t.id)) !== !!b.nicht))).map(t => t.id));
+  return new Set(erst.concat(tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i)
+    && aktive.some(r => r.nach.every(b => bedingungTrifft(b, t, merkmale(t, stammdaten), gruppen.get(t.id)) !== !!b.nicht))).map(t => t.id)));
 }
 
 export interface RegelErgebnis {
@@ -201,7 +206,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
     const mitKran = (t: Task) => Object.entries(t.mengen ?? {}).some(([k, m]) => m > 0 && istMengeKranpflichtig(stammdaten, k, t.bauteilKuerzel));
 
     for (const regel of aktive) {
-      const as = regel.nachKran ? echte.filter(t => !spaet.has(t.id) && mitKran(t)) : echte.filter(t => passt(regel.vor, t));
+      const as = regel.nachKran ? echte.filter(t => (!spaet.has(t.id) || (istErstNach(t) && !vorgaengerListe(t).some(v => spaet.has(v.id)))) && mitKran(t)) : echte.filter(t => passt(regel.vor, t));
       const bs = echte.some(t => !bleibtStehen(t) && passt(regel.nach, t));
       if (!as.length || !bs) ohneTreffer.set(regel.id, as.length ? "nach" : bs ? "vor" : "beide");
       if (as.length === 0) continue;

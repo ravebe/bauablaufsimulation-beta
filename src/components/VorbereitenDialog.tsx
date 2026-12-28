@@ -306,7 +306,8 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, wirkung, setBegriffe, b
           {wirkung && <div role="status" style={{ fontSize: 12, color: "var(--tc-text-2)", marginBottom: 8, lineHeight: 1.5 }}>
             {!wirkungJetzt ? "Bauende wird gerechnet …" : !wirkungJetzt.w ? "Das neue Bauende lässt sich noch nicht rechnen." : <>
               Bauende {datum(heute.ende)} → <b style={{ color: "var(--tc-text)" }}>{datum(wirkungJetzt.w.ende)}</b>
-              {wirkungJetzt.w.auslastung != null && <>, Auslastung {heute.auslastung != null && `${prozent(heute.auslastung)} → `}<b style={{ color: "var(--tc-text)" }}>{prozent(wirkungJetzt.w.auslastung)}</b></>} mit «{REIHENFOLGE_LABEL[wirkungJetzt.w.reihenfolge]}»</>}</div>}
+              {wirkungJetzt.w.auslastung != null && <>, Auslastung {heute.auslastung != null && `${prozent(heute.auslastung)} → `}<b style={{ color: "var(--tc-text)" }}>{prozent(wirkungJetzt.w.auslastung)}</b></>} mit «{REIHENFOLGE_LABEL[wirkungJetzt.w.reihenfolge]}»
+              {wirkungJetzt.w.offen && <span style={{ display: "block", fontSize: 11, color: "#8a5a00" }}>Das Rechnen dauerte zu lange für {wirkungJetzt.w.offen.map(r => `«${REIHENFOLGE_LABEL[r]}»`).join(", ")}. Dort könnte das Bauende früher sein.</span>}</>}</div>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             <button className="tc-btn-primary" style={{ flex: "1 1 220px" }} onClick={() => onUebernehmen(ergebnis.sim, true)}>Bauablauf erstellen</button>
             <button className="tc-btn-secondary" onClick={() => onUebernehmen(ergebnis.sim, false)}>Ohne Optimieren übernehmen</button>

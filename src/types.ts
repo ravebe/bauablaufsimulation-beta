@@ -61,6 +61,9 @@ export interface Task {
   /** Vorgänger aus den Ablaufregeln (SimProjekt.ablaufRegeln, ablaufRegeln.ts) — nach jeder Änderung neu bestimmt, blau wie die
    *  übrigen automatischen. Regel ausschalten oder löschen entfernt sie wieder. */
   regelVorgaenger?: string[];
+  /** Mit «Erst nach …» gesetzte Vorgänger (erstNach.ts), sie gelten als von Hand gesetzt. Solange einer davon Vorgänger ist, lassen
+   *  Ablaufregeln und Tragfolge die übrigen Tasks nicht auf diesen warten (nachzuegler in ablaufRegeln.ts). */
+  erstNach?: string[];
   /** Ablauf aus "Auslastung optimieren" (auslastungOptimierenKran.ts): je Arbeitstag, wer an welcher Leistungsposition von wann
    *  bis wann arbeitet (TagesLauf). Tab AVOR zeigt und rechnet genau diesen Ablauf. Gilt nur, solange Termine (termin =
    *  terminSchluessel), Mengen/Leistungspositionen (basis) und Kräne & Personal (kraene) gleich sind — sonst verteilt Tab AVOR

@@ -29,6 +29,8 @@ import { feinerAls, ZEITEINHEIT_LABEL } from "./zeitHelpers";
 import { hatKranPersonal, RICHTWERT_PERSONEN_PRO_KRAN, durchschnittlicheAuslastung } from "./kranHelpers";
 import { fmtZahl } from "./zahlFormat";
 import TabTasks from "./TabTasks";
+import ErstNachDialog from "./ErstNachDialog";
+import { auswahlTeile } from "./erstNach";
 import { UnbenutzteZeilen, UnbenutzteDetail } from "./UnbenutzteBauteile";
 import { unbenutzteListen } from "./ausschlussHelpers";
 import type { UnbenutztArt } from "./UnbenutzteBauteile";
@@ -130,6 +132,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // «Bauablauf erstellen» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
   const [vorbereitenOffen, setVorbereitenOffen] = useState(false);
   const [optimierenDanach, setOptimierenDanach] = useState(false);
+  // «Erst nach …» (ErstNachDialog.tsx): die beim Öffnen im Modell markierten Bauteile
+  const [erstNachGuids, setErstNachGuids] = useState<Set<string> | null>(null);
   useEffect(() => {
     if (!optimierenDanach) return;
     setOptimierenDanach(false);
@@ -270,6 +274,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
 
   // Gantt-Daten (bereits oben berechnet)
   const tasks = aktiveSim?.tasks ?? [];
+  const markierteBauteile = selGuids.size ? auswahlTeile(tasks, selGuids).reduce((s, t) => s + t.guids.length, 0) : 0;
 
   // "OFFEN" (Kopf der Task-Liste) = genau die Bauteile unter "Noch nicht verknüpft"
   const offenAnzahl = alleGuids ? unbenutzteListen(aktiveSim, alleGuids).offen?.length ?? null : null;
@@ -707,9 +712,21 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
 
       {aktiveSim && !readOnly && aktiveSim.tasks.length > 1 && (
         <VorschlagLeiste key={`vorschlaege-${aktiveSim.id}`} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
-          pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || vorbereitenOffen}
+          pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || vorbereitenOffen || !!erstNachGuids}
           mitTragfolge={mitTragfolge} onReihenfolge={r => optimierenStarten(r, aktiveSim.autoNachfuehren?.luecken ?? true)} onPersonal={p => personalVorschlagOeffnen(p)}
           onVorbereiten={() => setVorbereitenOffen(true)} onTask={id => { setUnbenutzt(null); setSelectedIds([id]); }} />
+      )}
+
+      {!readOnly && markierteBauteile > 0 && (
+        <div style={{ margin: "0 10px 6px", padding: "5px 10px", border: "1px solid var(--tc-border)", background: "#fff", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px", fontSize: 12, fontFamily: "var(--tc-font)" }}>
+          <span style={{ flex: "1 1 90px" }}>{markierteBauteile} markiert</span>
+          <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 10px" }} title="Die im Modell markierten Bauteile erst bauen, wenn z.B. die Decke ihrer Etappe fertig ist"
+            onClick={() => setErstNachGuids(new Set(selGuids))}>Erst nach …</button>
+        </div>
+      )}
+      {erstNachGuids && !readOnly && (
+        <ErstNachDialog key={aktiveSim.id} api={api} sim={aktiveSim} markiert={erstNachGuids} optimierbar={!!zeitplanStatus?.bereit} onSchliessen={() => setErstNachGuids(null)}
+          onUebernehmen={(neu, optimieren) => { updateSim(neu); setErstNachGuids(null); setOptimierenDanach(optimieren); }} />
       )}
 
       {werkzeugBestaetigung && aktiveSim && (() => {
