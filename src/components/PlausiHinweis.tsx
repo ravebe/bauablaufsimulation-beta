@@ -1,6 +1,6 @@
 // PlausiHinweis.tsx — warnt in Tab Kosten und AVOR direkt bei den Kennzahlen, wenn Mengen oder Einheitspreise nicht stimmen können
 // (vorbereiten.ts: falsche Einheit wie mm² statt m², Menge kleiner als ihre Formel, Platzhalter-Preise). «Mengen korrigieren»
-// übernimmt die richtigen Mengen gleich hier, wie der Schritt Mengen in «Bauablauf vorbereiten» (ein Schritt für «Rückgängig»).
+// übernimmt die richtigen Mengen gleich hier, wie der Schritt Mengen in «Bauablauf erstellen» (ein Schritt für «Rückgängig»).
 import { useMemo, useState } from "react";
 import type { SimProjekt } from "../types";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
@@ -38,7 +38,7 @@ export default function PlausiHinweis({ sim, updateSim, preise = false }: {
                 {manuell > 0 && ` Davon ${manuell === 1 ? "1 Wert" : `${manuell} Werte`} von Hand gesetzt.`}
               </div>
               {updateSim && <button className="tc-btn-primary" style={{ flex: "none" }} onClick={korrigieren}
-                title="Übernimmt die richtigen Mengen. Einzeln auswählen: Tab Bauteile → Werkzeuge → «Bauablauf vorbereiten».">Mengen korrigieren</button>}
+                title="Übernimmt die richtigen Mengen. Einzeln auswählen: Tab Bauteile → Werkzeuge → «Bauablauf erstellen».">Mengen korrigieren</button>}
             </div>
           )}
           {ohnePreis.length > 0 && <div><b>Einheitspreis prüfen</b> (Tab Ressourcen): {ohnePreis.map(p => `${p.bezeichnung || p.kuerzel} ${p.preis === null ? "leer" : `${p.preis} CHF`}`).join(", ")}.</div>}

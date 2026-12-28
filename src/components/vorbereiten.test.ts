@@ -3,11 +3,12 @@ import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten, Rate } from "./stammdatenHelpers";
 import { berechneMenge, formelAlsAttributMalFaktor, einheitFaktor } from "./formelHelpers";
-import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, fundamentRegel, kranaussparungRegel, vorbereiten } from "./vorbereiten";
+import { mengenBefunde, mengenKorrigieren, kraeneZuteilen, kranBefund, leereTasks, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, fehlendeKuerzel, fragwuerdigePreise, fundamentRegel, bodenplatteRegel, deckeRegel, deckeUeberWaenden, kranaussparungRegel, vorbereiten } from "./vorbereiten";
 import { optimiereAuslastung, terminSignatur } from "./auslastungOptimieren";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { simRegelnAnwenden, regelnAnwenden, ohneVerbindungDarunter, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln";
-import { istSammelgruppe, werteSortieren } from "./gruppieren";
+import { istSammelgruppe, werteSortieren, quellenVorschlag, gruppiere, simGruppieren } from "./gruppieren";
+import { begriffeVon } from "./begriffe";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 
 const rate = (kuerzel: string, bezeichnung: string, lw: number, formel?: string, p: Partial<Rate> = {}): Rate =>
@@ -34,7 +35,7 @@ const flach = (): Task[] => ["Et. 1", "Et. 2"].flatMap(e => [
 const regel = (id: string, vor: string[], nach: string[], ebene: number): AblaufRegel => ({ id, name: id, aktiv: true, vor: [{ feld: "kuerzel", werte: vor }], nach: [{ feld: "kuerzel", werte: nach }], bezug: "gleich", ebene, wartetage: 0 });
 const sim = (): SimProjekt => ({ id: "s", name: "s", tasks: flach(), stammdaten, kraene, ablaufRegeln: [regel("fu", ["FU"], ["BPL"], 1), regel("wd", ["WB"], ["DB"], 2)] }) as unknown as SimProjekt;
 
-describe("Bauablauf vorbereiten", () => {
+describe("Bauablauf erstellen", () => {
   it("Einheiten: mm² und mm³ werden erkannt, plausible Werte bleiben", () => {
     expect(einheitFaktor("m²", [500000, 2e6, 4e6]).faktor).toBe(1e-6);
     expect(einheitFaktor("m³", [2e9]).faktor).toBe(1e-9);
@@ -90,6 +91,30 @@ describe("Bauablauf vorbereiten", () => {
     }
     expect(ohneVerbindungDarunter(opt, bauablaufReihenfolge(e.sim))).toEqual([]);
     expect(vorgaengerListe(t.get("wUGEt. 1")!).map(v => v.id)).toContain("bEt. 1");
+  });
+
+  it("legt ohne eigene Regeln alle an: Fundament → Bodenplatte → Wand → Decke → nächstes Geschoss", () => {
+    const leer = { ...sim(), ablaufRegeln: undefined, tasks: flach().map(t => ({ ...t, predecessorId: undefined })) } as SimProjekt;
+    const quellen = quellenVorschlag(leer.tasks, begriffeVon(leer)).filter(Boolean);
+    const e = vorbereiten(leer, { gruppen: quellen, mengen: mengenBefunde(leer.tasks, stammdaten).map(b => b.id), kraene: true, unbenutzteKraene: true, loeschen: ["asd"], kuerzelErsatz: {},
+      baubeginn: "2026-01-05", geschossRegel: true, fundamentRegel: true, bodenplatteRegel: true, deckeRegel: true, altVorgaenger: true });
+    expect(e.sim.ablaufRegeln!.map(r => r.name)).toEqual(["Geschoss nach Platte darunter", "Bodenplatte nach Fundamenten", "Decke nach Wänden und Stützen"]);
+    expect(e.zirkel).toBe(0);
+    const fertig = new Map(optimiereAuslastung(e.sim.tasks, stammdaten, LEERER_KALENDER, "tage", kraene, "gruppen", true, { gruppen: bauablaufReihenfolge(e.sim), abBeginn: true, baubeginn: "2026-01-05" }).map(t => [t.id, t]));
+    for (const et of ["Et. 1", "Et. 2"]) for (const [a, b] of [["f", "b"], ["b", "wUG"], ["wUG", "dUG"], ["dUG", "wEG"], ["wEG", "dEG"]])
+      expect(fertig.get(b + et)!.start > fertig.get(a + et)!.end, `${a} vor ${b} in ${et}`).toBe(true);
+    // zweites Mal: alles schon geregelt
+    expect([bodenplatteRegel(e.sim, e.sim.tasks, 2), deckeRegel(e.sim, e.sim.tasks, 2)]).toEqual([null, null]);
+  });
+
+  it("eigene Regeln werden nicht verdoppelt, die Lage im Modell zeigt die Decke unter den Wänden", () => {
+    const s = sim(), g = simGruppieren(s, gruppiere(s.tasks, quellenVorschlag(s.tasks, begriffeVon(s)).filter(Boolean), begriffeVon(s)), []);
+    expect([bodenplatteRegel(g, g.tasks, 2), deckeRegel(g, g.tasks, 2)]).toEqual([null, null]);
+    const ohne = { ...g, ablaufRegeln: [] }, r = deckeRegel(ohne, g.tasks, 2)!;
+    const boxen = (deckeOben: boolean) => new Map(g.tasks.flatMap(t => t.objektGuids.map(id => { const z = (t.bauteilKuerzel === "DB") === deckeOben ? 3 : 0; return [id, { x1: 0, x2: 1, y1: 0, y2: 1, z1: z, z2: z + 0.3 }] as const; })));
+    expect(deckeUeberWaenden(r, g.tasks, boxen(true))).toBe(true);
+    expect(deckeUeberWaenden(r, g.tasks, boxen(false))).toBe(false);
+    expect(deckeUeberWaenden(r, g.tasks, new Map())).toBeUndefined();
   });
 
   it("Mengen: Anzahl Bauteile × Faktor wird in beide Richtungen ersetzt und ist nie Grundlage", () => {

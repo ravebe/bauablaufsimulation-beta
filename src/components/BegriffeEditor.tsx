@@ -1,5 +1,5 @@
 // BegriffeEditor.tsx — Begriffe je Projekt bearbeiten (begriffe.ts): Tab Ressourcen → Bauablauf → 4. und im Fenster «Bauablauf
-// vorbereiten». Listen mit Komma getrennt; gespeichert wird beim Verlassen des Felds, nur was vom Standard abweicht.
+// erstellen». Listen mit Komma getrennt; gespeichert wird beim Verlassen des Felds, nur was vom Standard abweicht.
 import type { Begriffe } from "../types";
 import { STANDARD_BEGRIFFE, begriffeVon, begriffSetzen } from "./begriffe";
 import type { AlleBegriffe } from "./begriffe";
@@ -13,6 +13,8 @@ const LISTEN: [ListenFeld, string, string][] = [
   ["alleEtappen", "Gilt für alle Etappen", "So beginnt der Name von Gruppen, die zu jeder Etappe gehören"],
   ["geschosse", "Geschoss mit Nummer", "z.B. «Level 2» oder «3. Stock». UG, EG, OG, Attika und Dach kennt die App immer"],
   ["platten", "Platten", "In der Bezeichnung der Leistungsposition: trägt das Geschoss darüber"],
+  ["bodenplatten", "Bodenplatten", "Welche der Platten auf den Fundamenten liegen"],
+  ["waende", "Wände und Stützen", "In der Bezeichnung der Leistungsposition: kommt vor der Decke desselben Geschosses"],
   ["nichtTragend", "Nicht tragend", "Im Task-Namen oder in der Leistungsposition: darf nach der Decke darüber kommen"],
   ["fundamente", "Fundamente", "In der Bezeichnung der Leistungsposition"],
   ["kranfundament", "Kranfundament", "Im Task-Namen: wird zuerst gebaut"],

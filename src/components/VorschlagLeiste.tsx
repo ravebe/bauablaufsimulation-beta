@@ -1,6 +1,6 @@
 // VorschlagLeiste.tsx — Zeile über der Task-Liste: was den Bauablauf bremst und wie viele Tage es ausmacht (vorschlaege.ts). Rechnet nach
 // einer Änderung kurz verzögert im Hintergrund. Es wird nichts geändert: Die Knöpfe öffnen die Vorschau von «Auslastung optimieren»,
-// «Bauablauf vorbereiten» oder wählen den Task. «Ausblenden» gilt für genau diesen Vorschlag; ändert er sich, erscheint er wieder.
+// «Bauablauf erstellen» oder wählen den Task. «Ausblenden» gilt für genau diesen Vorschlag; ändert er sich, erscheint er wieder.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt } from "../types";
 import { lsGetJson, lsSet } from "../hooks/lokalSpeicher";
