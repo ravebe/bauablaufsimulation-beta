@@ -96,13 +96,14 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
   }
   if (grundlagen.length) eintraege.push({ id: `grundlagen|${grundlagen.map(g => g.text).join("|")}`, titel: "Grundlagen", wirkung: "prüfen",
     text: <>{grundlagen.map(g => <div key={g.id}>{g.text}.</div>)}Termine und Kosten hängen davon ab.</>, knopf: knopf("Beheben …", onVorbereiten) });
-  const gemischt = (aktuell?.tragfolge?.gemischt ?? []).flatMap(id => sim.tasks.find(t => t.id === id) ?? []);
-  if (gemischt.length) eintraege.push({ id: `gemischt|${gemischt.map(t => t.id).join("|")}`, titel: "Task über mehrere Geschosse", wirkung: "prüfen",
-    text: <>Bauteile aus mehreren Geschossen in einem Task. Vermutlich steht im Modell das falsche Geschoss:
-      {gemischt.slice(0, 5).map(t => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name} ({t.objektGuids.length})</span>
+  const verstreut = (aktuell?.tragfolge?.verstreut ?? []).flatMap(v => { const task = sim.tasks.find(t => t.id === v.id); return task ? [{ task, ausserhalb: v.ausserhalb }] : []; });
+  if (verstreut.length) eintraege.push({ id: `verstreut|${verstreut.map(v => v.task.id).sort().join("|")}`, titel: "Task über mehrere Geschosse", wirkung: "prüfen",
+    text: <>Ein Teil der Bauteile liegt in einem anderen Geschoss als der Rest. Vermutlich steht im Modell das falsche Geschoss. Ist es Absicht (z.B. Treppenhaus), blende den Hinweis aus.
+      {verstreut.slice(0, 5).map(({ task: t, ausserhalb }) => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
+        <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name}</span>
+          <span style={{ color: "var(--tc-text-3)" }}>{ausserhalb} von {t.objektGuids.length} Bauteilen</span></span>
         {knopf("Zeigen", () => onTask(t.id))}</div>)}
-      {gemischt.length > 5 && <div style={{ marginTop: 3 }}>… und {gemischt.length - 5} weitere</div>}</>, knopf: null });
+      {verstreut.length > 5 && <div style={{ marginTop: 3 }}>… und {verstreut.length - 5} weitere</div>}</>, knopf: null });
 
   if (aktuell && aktuell.versuch >= LAGE_VERSUCHE && (!aktuell.tragfolge || lageLueckenhaft(aktuell.tragfolge))) { const l = aktuell.tragfolge?.ohneLage;
     eintraege.push({ id: "lage", titel: "Lage im Modell", wirkung: "prüfen", knopf: null,

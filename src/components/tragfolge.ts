@@ -24,7 +24,9 @@ const GLEICHES_GESCHOSS = 1.5;
 
 export interface Tragfolge { tasks: Task[]; decken: number; verknuepfungen: number; paare: { decke: string; traeger: string }[];
   /** Tasks, deren tragende Bauteile über mehrere Geschosse verteilt sind (z.B. falsches Geschoss im Modell) — auf sie wartet keine Decke */ gemischt: string[];
-  /** Bauteile, deren Lage der Viewer nicht liefert (Modell nicht oder nicht fertig geladen) — sie wurden nicht geprüft */ ohneLage?: { fehlt: number; von: number } }
+  /** Bauteile, deren Lage der Viewer nicht liefert (Modell nicht oder nicht fertig geladen) — sie wurden nicht geprüft */ ohneLage?: { fehlt: number; von: number };
+  /** Tasks mit Bauteilen, die in einem anderen Geschoss liegen als die übrigen des Tasks (verstreuteTasks) — nur ein Hinweis */ verstreut?: Verstreut[] }
+export interface Verstreut { id: string; /** so viele Bauteile liegen in einem anderen Geschoss */ ausserhalb: number }
 
 /** Einzelne Bauteile ohne Lage sind normal; fehlen mehr als 5 %, ist die Prüfung lückenhaft */
 export const lageLueckenhaft = (t: Tragfolge | null | undefined): boolean => !!t?.ohneLage && t.ohneLage.fehlt > t.ohneLage.von * 0.05;
@@ -64,6 +66,41 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
     }
   }
   return erg;
+}
+
+/** Erst ab diesem Anteil gilt ein Task als verstreut: ein einzelnes verirrtes unter vielen Bauteilen ändert am Ablauf nichts */
+const MIN_ANTEIL = 0.05;
+/** Ist mehr als dieser Anteil der Tasks verstreut, sind die Tasks nicht nach Geschossen gegliedert — dann ist es Absicht und kein Fehler */
+const ABSICHT = 0.25;
+
+/** Tasks, bei denen ein Teil der Bauteile in einem anderen Geschoss liegt als der Rest, meiste zuerst. Ein anderes Geschoss heisst: Zwischen
+ *  dem Bauteil und dem mittleren Bauteil des Tasks liegt eine Decke. So zählen hohe Räume, Terrain und versetzte Bauteile im selben Geschoss
+ *  nicht, und es braucht weder Geschossnamen noch eine übliche Geschosshöhe. ohne: Nachzügler, sie gehen oft absichtlich durch alle Geschosse. */
+export function verstreuteTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE, ohne: Set<string> = new Set()): Verstreut[] {
+  const platten = new Set(plattenKuerzel(tasks, stammdaten, b));
+  const bezeichnung = new Map(stammdaten.gewerke.flatMap(g => g.raten.map(r => [r.kuerzel, r.bezeichnung] as const)));
+  const echte = tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i) && !bleibtStehen(t) && t.objektGuids.length > 0);
+  const lage = (t: Task) => t.objektGuids.flatMap(g => boxen.get(g) ?? []);
+  const decken = echte.filter(t => !!t.bauteilKuerzel && platten.has(t.bauteilKuerzel)).flatMap(lage);
+  if (!decken.length) return [];
+  const mitte = (r: Grundriss) => (r.z1 + r.z2) / 2;
+  const deckeDazwischen = (s: Grundriss, bezug: Grundriss) => {
+    if (Math.abs(mitte(s) - mitte(bezug)) < MIN_HOEHE) return false;
+    const [unten, oben] = mitte(s) < mitte(bezug) ? [s, bezug] : [bezug, s], x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2;
+    return decken.some(d => x >= d.x1 && x <= d.x2 && y >= d.y1 && y <= d.y2
+      && mitte(unten) < d.z1 && unten.z2 <= d.z2 + 0.05 && mitte(oben) > d.z2 && oben.z1 >= d.z1 - 0.05);
+  };
+  const erg: Verstreut[] = [];
+  let geprueft = 0;
+  for (const t of echte) {
+    if (ohne.has(t.id) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
+    const teile = lage(t).sort((p, q) => mitte(p) - mitte(q));
+    if (teile.length < 2) continue;
+    geprueft++;
+    const bezug = teile[Math.floor(teile.length / 2)], ausserhalb = teile.filter(s => deckeDazwischen(s, bezug)).length;
+    if (ausserhalb > 0 && ausserhalb >= teile.length * MIN_ANTEIL) erg.push({ id: t.id, ausserhalb });
+  }
+  return erg.length > 2 && erg.length > geprueft * ABSICHT ? [] : erg.sort((p, q) => q.ausserhalb - p.ausserhalb);
 }
 
 /** Fehlende Vorgänger «Stütze/Wand → Decke darüber» ergänzen (Task.autoVorgaenger). Schon über andere Vorgänger gesicherte und solche, die
