@@ -8,6 +8,7 @@ import { rechneLauf } from "./optimierLauf";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { berechneMenge } from "./formelHelpers";
 import { etappenNr } from "./gruppieren";
+import { artNamen } from "./erstNach";
 import { kuerzelVorschlag } from "./bauteilkatalogHelpers";
 
 const sim = { id: "s", name: "Test", tasks: [], modelle: [{ id: "m", name: "m" }] } as unknown as SimProjekt;
@@ -69,6 +70,27 @@ describe("einordnen", () => {
   it("ohne Geschoss-Attribut zählen die Höhen der Decken", () => {
     expect(einordnen(eigenePsets(), { etappe: "Ablauf||Etappe", geschoss: "", art: "Ausmass||Bauteiltyp" }, sim).geschosse).toEqual(["Ebene 1", "Ebene 2"]);
   });
+});
+
+describe("versetztes Geschoss", () => {
+  const versetzt = () => {
+    const w = (typ: string) => ({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "UG", "Ausmass||Bauteiltyp": typ, "Ausmass||Volumen netto": "10" });
+    return [...eigenePsets(), teil(w("Ortbetonwand"), box(0, 4, 1.4)), teil(w("Ortbetondecke"), box(0, 5.4, 0.3))];
+  };
+  it("der höhere Teil wird «UG oben» und kommt nach der unteren Decke", () => {
+    const p = planen(versetzt(), e => [{ wochen: 0, etappen: e }]);
+    expect(p.e.geschosse).toEqual(["UG", "UG oben", "EG"]);
+    const folge = ["Wände UG", "Decke UG", "Wände UG oben", "Decke UG oben", "Wände EG"].map(x => p.task(`${x} Etappe A`));
+    for (let i = 1; i < folge.length; i++) expect(folge[i].start > folge[i - 1].end, folge[i].name).toBe(true);
+  });
+  it("ein Podest ohne Wände darauf teilt das Geschoss nicht", () => {
+    expect(einordnen([...eigenePsets(), teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "UG", "Ausmass||Bauteiltyp": "Podest" }, box(0, 5.4, 0.3))], modellErkennen(eigenePsets()).wahl, sim).geschosse).toEqual(["UG", "EG"]);
+  });
+});
+
+it("Bauteilarten heissen in den Regeln ohne Geschoss und Etappe", () => {
+  const p = planen(eigenePsets(), e => [{ wochen: 0, etappen: e }]);
+  expect(Object.fromEntries(artNamen(p.sim.tasks, p.sim.stammdaten!))).toMatchObject({ FU: "Fundamente", BPL: "Bodenplatte", WB: "Wände", DB: "Decke" });
 });
 
 describe("etappenJeKran", () => {

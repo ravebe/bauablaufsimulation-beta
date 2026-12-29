@@ -1,4 +1,4 @@
-// AblaufAusModellDialog.tsx — «Bauablauf aus Modell erstellen» (Tab Taskmanager, solange es keine Tasks gibt): drei Schritte ohne Gantt.
+// AblaufAusModellDialog.tsx — «Bauablauf aus Modell erstellen» (Tab Taskmanager, bei leerer Liste oder im ⋮): drei Schritte ohne Gantt.
 // 1. was die App im Modell erkannt hat, 2. Baubeginn und Kräne, 3. Ergebnis samt Bauende. Geändert wird erst mit «Übernehmen».
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt } from "../types";
@@ -13,6 +13,7 @@ import type { AktualisierVorschau } from "./bauablaufAktualisieren";
 import { bezeichnungFuerKuerzel } from "./stammdatenHelpers";
 import { ersterArbeitstagAb, schweizerFeiertage, toIso } from "./kalenderHelpers";
 import { begriffeVon } from "./begriffe";
+import { anzahlGemeldet } from "./istStand";
 
 interface Props { api: ApiInstance; sim: SimProjekt; mitTragfolge: MitTragfolge; onSchliessen: () => void; onUebernehmen: (sim: SimProjekt) => void }
 
@@ -31,7 +32,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
   const [anpassen, setAnpassen] = useState(false);
   const [folge, setFolge] = useState<string[] | null>(null); // Baureihenfolge der Etappen, null = natürlich
   const [baubeginn, setBaubeginn] = useState(() => sim.baubeginn ?? toIso(new Date()));
-  const [kranWahl, setKranWahl] = useState<KranWahl[] | null>(null); // null = Vorschlag für einen Kran
+  const [kranWahl, setKranWahl] = useState<KranWahl[] | null>(null); // null = Kräne der Simulation, sonst ein Kran
   const [nacheinander, setNacheinander] = useState(true);
   const [mitteZuletzt, setMitteZuletzt] = useState(true);
   const [ergebnis, setErgebnis] = useState<{ bericht: AblaufBericht; vorschau: AktualisierVorschau } | null>(null);
@@ -49,7 +50,13 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
   const wahl = attribute ?? erkannt?.wahl;
   const teile = useMemo(() => bauteile && wahl ? einordnen(bauteile, wahl, sim) : null, [bauteile, wahl, sim]);
   const etappen = folge && teile && folge.length === teile.etappen.length && folge.every(e => teile.etappen.includes(e)) ? folge : teile?.etappen ?? [];
-  const kraene = kranWahl ?? [{ wochen: 0, etappen }];
+  // beim Neuerstellen so viele Kräne wie bisher, mit demselben Abstand zum Baubeginn
+  const bisher = sim.kraene?.length ? sim.kraene.slice(0, 4) : null, beginnBisher = sim.baubeginn ?? sim.tasks.reduce((m, t) => t.start && (!m || t.start < m) ? t.start : m, "");
+  const vorgabe = etappenJeKran(etappen, bisher?.length ?? 1).map((e, i): KranWahl => {
+    const von = bisher?.[i].verfuegbarVon, wochen = von && beginnBisher ? Math.floor((Date.parse(von.slice(0, 10)) - Date.parse(beginnBisher.slice(0, 10))) / 604800000) : 0;
+    return { wochen: Number.isFinite(wochen) ? Math.max(0, wochen) : 0, etappen: e };
+  });
+  const kraene = kranWahl ?? vorgabe;
   const arten = useMemo(() => {
     const m = new Map<string, number>();
     for (const x of teile?.teile ?? []) m.set(x.art, (m.get(x.art) ?? 0) + 1);
@@ -71,8 +78,8 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
     setErgebnis(null); setFehler(""); setSchritt(3);
     try {
       const { sim: neu, bericht } = ablaufErstellen(sim, teile, { baubeginn, kraene, etappen, nacheinander, mitteZuletzt });
-      // «Nach Gruppen»: die gewählte Reihenfolge der Etappen gilt; ob eine andere schneller wäre, schlägt danach «Optimieren» vor
-      const vorschau = await aktualisierenRechnen(neu, mitTragfolge, c.signal, "gruppen");
+      // ohne Vorgabe rechnet die App alle Reihenfolgen und nimmt die mit dem frühesten Bauende; die Etappen halten die Ablaufregeln in der Folge
+      const vorschau = await aktualisierenRechnen(neu, mitTragfolge, c.signal);
       if (vorschau && !c.signal.aborted) setErgebnis({ bericht, vorschau });
     } catch (e) { if (!c.signal.aborted) setFehler(e instanceof Error ? e.message : String(e)); }
   }
@@ -157,6 +164,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
           {schritt === 3 && !ergebnis && !fehler && <div role="status">Der Bauablauf wird gerechnet …</div>}
           {schritt === 3 && ergebnis && (() => { const { bericht, vorschau } = ergebnis; return <>
             <div style={{ fontSize: 14, color: "var(--tc-text)" }}><b>{datum(bericht.start)} bis {datum(vorschau.nachher)}</b>, {n(bericht.tasks, "Task", "Tasks")} mit {n(bericht.bauteile, "Bauteil", "Bauteilen")}</div>
+            {sim.tasks.length > 0 && (() => { const g = anzahlGemeldet(sim.tasks); return <div role="alert" style={gelb}>«Übernehmen» ersetzt die bisherigen {n(sim.tasks.length, "Zeile", "Zeilen")} im Gantt samt Kränen, Personal und Regeln{g.bauteile + g.tasks > 0 ? ". Auch der gemeldete Baufortschritt geht verloren" : ""}. «Rückgängig» holt alles zurück.</div>; })()}
             {vorschau.ohne && <div role="alert" style={gelb}>{vorschau.ohne === "zeit" ? "Das Rechnen dauerte zu lange. Die Tasks werden erstellt, starte danach «Optimieren»." : "Die Termine lassen sich noch nicht rechnen. Prüfe nach dem Übernehmen den Tab Kalkulation."}</div>}
             <div><b>Angenommen, bitte prüfen</b>
               <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>

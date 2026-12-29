@@ -584,12 +584,14 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
             }}>
             {ganttOffen ? "☰ Liste" : "▤ Gantt"}
           </button>}
-        <PunkteMenu title="Optionen, Vorgänger, Export" abschnitte={[
+        <PunkteMenu title="Optionen, Bauablauf, Vorgänger, Export" abschnitte={[
           ...(ganttSichtbar ? [{ titel: "Optionen", eintraege: [{
             label: freieTageAus ? "Wochenende, Ferien und Feiertage einblenden" : "Wochenende, Ferien und Feiertage ausblenden",
             title: "Arbeitsfreie Tage (graue Bänder) im Gantt einklappen bzw. wieder anzeigen",
             onClick: () => setFreieTageAus(!freieTageAus),
           }, ...basisplanMenue] }] : []),
+          ...(!readOnly && api && aktiveSim && tasks.length > 0 && aktiveSim.modelle.length > 0 ? [{ titel: "Bauablauf", eintraege: [
+            { label: "Aus Modell neu erstellen …", title: "Tasks, Mengen, Kräne und Regeln nochmals aus dem Modell erstellen, z.B. mit einem Kran mehr oder nach einer neuen Modellversion. Ersetzt den bisherigen Gantt erst mit «Übernehmen».", onClick: () => setAusModellFuer(aktiveSim.id) }] }] : []),
           ...(!readOnly && tasks.length > 1 ? [{ titel: "Vorgänger", eintraege: [
             { label: "Automatisch nach Gantt-Reihenfolge", title: "Verknüpft alles nacheinander (Task 2 ← Task 1, Task 3 ← Task 2 …), Gruppen nur mit ihren Geschwistern. Von Hand gesetzte Vorgänger und Tasks mit Vorgängern vom Optimieren bleiben unverändert.", onClick: () => autoVorgaenger("gantt") },
             { label: "Automatisch nach aktuellen Terminen", title: "Jeder Task bekommt den Task, der als letzter vor seinem Start endet; was gleichzeitig läuft, bleibt parallel. Von Hand gesetzte Vorgänger und Tasks mit Vorgängern vom Optimieren bleiben unverändert.", onClick: () => autoVorgaenger("daten") },

@@ -68,8 +68,11 @@ export function artNamen(tasks: Task[], stammdaten: Stammdaten, b: AlleBegriffe 
   const gruppen = gruppenJeTask(tasks), je = new Map<string, Map<string, number>>();
   for (const t of blaetter(tasks)) {
     if (!t.bauteilKuerzel || t.erstNach?.length) continue;
-    const eigene = new Set(gruppen.get(t.id)?.values()), teil = nameTeile(t.name, b.trenner).map(x => x.trim()).find(x => x && !eigene.has(x));
+    const eigene = new Set(gruppen.get(t.id)?.values());
+    let teil = nameTeile(t.name, b.trenner).map(x => x.trim()).find(x => x && !eigene.has(x));
     if (!teil) continue;
+    // Gruppen ohne Trennzeichen im Namen («Decke UG Etappe A») gehören nicht zur Art
+    for (const g of [...eigene].sort((x, y) => y.length - x.length)) teil = ` ${teil} `.replace(` ${g} `, " ").trim() || teil;
     const m = je.get(t.bauteilKuerzel) ?? new Map<string, number>();
     je.set(t.bauteilKuerzel, m.set(teil, (m.get(teil) ?? 0) + 1));
   }

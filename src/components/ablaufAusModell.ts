@@ -14,7 +14,8 @@ import type { Grundriss } from "./sammelAufteilen";
 import { ausgeschlosseneGuids } from "./ausschlussHelpers";
 import { berechneMenge, mengeStatus } from "./formelHelpers";
 import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
-import { etappeUnbekannt, gruppiere, simGruppieren, werteSortieren } from "./gruppieren";
+import type { AlleBegriffe } from "./begriffe";
+import { OBEN, etappeUnbekannt, geschossRang, gruppiere, simGruppieren, werteSortieren } from "./gruppieren";
 import { gleicheGruppe, vorbereiten } from "./vorbereiten";
 import { mengenStandJetzt } from "./mengenBerechnung";
 import { ersterArbeitstagAb, schweizerFeiertage } from "./kalenderHelpers";
@@ -55,6 +56,22 @@ function geschosseAusHoehe(teile: { t: Bauteil; art: string }[]): Map<string, st
   return new Map(teile.filter(x => x.t.box).map(x => { const i = stufen.findIndex(s => mitte(x.t.box!)[2] <= s + 0.05); return [x.t.guid, `Ebene ${(i < 0 ? stufen.length : i) + 1}`]; }));
 }
 
+const TRAGEND = ["WB", "SB", "ES", "EM", "MW"];
+/** Versetztes Geschoss: Tragen in derselben Etappe Wände oder Stützen, die auf der unteren Decke stehen, eine zweite, höhere Decke, kommt dieser
+ *  Teil als «UG oben» nach der unteren Decke. Sonst stünden die Wände, bevor die Decke unter ihnen da ist */
+function versetzteGeschosse(teile: { t: Bauteil; etappe: string; geschoss: string; art: string }[], b: AlleBegriffe) {
+  const je = new Map<string, typeof teile>();
+  for (const x of teile) if (x.t.box && x.geschoss && geschossRang(x.geschoss, b) !== null) { const k = JSON.stringify([x.etappe, x.geschoss]); je.set(k, [...(je.get(k) ?? []), x]); }
+  for (const l of je.values()) {
+    const decken = l.filter(x => x.art === "DB").sort((x, y) => x.t.box!.z2 - y.t.box!.z2);
+    if (decken.length < 2) continue;
+    const unten = decken[0].t.box!.z2, hoch = decken.filter(x => x.t.box!.z1 > unten + 1);
+    if (!hoch.length) continue;
+    const oben = Math.max(...hoch.map(x => x.t.box!.z2)), traeger = l.filter(x => TRAGEND.includes(x.art) && x.t.box!.z1 > unten - 0.1 && x.t.box!.z2 < oben + 0.1);
+    if (traeger.length) for (const x of [...hoch, ...traeger]) x.geschoss += OBEN;
+  }
+}
+
 export function einordnen(bauteile: Bauteil[], wahl: AttributWahl, sim: Pick<SimProjekt, "begriffe">): Eingeordnet {
   const b = begriffeVon(sim), wert = (t: Bauteil, key: string) => (key && t.werte[key]?.trim()) || "";
   const arten = bauteile.map(t => ({ t, art: artVonBauteil(t, b, wahl.art || undefined) ?? "" }));
@@ -79,6 +96,7 @@ export function einordnen(bauteile: Bauteil[], wahl: AttributWahl, sim: Pick<Sim
       x[feld] = best.w; nachLage++;
     }
   }
+  versetzteGeschosse(teile, b);
   const werte = (feld: "etappe" | "geschoss") => werteSortieren([...new Set(teile.map(x => x[feld]).filter(Boolean))], b);
   return { teile, etappen: werte("etappe"), geschosse: werte("geschoss"), nachLage };
 }
