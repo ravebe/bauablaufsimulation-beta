@@ -882,7 +882,7 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
           <div style={{ marginBottom: 18 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
               <HinweisKnopf offen={kranHinweis} onToggle={() => setKranHinweis(o => !o)} />
-              {onZuKranoptik && <button type="button" className="tc-btn-secondary" onClick={onZuKranoptik} title="Zu Tab AVOR → Kranoptik: Kranstunden und Personal je Kran im Zeitverlauf" style={{ fontSize: 11, padding: "2px 8px", marginLeft: "auto" }}>Zur Kranoptik →</button>}
+              {onZuKranoptik && <button type="button" className="tc-btn-secondary" onClick={onZuKranoptik} title="Zu Tab AVOR → Kräne: Kranstunden und Personal je Kran im Zeitverlauf" style={{ fontSize: 11, padding: "2px 8px", marginLeft: "auto" }}>Kräne im AVOR ansehen →</button>}
             </div>
             {kranHinweis && <HinweisText style={{ marginTop: 0, marginBottom: 8 }}>Je Kran die Verfügbarkeit und darunter das Personal je Unternehmer. Die Summe ist die Höchstzahl der Leute der eingetragenen Unternehmer, die pro Tag unter diesem Kran an kranpflichtigen Arbeiten arbeiten (beim Optimieren höchstens 1–2 mehr, wenn sonst Leute untätig wären). Nicht eingetragene Unternehmer brauchen nur Kranzeit (siehe «Ebenfalls am Kran»). Leute desselben Unternehmers sind Allrounder und besetzen jede seiner Leistungspositionen an Tasks dieses Krans (Kran-Zuweisung in Tab Kalkulation, bei nur einem Kran automatisch). Von/bis leer = ganze Verfügbarkeit des Krans.</HinweisText>}
             <KranPersonalEditor sim={sim} updateSim={updateSim} readOnly={readOnly}

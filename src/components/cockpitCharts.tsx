@@ -600,7 +600,10 @@ export function useChartZoom(projectId: string | null | undefined, namespace: st
     setPxProTag(Math.max(MIN_PX_TAG, Math.min(10, breite / tageAnzahl)));
   }, [breite, tageAnzahl, pxProTag]);
   useEffect(() => { if (pxProTag > 0) { try { localStorage.setItem(lsKey, String(pxProTag)); } catch { /* ignore */ } } }, [pxProTag, lsKey]);
-  return { pxProTag: pxProTag || 6, setPxProTag, scrollTag, setScrollTag, breitenRef: outerRef };
+  /** Zeitachse so schieben, dass der Tag tage[idx] in der Mitte steht */
+  const zeige = (tage: string[], idx: number, ohneWochenenden: boolean, kalender?: Kalender) =>
+    setScrollTag(Math.max(0, zeitachsenPositionen(tage, ohneWochenenden, kalender).posAb[idx] - breite / 2 / (pxProTag || 6)));
+  return { pxProTag: pxProTag || 6, setPxProTag, scrollTag, setScrollTag, zeige, breitenRef: outerRef };
 }
 
 /** Persistiert (localStorage, Projekt-namespaced) die frei einstellbare Höhe eines Cockpit-Diagramms. */

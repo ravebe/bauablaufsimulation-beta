@@ -14,7 +14,7 @@ import { hatIst, kommentare } from "./istStand";
 import { planMerken } from "./planMerken";
 import type { ErtragsLinien, SollIstZeile } from "./sollIst";
 import { sollIst } from "./sollIst";
-import { KlappZeile } from "./WasFehltKarte";
+import { Antwort, KlappZeile } from "./WasFehltKarte";
 import { fmtZahl } from "./zahlFormat";
 
 interface Props { sim: SimProjekt | null; updateSim: (sim: SimProjekt) => void; readOnly: boolean; benutzer?: string; projectId: string | null; api: ApiInstance | null; sichtbar: boolean; onZuBaufortschritt: () => void }
@@ -29,20 +29,6 @@ const chf = (v: number) => fmtZahl(Math.round(v));
 
 /** «7 Arbeitstage später», «wie geplant» */
 const versatz = (n: number, gleich = "wie geplant") => (n === 0 ? gleich : `${arbeitstage(Math.abs(n))} ${n > 0 ? "später" : "früher"}`);
-
-/** Karte ganz oben mit der Antwort; gelb = später als gemerkt */
-function Antwort({ frage, antwort, spaet, children, rechts }: { frage: string; antwort: string; spaet: boolean; children: ReactNode; rechts?: ReactNode }) {
-  return (
-    <section aria-label={frage} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 14px", marginBottom: 16, padding: "11px 14px", border: `1px solid ${spaet ? "#f0d08c" : "#bfe3c8"}`, background: spaet ? "#fff6e6" : "#eefaf1" }}>
-      <div style={{ flex: "1 1 210px", minWidth: 0 }}>
-        <div style={{ color: GRAU }}>{frage}</div>
-        <div style={{ fontSize: 18, fontWeight: 700, margin: "2px 0 3px", color: spaet ? "var(--tc-text)" : GRUEN }}>{antwort}</div>
-        <div style={{ fontSize: 13, lineHeight: 1.45 }}>{children}</div>
-      </div>
-      {rechts}
-    </section>
-  );
-}
 
 function Schritt({ nr, titel, text, stand, children }: { nr: number; titel: string; text: string; stand: "erledigt" | "jetzt" | "spaeter"; children?: ReactNode }) {
   const jetzt = stand === "jetzt";
@@ -102,7 +88,7 @@ export default function TabSollIst({ sim, updateSim, readOnly, benutzer, project
   if (!gemeldet) return (
     <div style={{ padding: 14, fontSize: 12 }}>
       {plan && p?.sollEnde && p.istEnde ? (
-        <Antwort frage="Sind wir im Plan? Noch ist nichts fertig gemeldet" spaet={(p.abwEnde ?? 0) > 0}
+        <Antwort frage="Sind wir im Plan? Noch ist nichts fertig gemeldet" gelb={(p.abwEnde ?? 0) > 0}
           antwort={p.abwEnde ? `Im heutigen Plan ${versatz(p.abwEnde)}` : "Ja, Bauende wie gemerkt"}>
           Bauende <strong>{lang(p.istEnde)}</strong>{p.abwEnde ? <> statt {lang(p.sollEnde)}</> : ""}
           {p.spaeter + p.frueher > 0 && <>, {p.spaeter + p.frueher} {p.spaeter + p.frueher === 1 ? "Task" : "Tasks"} verschoben</>}
@@ -151,7 +137,7 @@ export default function TabSollIst({ sim, updateSim, readOnly, benutzer, project
 
   return (
     <div style={{ padding: 14, fontSize: 12 }}>
-      <Antwort frage="Sind wir im Plan?" antwort={antwort} spaet={spaet} rechts={
+      <Antwort frage="Sind wir im Plan?" antwort={antwort} gelb={spaet} rechts={
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>Stand am
           <input type="date" value={stichtag} onChange={ev => { if (ev.target.value) setStichtag(ev.target.value); }}
             style={{ minHeight: 44, padding: "0 10px", fontSize: 13, border: "1px solid var(--tc-border)", borderRadius: 3, background: "#fff", color: "var(--tc-text)", fontFamily: "inherit", boxSizing: "border-box" }} /></label>}>

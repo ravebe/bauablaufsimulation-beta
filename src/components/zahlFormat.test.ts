@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtZahl, fmtZahlFix2, fmtZahlMitVorzeichen, parseZahl } from "./zahlFormat";
+import { fmtBetragKurz, fmtZahl, fmtZahlFix2, fmtZahlMitVorzeichen, parseZahl } from "./zahlFormat";
 
 describe("Zahlen-Anzeige mit 2 Nachkommastellen", () => {
   it("höchstens 2 Stellen, Nachkommastellen nur wenn vorhanden, mit Tausendertrennung", () => {
@@ -14,6 +14,13 @@ describe("Zahlen-Anzeige mit 2 Nachkommastellen", () => {
   it("Tab Kosten: immer genau 2 Stellen", () => {
     expect(fmtZahlFix2(18)).toBe("18.00");
     expect(fmtZahlFix2(0.5)).toBe("0.50");
+  });
+  it("Beträge kurz: Millionen mit 2 Stellen, sonst ganze Franken", () => {
+    expect(fmtBetragKurz(5508154.86)).toBe("5.51 Mio.");
+    expect(fmtBetragKurz(-1200000)).toBe("-1.20 Mio.");
+    expect(fmtBetragKurz(999999.7)).toBe("1.00 Mio.");
+    expect(fmtBetragKurz(-78292.4).replace("’", "'")).toBe("-78'292");
+    expect(fmtBetragKurz(0)).toBe("0");
   });
   it("Vorzeichen bei Differenzen", () => {
     expect(fmtZahlMitVorzeichen(1.5)).toBe("+1.5");

@@ -70,7 +70,8 @@ export function zeitZuMin(z: string | undefined, standard: number): number {
   return m ? Number(m[1]) * 60 + Number(m[2]) : standard;
 }
 export function minZuZeit(min: number): string {
-  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(Math.round(min % 60)).padStart(2, "0")}`;
+  const m = Math.round(min); // zuerst runden, sonst wird aus 719.6 «11:60»
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
 type MitZeit = { start: string; end: string; startZeit?: string; endZeit?: string; meilenstein?: boolean };

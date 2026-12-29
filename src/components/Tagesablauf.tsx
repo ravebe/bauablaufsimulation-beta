@@ -186,7 +186,7 @@ export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeG
           </div>
         )}
         {/* Zeitleiste: Start, Mittagspause, Ende (und Ende der Überstunden) */}
-        <div style={{ display: "grid", gridTemplateColumns: `minmax(110px, 180px) 1fr ${SPALTE_RECHTS}px`, columnGap: 8, marginBottom: 2 }}>
+        <div style={{ display: "grid", gridTemplateColumns: `minmax(90px, min(180px, 32%)) 1fr ${SPALTE_RECHTS}px`, columnGap: 8, marginBottom: 2 }}>
           <span />
           <div style={{ position: "relative", height: 13, fontSize: 9, color: FARBEN.textMuted }}>
             {[[ARBEITSBEGINN_MIN, "start"], [MITTAG_VON_MIN, "ende"], [MITTAG_BIS_MIN, "start"], [ARBEITSENDE_MIN, ueberzogen ? "mitte" : "ende"],
@@ -208,7 +208,7 @@ export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeG
           }
           const hoehe = 18;
           return (
-            <div key={z.t.id} style={{ display: "grid", gridTemplateColumns: `minmax(110px, 180px) 1fr ${SPALTE_RECHTS}px`, alignItems: "center", columnGap: 8, marginBottom: 3 }}>
+            <div key={z.t.id} style={{ display: "grid", gridTemplateColumns: `minmax(90px, min(180px, 32%)) 1fr ${SPALTE_RECHTS}px`, alignItems: "center", columnGap: 8, marginBottom: 3 }}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: FARBEN.textPrimaer }}
                 title={`${z.t.name}\n${z.quelle === "optimiert" ? "Ablauf aus «Auslastung optimieren»" : z.quelle === "veraltet" ? "Seit «Auslastung optimieren» geändert — gleichmässig verteilt, neu gerechnet" : "Nicht optimiert — gleichmässig auf seine Tage im Gantt verteilt"}`}>
                 {z.quelle === "veraltet" && <span style={{ color: FARBEN.status.warning }}>⚠ </span>}{z.t.name}</span>
@@ -237,7 +237,7 @@ export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeG
         })}
         {zeilen.length > MAX_TASKS && <div style={{ color: FARBEN.textMuted }}>… und {zeilen.length - MAX_TASKS} weitere Tasks</div>}
         {pausiert.map(pz => (
-          <div key={pz.t.id} style={{ display: "grid", gridTemplateColumns: `minmax(110px, 180px) 1fr ${SPALTE_RECHTS}px`, alignItems: "center", columnGap: 8, marginBottom: 3 }}
+          <div key={pz.t.id} style={{ display: "grid", gridTemplateColumns: `minmax(90px, min(180px, 32%)) 1fr ${SPALTE_RECHTS}px`, alignItems: "center", columnGap: 8, marginBottom: 3 }}
             title={`${pz.t.name}: läuft laut Gantt ${datumText(pz.t.start)}–${datumText(pz.t.end)} (im Modell markiert), hat an diesem Tag aber keine Arbeit${pz.grund ? " — " + pauseText(pz.grund) : ""}${pz.weiterAm ? `. Weiter am ${datumText(pz.weiterAm)}.` : "."}`}>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: FARBEN.textMuted }}>{pz.t.name}</span>
             <div style={{ height: 18, lineHeight: "18px", paddingLeft: 6, fontSize: 10, color: FARBEN.textSekundaer, overflow: "hidden", whiteSpace: "nowrap",
