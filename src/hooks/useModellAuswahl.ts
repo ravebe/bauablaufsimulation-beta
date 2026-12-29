@@ -14,8 +14,9 @@ export function auswahlZuGuids(sel: unknown): string[] {
 }
 
 /** onImModell: im 3D neu markierte Bauteile (nicht jene, die über setzen markiert wurden).
+ *  nurNeue: was beim Aktivieren schon markiert ist, wird nicht gemeldet
  *  setzen(guids, zeigen): zeigen fährt die Kamera auf die Auswahl, sonst bleibt ein verdecktes Bauteil unsichtbar */
-export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImModell?: (neu: string[]) => void): [ReadonlySet<string>, (guids: string[], zeigen?: boolean) => void] {
+export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImModell?: (neu: string[]) => void, nurNeue = false): [ReadonlySet<string>, (guids: string[], zeigen?: boolean) => void] {
   const [auswahl, setAuswahl] = useState<ReadonlySet<string>>(new Set());
   const aktuell = useRef<ReadonlySet<string>>(auswahl);
   const stand = useRef(0);  // eine Abfrage von vor dem letzten Setzen gilt nicht mehr
@@ -28,13 +29,19 @@ export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImMo
   useEffect(() => {
     if (!api || !aktiv) return;
     const viewer = api.viewer as unknown as { getSelection: () => Promise<Auswahl> };
-    let weg = false;
+    let weg = false, erste = nurNeue;
     const lesen = async () => {
       if (laeuft.current) return;
       const nr = stand.current;
       let gelesen = new Set<string>();
       try { gelesen = new Set(auswahlZuGuids(await viewer.getSelection())); } catch { /* Viewer nicht bereit: nichts markiert */ }
       if (weg || nr !== stand.current) return;
+      if (erste) {
+        erste = false;
+        imModell.current = aktuell.current = gelesen;
+        setAuswahl(gelesen);
+        return;
+      }
       const gesetzt = aktuell.current, alt = imModell.current ?? gesetzt;
       const passt = [...gelesen].every(g => gesetzt.has(g));
       if (passt && (!imModell.current || gelesen.size === gesetzt.size)) { imModell.current = gelesen; return; }
@@ -48,7 +55,7 @@ export function useModellAuswahl(api: ApiInstance | null, aktiv: boolean, onImMo
     void lesen();
     const uhr = setInterval(lesen, TAKT_MS);
     return () => { weg = true; clearInterval(uhr); };
-  }, [api, aktiv]);
+  }, [api, aktiv, nurNeue]);
 
   const setzen = useCallback((guids: string[], zeigen = false) => {
     stand.current++;

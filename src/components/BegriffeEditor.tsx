@@ -1,4 +1,4 @@
-// BegriffeEditor.tsx — Begriffe je Projekt bearbeiten (begriffe.ts): Tab Bauablauf → 4. und im Fenster «Bauablauf
+// BegriffeEditor.tsx — Begriffe je Projekt bearbeiten (begriffe.ts): Tab Bauablauf → Begriffe im Modell und im Fenster «Bauablauf
 // erstellen». Listen mit Komma getrennt; gespeichert wird beim Verlassen des Felds, nur was vom Standard abweicht.
 import type { Begriffe } from "../types";
 import { STANDARD_BEGRIFFE, begriffeVon, begriffSetzen } from "./begriffe";

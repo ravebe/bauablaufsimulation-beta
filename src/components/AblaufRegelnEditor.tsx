@@ -1,5 +1,5 @@
-// AblaufRegelnEditor.tsx — Tab Bauablauf → 3. Ablaufregeln: «erst A fertig, dann B» je Simulation (SimProjekt.ablaufRegeln). Jede Regel steht
-// als Satz da; ein Klick klappt sie auf, markiert ihre Bauteile im Modell und zeigt die Wirkung auf das Bauende. Die Auswahlfelder kommen erst
+// AblaufRegelnEditor.tsx — Tab Bauablauf → Regeln: «erst A fertig, dann B» je Simulation (SimProjekt.ablaufRegeln). Jede Regel steht
+// als Satz da; ein Klick klappt sie auf (Bearbeiten, Ausschalten, Reihenfolge, Löschen), markiert ihre Bauteile im Modell und zeigt die Wirkung auf das Bauende. Die Auswahlfelder kommen erst
 // mit «Bearbeiten». Export/Import im Kopf des Tabs (TabBauablauf.tsx). Daraus setzt ablaufRegeln.ts nach jeder Änderung automatische Vorgänger (blau).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_VORGAENGER } from "../types";
@@ -18,6 +18,7 @@ import { REIHENFOLGE_LABEL } from "./vorschlaege";
 
 const feldStil: React.CSSProperties = { fontSize: 11, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff" };
 const knopf: React.CSSProperties = { border: "1px solid var(--tc-border)", background: "#fff", cursor: "pointer", fontSize: 10, padding: "0 5px", lineHeight: "18px", color: "var(--tc-text-2)" };
+const aktion: React.CSSProperties = { fontSize: 11, padding: "2px 7px" };
 const neueId = () => `regel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 interface Props { sim: SimProjekt; updateSim: (s: SimProjekt) => void; readOnly: boolean
@@ -129,26 +130,16 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkier
           <div key={r.id} ref={el => { if (el) regelRefs.current.set(r.id, el); else regelRefs.current.delete(r.id); }}
             style={{ border: hervorheben ? "1px solid #e0a43a" : "1px solid var(--tc-border-light)", boxShadow: hervorheben ? "0 0 0 2px #fbe3b5" : undefined,
               background: "#fff", marginBottom: 6, opacity: gespeichert.aktiv ? 1 : 0.6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" }}>
-              <input type="checkbox" checked={gespeichert.aktiv} disabled={readOnly || istNeu} title="Regel anwenden (gilt sofort)" style={{ margin: 0 }}
-                onChange={e => aendern(r.id, { aktiv: e.target.checked })} />
-              <button type="button" aria-expanded={istOffen} style={{ flex: 1, minWidth: 0, cursor: "pointer", border: "none", background: "none", padding: 0, textAlign: "left", font: "inherit", fontWeight: 600, color: "var(--tc-text)" }}
+            <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 2px" }}>
+              <button type="button" aria-expanded={istOffen} style={{ flex: 1, minWidth: 0, cursor: "pointer", border: "none", background: "none", padding: 0, textAlign: "left", font: "inherit", fontSize: 12, fontWeight: 600, color: "var(--tc-text)" }}
                 onClick={() => oeffnen(istOffen ? null : r.id)}>{istOffen ? "▾" : "▸"} {r.name || `Regel ${i + 1}`}
                   {gespeichert.geaendert && <span title="Letzte Änderung" style={{ fontWeight: 400, color: "var(--tc-text-3)", whiteSpace: "nowrap" }}> ({geaendertText(gespeichert.geaendert)})</span>}</button>
               {istOffen && ungespeichert
                 ? <span style={{ color: "#d9622b", whiteSpace: "nowrap", fontWeight: 600 }} title="Änderungen gelten erst nach «Speichern»">{istNeu ? "neu — " : ""}nicht gespeichert</span>
-                : <span title="So viele Vorgänger setzt diese Regel im Moment (ohne unnötige)"
+                : (!gespeichert.aktiv || !regelWirkt(gespeichert) || istOffen) && <span title="So viele Vorgänger setzt diese Regel im Moment (ohne unnötige)"
                     style={{ color: !gespeichert.aktiv ? "var(--tc-text-3)" : !regelWirkt(gespeichert) ? "#d9622b" : n > 0 ? "var(--tc-blue)" : "var(--tc-text-3)", whiteSpace: "nowrap" }}>{!gespeichert.aktiv ? "aus" : !regelWirkt(gespeichert) ? "Wert fehlt" : `${n} Vorgänger`}</span>}
-              {!readOnly && !istNeu && <>
-                <button type="button" style={knopf} disabled={i === 0} title="Nach oben"
-                  onClick={() => { const neu = [...regeln]; [neu[i - 1], neu[i]] = [neu[i], neu[i - 1]]; speichern(neu); }}>▲</button>
-                <button type="button" style={knopf} disabled={i === regeln.length - 1} title="Nach unten"
-                  onClick={() => { const neu = [...regeln]; [neu[i + 1], neu[i]] = [neu[i], neu[i + 1]]; speichern(neu); }}>▼</button>
-                <button type="button" style={knopf} title="Regel löschen — ihre Vorgänger werden entfernt"
-                  onClick={() => { if (confirm(`Regel «${r.name || `Regel ${i + 1}`}» löschen?`)) { if (istOffen) { setEntwurf(null); setOffen(null); onMarkieren([]); } speichern(regeln.filter(x => x.id !== r.id)); } }}>✕</button>
-              </>}
             </div>
-            <div style={{ padding: "0 8px 7px 28px", color: "var(--tc-text-2)", lineHeight: 1.4, cursor: "pointer" }} onClick={() => oeffnen(istOffen ? null : r.id)}>{regelSatz(r, optionen, namen)}.</div>
+            <div style={{ padding: "0 10px 8px 22px", color: "var(--tc-text-2)", lineHeight: 1.4, cursor: "pointer" }} onClick={() => oeffnen(istOffen ? null : r.id)}>{regelSatz(r, optionen, namen)}.</div>
             {gespeichert.aktiv && !(istOffen && ungespeichert) && (wirkung.ohneGruppe.get(r.id) ?? 0) > 0 && (
               <div style={{ margin: "0 8px 6px 28px", padding: "4px 6px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
                 Gilt für {wirkung.ohneGruppe.get(r.id)} Task{wirkung.ohneGruppe.get(r.id) === 1 ? "" : "s"} nicht: Sie stecken in keiner Gruppe auf Ebene {r.ebene ?? 1}.
@@ -173,7 +164,7 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkier
                     return s ? <div style={{ marginTop: 3 }}>
                       Diese Regel setzt den Vorgänger, «fest» bei <b>{s.stufe}</b> lässt {s.vorgaengerWert} aber erst beginnen, wenn alles in {s.taskWert} (derselben
                       Gruppen darüber) fertig ist — beides geht nicht. Lösung: Regel enger fassen (z.B. Bezug «in derselben Gruppe» statt «überall»)
-                      oder ausschalten, oder {s.stufe} in Stufe 2 auf «weich» stellen.
+                      oder ausschalten, oder {s.stufe} in den Einstellungen unten auf «weich» stellen.
                     </div> : <div style={{ marginTop: 3 }}>Die Vorgänger aus dieser Regel sind selbst wegen «fest» blockiert.</div>;
                   })()}
                 </div>
@@ -213,7 +204,17 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkier
                   return <>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>{seite("Zuerst", t.vor)}{seite("Danach", t.nach)}</div>
                     {regelWirkt({ ...gespeichert, aktiv: true }) && <Wirkung sim={sim} regel={gespeichert} rechnen={wirkungRechnen} />}
-                    {!readOnly && <div><button type="button" className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 10px" }} onClick={() => setEntwurf({ ...gespeichert })}>Bearbeiten</button></div>}
+                    {!readOnly && <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      <button type="button" className="tc-btn-secondary" style={aktion} onClick={() => setEntwurf({ ...gespeichert })}>Bearbeiten</button>
+                      <button type="button" className="tc-btn-secondary" style={aktion} title={gespeichert.aktiv ? "Die Regel bleibt stehen, gilt aber nicht mehr" : "Die Regel gilt wieder"} onClick={() => aendern(r.id, { aktiv: !gespeichert.aktiv })}>{gespeichert.aktiv ? "Ausschalten" : "Einschalten"}</button>
+                      <button type="button" className="tc-btn-secondary" style={aktion} title="Regel löschen, ihre Vorgänger werden entfernt"
+                        onClick={() => { if (confirm(`Regel «${r.name || `Regel ${i + 1}`}» löschen?`)) { setEntwurf(null); setOffen(null); onMarkieren([]); speichern(regeln.filter(x => x.id !== r.id)); } }}>Löschen</button>
+                      {regeln.length > 1 && <>
+                        <button type="button" className="tc-btn-secondary" style={aktion} disabled={i === 0} title="Nach oben: Bei einem Widerspruch gilt die obere Regel" aria-label="Nach oben"
+                          onClick={() => { const neu = [...regeln]; [neu[i - 1], neu[i]] = [neu[i], neu[i - 1]]; speichern(neu); }}>▲</button>
+                        <button type="button" className="tc-btn-secondary" style={aktion} disabled={i === regeln.length - 1} title="Nach unten" aria-label="Nach unten"
+                          onClick={() => { const neu = [...regeln]; [neu[i + 1], neu[i]] = [neu[i], neu[i + 1]]; speichern(neu); }}>▼</button></>}
+                    </div>}
                   </>;
                 })()}
                 {bearbeitet && <>
@@ -282,7 +283,9 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkier
       )}
 
       {!readOnly && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+        <details style={{ marginTop: 2 }}>
+          <summary style={{ cursor: "pointer", color: "var(--tc-text-3)", padding: "2px 0" }}>Regel ohne Modell erstellen</summary>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
           <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "5px 10px" }}
             onClick={() => hinzufuegen({ name: `Regel ${regeln.length + 1}`, aktiv: true, vor: [], nach: [], bezug: "ueberall", wartetage: 0 })}>+ Neue Regel</button>
           <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "5px 10px" }} disabled={!optionen.ebenen.length}
@@ -295,7 +298,8 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkier
             onClick={() => hinzufuegen({ name: "Kranaussparung nach dem Kranabbau", aktiv: true, vor: [], nach: [{ feld: "name", werte: begriffeVon(sim).kranaussparung }], bezug: "ueberall", wartetage: begriffeVon(sim).kranabbauTage, nachKran: true })}>
             + Vorlage «Kranaussparung»
           </button>}
-        </div>
+          </div>
+        </details>
       )}
     </div>
   );

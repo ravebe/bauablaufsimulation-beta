@@ -308,7 +308,7 @@ function Wartende({ bereit, wartend, kranVoll, titel, std, kraene }: {
       {weitere.map(w => <div key={w.t.id}>• {w.t.name}: {w.art === "start" ? `Start laut Gantt ${datumText(w.t.start)}` : w.text}</div>)}
       {bereit.length === 0 && weitere.length === 0 && kranVoll.length === 0 && <div>• Keine weitere Arbeit bereit.</div>}
       {leer.length > 0 && <div style={tipp}>→ Kranzeit % eintragen (leer = 100 %): {leer.join(", ")}</div>}
-      {(grund.has("kran") || grund.has("wechselnd")) && <div style={tipp}>→ Wer zuerst an den Kran darf: Tab Bauablauf → 2.</div>}
+      {(grund.has("kran") || grund.has("wechselnd")) && <div style={tipp}>→ Wer zuerst an den Kran darf: Tab Bauablauf → Reihenfolge der Gruppen</div>}
       {grund.has("personal") && <div style={tipp}>→ Mehr Personal: Tab Ressourcen → Kräne & Personal</div>}
       {(grund.has("frei") || weitere.some(w => w.art === "start")) && <div style={tipp}>→ «Auslastung optimieren» ausführen</div>}
       {weitere.some(w => w.art === "vorgaenger") && <div style={tipp}>→ Vorgänger und Wartetage prüfen</div>}

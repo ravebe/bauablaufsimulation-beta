@@ -1,4 +1,4 @@
-// ablaufRegeln.ts — Ablaufregeln (Tab Bauablauf → 3., SimProjekt.ablaufRegeln): «erst A fertig, dann B», z.B. Elemente erst
+// ablaufRegeln.ts — Ablaufregeln (Tab Bauablauf → Regeln, SimProjekt.ablaufRegeln): «erst A fertig, dann B», z.B. Elemente erst
 // versetzen, wenn die Platte darunter fertig ist, oder die Kanalisation einer Etappe vor ihrem Magerbeton. Jede Regel wählt zwei
 // Mengen von Tasks (Gruppe, Bauteilart, Kategorie, Unternehmer, Name) und einen Bezug (überall / in derselben Gruppe / Gruppe
 // darunter). Daraus entstehen automatische Vorgänger (Task.regelVorgaenger, blau) — so gelten die Regeln überall, wo Vorgänger
@@ -377,7 +377,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
 }
 
 /** Prüfung nach dem Optimieren: Tasks der untersten Gruppenebene (z.B. EG), die vor dem Ende der Gruppe darunter (UG, gleiche
- *  Gruppen darüber, Reihenfolge wie Stufe 2) beginnen und mit ihr über keine Kette von Vorgängern verbunden sind — so füllt das
+ *  Gruppen darüber, Reihenfolge wie in den Einstellungen) beginnen und mit ihr über keine Kette von Vorgängern verbunden sind — so füllt das
  *  Personal Lücken mit Arbeit im Geschoss darüber (z.B. EG-Wände am ersten Tag), weil keine Regel «Gruppe darunter» sie hält.
  *  Vom Optimieren ergänzte Vorgänger (auf Personal gewartet) zählen nicht als Verbindung. */
 export interface OhneDarunter { taskId: string; ebene: number; wert: string; darunter: string; endeDarunter: string }
