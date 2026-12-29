@@ -193,7 +193,7 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
   const abwaehlen = () => { if (api) void (api.viewer as unknown as { setSelection: (s: { modelObjectIds: [] }, m: string) => Promise<void> }).setSelection({ modelObjectIds: [] }, "set")?.catch(() => { /* bleibt markiert */ }); };
   const ohneGuids = (von: ReadonlySet<string>, weg: string[]) => { const w = new Set(weg); return new Set([...von].filter(g => !w.has(g))); };
   const entfernen = (titel: string, tun: () => void) => <button className="tc-btn-ghost" aria-label={`${titel} entfernen`} title="Entfernen" style={{ fontSize: 13, padding: "0 6px", flexShrink: 0, border: "none" }} onClick={() => { tun(); abwaehlen(); }}>×</button>;
-  const karte = (key: string, titel: string, text: string, weg: (() => void) | null, dazu?: React.ReactNode) => <div key={key} style={{ display: "flex", alignItems: "flex-start", gap: 4, border: "1px solid var(--tc-border)", borderRadius: 5, padding: "7px 10px", marginTop: 6 }}>
+  const karte = (key: string, titel: string, text: string, weg: (() => void) | null, dazu?: React.ReactNode) => <div key={key} data-karte={key} style={{ scrollMarginBottom: imTab ? 64 : 8, display: "flex", alignItems: "flex-start", gap: 4, border: "1px solid var(--tc-border)", borderRadius: 5, padding: "7px 10px", marginTop: 6 }}>
     <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}><b style={{ color: "var(--tc-text)" }}>{titel}</b><div style={{ fontSize: 11 }}>{text}</div>{dazu}</div>{weg && entfernen(titel, weg)}</div>;
   /** Nur ein Teil eines Tasks ist gewählt: den ganzen Task einordnen, sonst entsteht ein neuer */
   const ganzNehmen = (id: string, ganz: boolean) => setBleibt(b => { const s = new Set(b); if (ganz) s.add(id); else s.delete(id); return s; });
@@ -264,19 +264,27 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
   const uebernehmen = () => { if (neuesEnde) onUebernehmen(alleGleichen ? geprueft!.sim : neu!.sim, optimieren); };
   const titelRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => titelRef.current?.focus(), [schritt]); // nur beim Wechsel, sonst verliert das Namensfeld beim Tippen den Fokus
+  // Ein im Modell angeklicktes Bauteil soll man in der Liste sehen, auch in einem niedrigen Fenster
+  const listeRef = useRef<HTMLDivElement>(null), gesehen = useRef<ReadonlySet<string>>(new Set([...markiert, ...picks.nach, ...picks.vor]));
+  useEffect(() => {
+    const alle = [...markiert, ...picks.nach, ...picks.vor], neuster = alle.filter(g => !gesehen.current.has(g)).pop();
+    gesehen.current = new Set(alle);
+    const id = neuster && [...eigene, ...nachPicks, ...auswahlTeile(sim.tasks, vorGuids)].find(t => t.guids.includes(neuster))?.task.id;
+    if (id) [...listeRef.current?.querySelectorAll<HTMLElement>("[data-karte]") ?? []].find(e => e.dataset.karte === id)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [markiert, picks]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     // Beim Anklicken im Modell bleibt die Seite frei: In der Projekt-App liegt der 3D-Viewer im selben Fenster. Ein Klick daneben schliesst
     // nicht, sonst wären die Schritte davor verloren
     <div style={imTab ? { marginBottom: 14 } : { position: "fixed", inset: 0, background: pickt ? "none" : "rgba(0,0,0,.4)", pointerEvents: pickt ? "none" : undefined, zIndex: 1000, display: "flex", alignItems: "center", justifyContent: pickt ? "flex-start" : "center", padding: 12 }}
       onKeyDown={e => { if (e.key === "Escape") onSchliessen(); }}>
-      <div role="dialog" aria-modal={!imTab && !pickt} aria-label={neueRegel ? "Neue Regel" : "Bauteile einordnen"} style={{ pointerEvents: "auto", background: "#fff", borderRadius: 8, overflow: "hidden", width: imTab ? undefined : "min(420px, 100%)", maxWidth: imTab ? 520 : undefined, maxHeight: imTab ? undefined : "100%", display: "flex", flexDirection: "column", ...(imTab ? { border: "2px solid var(--tc-blue)" } : { boxShadow: "0 8px 30px rgba(0,0,0,.25)" }), fontFamily: "var(--tc-font)", fontSize: 12, color: "var(--tc-text-2)" }}>
+      <div role="dialog" aria-modal={!imTab && !pickt} aria-label={neueRegel ? "Neue Regel" : "Bauteile einordnen"} style={{ pointerEvents: "auto", background: "#fff", borderRadius: 8, overflow: imTab ? undefined : "hidden", width: imTab ? undefined : "min(420px, 100%)", maxWidth: imTab ? 520 : undefined, maxHeight: imTab ? undefined : "100%", display: "flex", flexDirection: "column", ...(imTab ? { border: "2px solid var(--tc-blue)" } : { boxShadow: "0 8px 30px rgba(0,0,0,.25)" }), fontFamily: "var(--tc-font)", fontSize: 12, color: "var(--tc-text-2)" }}>
         <div style={{ padding: "10px 16px 0", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11 }}><span>{neueRegel && "Neue Regel · "}Schritt {schritt} von 3</span>
             <button className="tc-btn-ghost" aria-label="Abbrechen" title="Abbrechen, nichts wird geändert" style={{ border: "none", fontSize: 16, lineHeight: 1, padding: "2px 6px", marginRight: -6 }} onClick={onSchliessen}>×</button></div>
           <div aria-hidden style={{ display: "flex", gap: 4, marginTop: 6 }}>{[1, 2, 3].map(i => <i key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i <= schritt ? "var(--tc-blue)" : "var(--tc-border)" }} />)}</div>
         </div>
-        <div style={{ overflowY: "auto", padding: "12px 16px 10px", minHeight: 0 }}>
+        <div ref={listeRef} style={{ overflowY: imTab ? undefined : "auto", padding: "12px 16px 10px", minHeight: 0 }}>
           <h2 key={schritt} tabIndex={-1} ref={titelRef} style={{ fontSize: 16, fontWeight: 700, color: "var(--tc-text)", margin: "0 0 8px", outline: "none" }}>{schritt === 1 ? neueRegel && eigene.length ? "Für wen gilt die Regel?" : "Welche Bauteile?" : schritt === 2 ? "Wann kommen sie dran?" : "Stimmt es so?"}</h2>
           {schritt === 1 && <>
             {umfang && <div role="radiogroup" aria-label="Für wen gilt die Regel?">{fuerWen.map(([wert, titel, text]) =>
@@ -316,7 +324,8 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
               <input type="checkbox" checked={optimieren} onChange={e => setOptimieren(e.target.checked)} style={{ margin: 0 }} />Danach neu optimieren (mit Vorschau)</label>}
           </>}
         </div>
-        <div style={{ padding: "8px 16px 14px", display: "flex", gap: 8, flexShrink: 0 }}>
+        {/* Im Tab bleibt die Leiste am unteren Rand stehen, damit «Weiter» ohne Scrollen erreichbar ist */}
+        <div style={{ padding: "8px 16px 14px", display: "flex", gap: 8, flexShrink: 0, ...(imTab && { position: "sticky", bottom: 0, zIndex: 1, background: "#fff", borderRadius: 8, borderTop: "1px solid var(--tc-border)" }) }}>
           {schritt > 1 && <button className="tc-btn-secondary" onClick={() => setSchritt(schritt === 3 ? 2 : 1)}>Zurück</button>}
           {schritt < 3 ? <button className="tc-btn-primary" style={{ flex: 1 }} disabled={!weiter} onClick={() => setSchritt(schritt === 1 ? 2 : 3)}>Weiter</button>
             : <button className="tc-btn-primary" style={{ flex: 1 }} disabled={!neuesEnde} onClick={uebernehmen}>Übernehmen</button>}
