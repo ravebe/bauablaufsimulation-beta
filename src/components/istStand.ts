@@ -163,6 +163,35 @@ export function nachStart(zeilen: IstZeile[], stichtag: string): { tag?: string;
   return [...je].map(([tag, zeilen]) => ({ tag, zeilen })).sort((a, b) => (a.tag ?? "9999").localeCompare(b.tag ?? "9999"));
 }
 
+/** Gruppen im Tab Baufortschritt: was jetzt zu melden ist, zuerst */
+export type Dran = "ueberfaellig" | "heute" | "bald" | "fertig" | "spaeter";
+export const BALD_TAGE = 7;
+
+/** Wann ist ein Task dran? Es gilt der heutige Plan, nicht der gemerkte: Umgeplantes ist erst am neuen Termin dran.
+ *  Begonnene Tasks sind immer heute dran, auch wenn ihr Start erst später geplant war. */
+export function wannDran(t: Task, stichtag: string): Dran {
+  if (istEnde(t, stichtag)) return "fertig";
+  const { start, end } = sollTermine(t);
+  if (end && end < stichtag) return "ueberfaellig";
+  if (istBeginn(t, stichtag) || fortschritt(t, stichtag).fertig > 0 || (start && start <= stichtag)) return "heute";
+  const bis = parseDateUniversal(stichtag);
+  if (!start || !bis) return "spaeter";
+  bis.setDate(bis.getDate() + BALD_TAGE);
+  return parseDateUniversal(start)! <= bis ? "bald" : "spaeter";
+}
+
+/** Tasks nach Dringlichkeit; Überfälliges nach Ende, der Rest nach Start (gleicher Tag: Reihenfolge des Gantts).
+ *  fest = eben gemeldete Tasks: sie bleiben, wo sie waren, damit die Liste unter dem Finger nicht wegspringt */
+export function wasStehtAn(zeilen: IstZeile[], stichtag: string, fest: ReadonlyMap<string, Dran> = new Map()): Record<Dran, IstZeile[]> {
+  const je: Record<Dran, IstZeile[]> = { ueberfaellig: [], heute: [], bald: [], fertig: [], spaeter: [] };
+  for (const z of zeilen) if (!z.gruppe) je[fest.get(z.task.id) ?? wannDran(z.task, stichtag)].push(z);
+  const nach = (feld: "start" | "end") => (a: IstZeile, b: IstZeile) => (sollTermine(a.task)[feld] ?? "9999").localeCompare(sollTermine(b.task)[feld] ?? "9999");
+  je.ueberfaellig.sort(nach("end"));
+  for (const d of ["heute", "bald", "spaeter"] as const) je[d].sort(nach("start"));
+  je.fertig.sort((a, b) => (istEnde(b.task, stichtag) ?? "").localeCompare(istEnde(a.task, stichtag) ?? "")); // neuste zuerst
+  return je;
+}
+
 /** Verschiedene Kommentare eines Tasks (gleicher Text an vielen Bauteilen zählt einmal), neuste zuerst */
 export function kommentare(t: Task): IstKommentar[] {
   const alle = t.objektGuids.length ? t.objektGuids.flatMap(g => t.ist?.kommentar?.[g] ?? []) : t.ist?.kommentarOhneBauteile ? [t.ist.kommentarOhneBauteile] : [];
