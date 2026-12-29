@@ -1,5 +1,5 @@
-// TabAvor.tsx — Cockpit mit Personal-/Kranauslastung und Mengen-Filter, abgeleitet
-// aus den in Tab Kalkulation erfassten Mengen/Kürzeln/WBS-Feldern und den Stammdaten aus Ressourcen.
+// TabAvor.tsx — Reichen Leute und Kräne? Oben die Antwort (avorAntwort.ts), darunter wo es eng wird und wo noch Luft ist, je mit «Zeigen»
+// zum passenden Tag. Die Diagramme (Personal, Kräne, Mengen) sind zugeklappt; abgeleitet aus Tab Kalkulation und den Stammdaten aus Ressourcen.
 import { useState, useEffect, useMemo, useRef } from "react";
 import type { SimProjekt, Zeitraster } from "../types";
 import { parseDateUniversal, nsKey } from "../types";
@@ -19,8 +19,11 @@ import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { personenstundenProKranUndBucket, personalRichtwertJeBucket } from "./kapazitaetsCheckHelpers";
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
 import type { ApiInstance } from "../hooks/useApi";
-import { TimeSeriesChart, KranBalkenChart, StatTile, CockpitAbschnitt, useEingeklappt, useChartZoom, useChartHoehe, ChartResizeHandle, FARBEN } from "./cockpitCharts";
+import { TimeSeriesChart, KranBalkenChart, useEingeklappt, useChartZoom, useChartHoehe, ChartResizeHandle, FARBEN } from "./cockpitCharts";
 import PlausiHinweis from "./PlausiHinweis";
+import { avorAntwort } from "./avorAntwort";
+import type { AvorPunkt } from "./avorAntwort";
+import { Antwort, KlappZeile } from "./WasFehltKarte";
 import type { Serie, KategorieSerie, DetailSpalte, DetailZeile } from "./cockpitCharts";
 import { fmtZahl } from "./zahlFormat";
 import PunkteMenu from "./PunkteMenu";
@@ -39,6 +42,20 @@ interface Props { sim: SimProjekt | null; updateSim: (s: SimProjekt) => void; re
   onZuKranplanung?: () => void;
   /** Sprung aus Tab Ressourcen («Zur Kranoptik»): bei jeder Erhöhung die Kranoptik aufklappen und dorthin scrollen */
   kranoptikSignal?: number; }
+
+/** Zugeklapptes Diagramm: Zeile mit Zusammenfassung, offen darunter die Umschalter und das Diagramm */
+function Diagramm({ titel, info, offen, onToggle, aktionen, oben, innenRef, children }: { titel: string; info: string; offen: boolean; onToggle: () => void; aktionen?: React.ReactNode; oben?: React.ReactNode; innenRef?: React.Ref<HTMLDivElement>; children: React.ReactNode }) {
+  return (
+    <div ref={innenRef} style={{ marginBottom: 8 }}>
+      <KlappZeile titel={titel} info={info} offen={offen} onToggle={onToggle} />
+      {offen && <div style={{ padding: "10px 0 12px" }}>
+        {oben}
+        {aktionen && <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 8 }}>{aktionen}</div>}
+        {children}
+      </div>}
+    </div>
+  );
+}
 
 function gestapelteSerien(tagWerte: TagWert[], labelFuer: (k: string) => string): { tage: string[]; serien: Serie[] } {
   const tage = tagWerte.map(t => t.tag);
@@ -66,11 +83,17 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
   // Gewerk mit seiner Tagesarbeit als Personen-Äquivalent (Personenstunden ÷ Std./Tag) — zeigt alle Gewerke, die am Tag arbeiten
   const [personalAnsicht, setPersonalAnsicht] = useState<"spitze" | "tag">("spitze");
   const { eingeklappt, toggle: toggleEingeklappt } = useEingeklappt(projectId, "avor");
-  const kranoptikRef = useRef<HTMLDivElement>(null);
+  const { eingeklappt: diagrammOffen, toggle: toggleDiagramm } = useEingeklappt(projectId, "avor-offen"); // true = aufgeklappt
+  const personalRef = useRef<HTMLDivElement>(null), kranRef = useRef<HTMLDivElement>(null);
+  // «Zeigen»: Punkt und der wievielte seiner Tage gerade im Diagramm markiert ist
+  const [schritt, setSchritt] = useState<{ id: string; nr: number } | null>(null);
+  function diagrammZeigen(key: AvorPunkt["diagramm"]) {
+    if (!diagrammOffen[key]) toggleDiagramm(key);
+    return setTimeout(() => (key === "kran" ? kranRef : personalRef).current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  }
   useEffect(() => {
     if (!kranoptikSignal) return;
-    if (eingeklappt["kran"]) toggleEingeklappt("kran");
-    const id = setTimeout(() => kranoptikRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    const id = diagrammZeigen("kran");
     return () => clearTimeout(id);
   }, [kranoptikSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   // ⋮ → Ansicht: arbeitsfreie Wochenenden in allen Diagrammen ausblenden (Standard), projektbezogen gemerkt
@@ -196,11 +219,12 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
     ? (parseDateUniversal(ausgewaehltesDatumIso)?.toLocaleDateString("de-CH") ?? ausgewaehltesDatumIso)
     : "Heute";
 
-  // Klick in irgendeines der vier Diagramme: gemeinsame Markierung setzen, "geteilte Nadel" (siehe
+  // Klick in irgendeines der Diagramme: gemeinsame Markierung setzen, "geteilte Nadel" (siehe
   // App.tsx) für andere Tabs synchron halten, und — falls ein Modell verbunden ist — den 3D-Zustand
   // auf diesen Tag springen.
   async function onChartTagKlick(iso: string, idx: number) {
     setAusgewaehlterTag(idx);
+    setSchritt(null);
     setKlickErgebnis(null);
     const datum = parseDateUniversal(iso);
     if (sharedNadelTag && datum) sharedNadelTag.current = datum.getTime();
@@ -222,12 +246,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
     );
   }
 
-  // KPIs
-  // Peak: grösste Zahl gleichzeitig arbeitender Personen an einem Tag (Tagesablauf)
-  let peakTag = "–", peakWert = 0;
-  plaene.forEach((p, i) => { if (p.imEinsatz.anzahl > peakWert) { peakWert = p.imEinsatz.anzahl; peakTag = alleTage[i]; } });
-  const peakTagLabel = peakTag !== "–" ? (parseDateUniversal(peakTag)?.toLocaleDateString("de-CH") ?? peakTag) : null;
-  const anzahlUeberKapazitaet = zeitraeumeUeberKapazitaet(kranstundenSerien).length;
+  const peakWert = Math.max(0, ...plaene.map(p => p.imEinsatz.anzahl)); // grösste Zahl gleichzeitig arbeitender Personen an einem Tag
 
   // Personen ↔ Personenstunden: 1 Person (Vollzeit) = Std./Tag aus Tab Ressourcen
   const std = stammdaten.arbeitszeitStdProTag;
@@ -387,10 +406,58 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
       return kap > 0 ? `${fmtZahl((s.werte[bi] ?? 0) / kap * 100)} %${(s.werte[bi] ?? 0) > kap ? " ← Engpass" : ""}` : "";
     } },
   ];
-  const markerEntfernen = () => { setAusgewaehlterTag(null); setKlickErgebnis(null); };
+  const markerEntfernen = () => { setAusgewaehlterTag(null); setSchritt(null); setKlickErgebnis(null); };
   // Linie "Eingeplant": eingeplantes Personal des Tages (Kranpersonal + Kolonnen ohne Kran) — liegt die Fläche (im Einsatz) darüber, braucht
   // der Tag zeitweise mehr Leute gleichzeitig, als eingeplant sind
   const perfekteAuslastung = personalSerien.tage.map((_, i) => geplantesPersonal(i));
+
+  const ueberKapazitaet = zeitraeumeUeberKapazitaet(kranstundenSerien);
+  const antwort = avorAntwort({
+    tage: plaene.map((p, i) => ({ iso: alleTage[i], arbeit: p.arbeit, dauer: p.dauer, imEinsatz: p.imEinsatz.anzahl, eingeplant: geplantesPersonal(i) })),
+    std, ueberstunden: ueberstundenTotal.allePersonen, kranZeitraeume: ueberKapazitaet.map(i => kranBuckets[i]), raster,
+    ohneKran: luecken.ohneKran.tage, ohneKranPersonal: [...luecken.ohnePersonal.values()].flatMap(l => l.tage),
+    auslastung: auslastungKennzahl?.gantt ?? null, optimiert: auslastungKennzahl?.optimiert ?? null,
+  });
+  /** «Zeigen» und die Pfeile daneben: Diagramm öffnen und den Tag darin markieren, auch im 3D */
+  const punktZeigen = (p: AvorPunkt, nr: number) => {
+    diagrammZeigen(p.diagramm);
+    const idx = p.tage[nr];
+    if (idx === undefined) return;
+    zoom.zeige(alleTage, idx, ohneWochenenden, kalender);
+    void onChartTagKlick(alleTage[idx], idx);
+    setSchritt({ id: p.id, nr });
+  };
+  const punktZeile = (p: AvorPunkt) => (
+    <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 4px", borderTop: "1px solid var(--tc-border-light)" }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13, fontWeight: 600 }}>{p.titel}</div>
+        <div style={{ color: "#4b5a67", marginTop: 1 }}>{p.text}</div>
+      </div>
+      <button type="button" className="tc-btn-secondary" style={{ minHeight: 36 }} aria-label={`${p.titel}: im Diagramm zeigen`} onClick={() => punktZeigen(p, 0)}>Zeigen</button>
+    </div>
+  );
+  /** Über dem geöffneten Diagramm: was gerade gezeigt wird, mit ‹ › von Tag zu Tag */
+  const schrittLeiste = (diagramm: AvorPunkt["diagramm"]) => {
+    const p = schritt && [...antwort.eng, ...antwort.luft].find(e => e.id === schritt.id);
+    if (!p || p.diagramm !== diagramm || schritt.nr >= p.tage.length) return null;
+    const { nr } = schritt, pfeil = { minHeight: 36, minWidth: 36, padding: 0 };
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 10, padding: "4px 4px 4px 10px", background: "var(--tc-blue-bg)" }}>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600 }}>{p.titel}</span>
+        {p.tage.length > 1 && <>
+          <button type="button" className="tc-btn-secondary" style={pfeil} aria-label="Vorheriger Tag" disabled={nr === 0} onClick={() => punktZeigen(p, nr - 1)}>‹</button>
+          <span style={{ minWidth: 62, textAlign: "center" }}>{nr + 1} von {p.tage.length}</span>
+          <button type="button" className="tc-btn-secondary" style={pfeil} aria-label="Nächster Tag" disabled={nr === p.tage.length - 1} onClick={() => punktZeigen(p, nr + 1)}>›</button>
+        </>}
+      </div>
+    );
+  };
+  const punkte = (titel: string, liste: AvorPunkt[]) => liste.length > 0 && (
+    <section aria-label={titel} style={{ marginBottom: 16 }}>
+      <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>{titel}</div>
+      {liste.map(punktZeile)}
+    </section>
+  );
 
   // ⋮ → Export: jede Auswertung dieses Tabs als CSV (Excel)
   const exporte = [
@@ -413,23 +480,13 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
 
   return (
     <div style={{ padding: 14, fontSize: 12 }} ref={zoom.breitenRef}>
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 16, position: "sticky", top: 0, background: "#fff", zIndex: 3, paddingBottom: 4 }}>
-        <StatTile label="Peak im Einsatz" title={"Grösste Zahl gleichzeitig arbeitender Personen an einem Tag — laut Tagesablauf (Min. Personen je Arbeit, Verstärkung durch freie Leute unter dem Kran). Klick ins Diagramm an diesem Tag zeigt den Ablauf."} wert={
-          <>{fmtZahl(peakWert)} Pers.{peakTagLabel && <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>{peakTagLabel}</span>}</>
-        } />
-        <StatTile label={`${raster === "monat" ? "Monate" : "Wochen"} über Kran-Kapazität`}
-          title={`Anzahl ${raster === "monat" ? "Monate" : "Wochen"}, in denen bei mindestens einem Kran der Kranstunden-Bedarf über der verfügbaren Kranzeit liegt. Nach dem Optimieren kommt das nur aus Überstunden: Reste bis 5 % werden am selben Tag fertig (Umschalter Monat/Woche in der Kranoptik)`} wert={String(anzahlUeberKapazitaet)} status={anzahlUeberKapazitaet > 0 ? "warning" : "good"} />
-        <StatTile label="Ø Auslastung Personal"
-          title={"Gantt: Ø Auslastung des aktuellen Bauablaufs — Arbeit aller Tage ÷ (eingeplantes Personal × Std./Tag), eingeplant wie die Linie Eingeplant (Personal unter dem Kran + Personen ohne Kran).\nOptimiert: dieselbe Rechnung nach «Auslastung optimieren» mit den Einstellungen des Dialogs (Standard: Nach Gruppen, Lücken füllen, aktuelle Zeiteinheit) — nur gezeigt, wenn sie höher wäre.\n\nDie Optimierung ist hier nur eine Vorschau — übernehmen in Tab Taskmanager → «Optimieren»."}
-          wert={auslastungKennzahl ? (
-            <>{fmtZahl(auslastungKennzahl.gantt * 100)} %
-              <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>Gantt</span>
-              {auslastungKennzahl.optimiert != null && auslastungKennzahl.optimiert - auslastungKennzahl.gantt > 0.0005 && (<>
-                <span style={{ margin: "0 6px", color: FARBEN.textSekundaer }}>→</span>{fmtZahl(auslastungKennzahl.optimiert * 100)} %
-                <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>optimiert</span>
-              </>)}
-            </>) : "–"} />
-        <div style={{ marginLeft: "auto", alignSelf: "flex-start" }}>
+      <Antwort frage="Reichen Leute und Kräne?" antwort={antwort.antwort} gelb={!antwort.gut}>{antwort.text}</Antwort>
+      <PlausiHinweis sim={sim} updateSim={readOnly ? undefined : updateSim} />
+      {punkte("Hier wird es eng", antwort.eng)}
+      {punkte("Hier ist noch Luft", antwort.luft)}
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
+        <span style={{ fontSize: 14, fontWeight: 700 }}>Diagramme</span>
+        <div style={{ marginLeft: "auto" }}>
           <PunkteMenu title="Ansicht und Export der Auswertungen" abschnitte={[
             { titel: "Ansicht", eintraege: [{
               label: ohneWochenenden ? "Wochenenden einblenden" : "Wochenenden ausblenden",
@@ -439,16 +496,15 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
           ]} />
         </div>
       </div>
-      <PlausiHinweis sim={sim} updateSim={readOnly ? undefined : updateSim} />
       {ausgewaehltesDatumIso && (!api || klickErgebnis) && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, marginTop: -8, fontSize: 11, color: "var(--tc-text-3)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, fontSize: 11, color: "var(--tc-text-3)" }}>
           <span>{!api ? "Klick in ein Diagramm springt zu diesem Tag, aber es ist kein 3D-Modell verbunden" : klickErgebnis}</span>
         </div>
       )}
 
-      <CockpitAbschnitt titel="Personalauslastung" eingeklappt={!!eingeklappt["personal"]} onToggle={() => toggleEingeklappt("personal")}
+      <Diagramm titel="Personal je Tag" info={`höchstens ${fmtZahl(peakWert)} Personen`} innenRef={personalRef} oben={schrittLeiste("personal")} offen={!!diagrammOffen["personal"]} onToggle={() => toggleDiagramm("personal")}
         aktionen={
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <>
             {(["spitze", "tag"] as const).map(m => (
               <button key={m} onClick={() => setPersonalAnsicht(m)}
                 title={m === "spitze"
@@ -460,7 +516,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
                 {m === "spitze" ? "Im Einsatz (Spitze)" : "Ø Tag je Gewerk"}
               </button>
             ))}
-          </div>
+          </>
         }>
         <TimeSeriesChart tage={personalSerien.tage} serien={personalSerien.serien} modus="flaeche-gestapelt" einheit="Pers." totalZeile
           weitereLinien={[{ key: "perfekt", label: mitKranPersonal ? "Eingeplant (Personal unter dem Kran + Personen ohne Kran)" : "Eingeplant (Kolonnen je Gewerk + Unternehmer)", werte: perfekteAuslastung, farbe: FARBEN.status.good }]}
@@ -532,39 +588,11 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
             )}
           </div>
         )}
-      </CockpitAbschnitt>
+      </Diagramm>
 
-      <CockpitAbschnitt titel="Mengen-Filter" eingeklappt={!!eingeklappt["mengen"]} onToggle={() => toggleEingeklappt("mengen")}
+      <Diagramm titel={raster === "monat" ? "Kräne je Monat" : "Kräne je Woche"} info={kraene.length === 1 ? "1 Kran" : `${kraene.length} Kräne`} innenRef={kranRef} oben={schrittLeiste("kran")} offen={!!diagrammOffen["kran"]} onToggle={() => toggleDiagramm("kran")}
         aktionen={
-          <div style={{ display: "flex", gap: 4 }}>
-            <select value={aktivesGewerk?.key ?? ""} onChange={e => { setMengenGewerkKey(e.target.value); setMengenKuerzel(""); }}
-              style={{ fontSize: 11, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit" }}>
-              {gewerkOptionen.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
-            </select>
-            {aktivesGewerk && aktivesGewerk.raten.length > 0 && (
-              <select value={mengenKuerzel} onChange={e => setMengenKuerzel(e.target.value)}
-                title="Leistungsposition — bestimmt die Optimal-Tagesleistung (Leistungswert × Personen × Arbeitszeit dieser Leistungsposition). Total summiert alle Leistungspositionen dieser Kategorie, ohne Optimal-Referenzlinie."
-                style={{ fontSize: 11, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit" }}>
-                <option value="">Total {aktivesGewerk.label}</option>
-                {aktivesGewerk.raten.map(r => <option key={r.kuerzel} value={r.kuerzel}>{r.kuerzel} — {r.bezeichnung}</option>)}
-              </select>
-            )}
-          </div>
-        }>
-        <TimeSeriesChart tage={mengen.map(m => m.tag)} einheit={aktivesGewerk?.einheit ?? ""}
-          serien={[{ key: "menge", label: `Durchschnittlich nötige Tagesleistung${aktiveRate ? ` (${aktiveRate.kuerzel})` : " (Total)"}`, color: FARBEN.kategorial[0], werte: mengen.map(m => m.menge) }]}
-          referenzlinie={optimal != null ? { wert: optimal, label: "Optimal ausgelastete Tagesleistung" } : undefined}
-          modus="linie" formatWert={fmtZahl}
-          kalender={kalender} ohneWochenenden={ohneWochenenden} hoehe={hoeheMengen} detailSpalten={mengenSpalten}
-          markerIdx={ausgewaehlterTag} markerLabel={ausgewaehltesDatumLabel} onTagKlick={onChartTagKlick} onMarkerEntfernen={markerEntfernen}
-          pxProTag={zoom.pxProTag} onPxProTagChange={zoom.setPxProTag} scrollTag={zoom.scrollTag} onScrollChange={zoom.setScrollTag} />
-        <ChartResizeHandle hoehe={hoeheMengen} setHoehe={setHoeheMengen} />
-      </CockpitAbschnitt>
-
-      <div ref={kranoptikRef} />
-      <CockpitAbschnitt titel="Kranoptik" eingeklappt={!!eingeklappt["kran"]} onToggle={() => toggleEingeklappt("kran")}
-        aktionen={
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <>
             {(["stunden", "personal"] as const).map(m => (
               <button key={m} onClick={() => setKranMetrik(m)}
                 title={m === "stunden" ? "Kranstunden-Bedarf vs. Verfügbarkeit" : "Durchschnittliche Personen pro Arbeitstag je Kran und Monat/Woche (kranpflichtige Gewerke) vs. Personal unter dem Kran — nicht mit den Tageswerten der Personalauslastung vergleichbar"}
@@ -584,7 +612,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
               </button>
             ))}
             <span title="Richtwerte zur Plausibilisierung, keine exakte Kalkulation" style={{ fontSize: 11, color: "var(--tc-text-3)", cursor: "help" }}>ⓘ</span>
-          </div>
+          </>
         }>
         <KranLueckenHinweis luecken={luecken} kraene={kraene} onZuKranplanung={onZuKranplanung} />
         {kraene.length === 0 && luecken.ohneKran.tage.length === 0 ? (
@@ -620,7 +648,34 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
             <ChartResizeHandle hoehe={hoeheKran} setHoehe={setHoeheKran} />
           </>)
         )}
-      </CockpitAbschnitt>
+      </Diagramm>
+
+      <Diagramm titel="Mengen je Tag" info={aktiveRate ? `${aktivesGewerk?.label} ${aktiveRate.kuerzel}` : aktivesGewerk?.label ?? ""} offen={!!diagrammOffen["mengen"]} onToggle={() => toggleDiagramm("mengen")}
+        aktionen={
+          <>
+            <select value={aktivesGewerk?.key ?? ""} onChange={e => { setMengenGewerkKey(e.target.value); setMengenKuerzel(""); }}
+              style={{ fontSize: 11, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit", maxWidth: "100%" }}>
+              {gewerkOptionen.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+            </select>
+            {aktivesGewerk && aktivesGewerk.raten.length > 0 && (
+              <select value={mengenKuerzel} onChange={e => setMengenKuerzel(e.target.value)}
+                title="Leistungsposition — bestimmt die Optimal-Tagesleistung (Leistungswert × Personen × Arbeitszeit dieser Leistungsposition). Total summiert alle Leistungspositionen dieser Kategorie, ohne Optimal-Referenzlinie."
+                style={{ fontSize: 11, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit", maxWidth: "100%" }}>
+                <option value="">Total {aktivesGewerk.label}</option>
+                {aktivesGewerk.raten.map(r => <option key={r.kuerzel} value={r.kuerzel}>{r.kuerzel} — {r.bezeichnung}</option>)}
+              </select>
+            )}
+          </>
+        }>
+        <TimeSeriesChart tage={mengen.map(m => m.tag)} einheit={aktivesGewerk?.einheit ?? ""}
+          serien={[{ key: "menge", label: `Durchschnittlich nötige Tagesleistung${aktiveRate ? ` (${aktiveRate.kuerzel})` : " (Total)"}`, color: FARBEN.kategorial[0], werte: mengen.map(m => m.menge) }]}
+          referenzlinie={optimal != null ? { wert: optimal, label: "Optimal ausgelastete Tagesleistung" } : undefined}
+          modus="linie" formatWert={fmtZahl}
+          kalender={kalender} ohneWochenenden={ohneWochenenden} hoehe={hoeheMengen} detailSpalten={mengenSpalten}
+          markerIdx={ausgewaehlterTag} markerLabel={ausgewaehltesDatumLabel} onTagKlick={onChartTagKlick} onMarkerEntfernen={markerEntfernen}
+          pxProTag={zoom.pxProTag} onPxProTagChange={zoom.setPxProTag} scrollTag={zoom.scrollTag} onScrollChange={zoom.setScrollTag} />
+        <ChartResizeHandle hoehe={hoeheMengen} setHoehe={setHoeheMengen} />
+      </Diagramm>
     </div>
   );
 }

@@ -52,7 +52,7 @@ export function KranLueckenHinweis({ luecken, kraene, onZuKranplanung, onZuKrano
   const navigation = (
     <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
       {onZuKranplanung && <button type="button" className="tc-btn-secondary" onClick={onZuKranplanung} title="Zu Tab Ressourcen → Kräne & Personal" style={knopfStil}>Zur Kranplanung →</button>}
-      {onZuKranoptik && <button type="button" className="tc-btn-secondary" onClick={onZuKranoptik} title="Zu Tab AVOR → Kranoptik" style={knopfStil}>Zur Kranoptik →</button>}
+      {onZuKranoptik && <button type="button" className="tc-btn-secondary" onClick={onZuKranoptik} title="Zu Tab AVOR → Kräne" style={knopfStil}>Kräne im AVOR ansehen →</button>}
     </span>
   );
   return (<>

@@ -23,6 +23,11 @@ export function fmtZahlFix2(v: number | null | undefined): string {
   return formatiere(FORMAT_FIX_2, v);
 }
 
+/** Betrag kurz: ab 1 Million "5.51 Mio.", darunter ganze Franken "−78’292" */
+export function fmtBetragKurz(v: number): string {
+  return Math.abs(v) >= 999_999.5 ? `${fmtZahlFix2(v / 1e6)} Mio.` : fmtZahl(Math.round(v));
+}
+
 /** Wie fmtZahl, mit Vorzeichen "+" bei positiven Werten (Abweichungen/Differenzen). */
 export function fmtZahlMitVorzeichen(v: number): string {
   const s = fmtZahl(v);

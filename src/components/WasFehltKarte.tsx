@@ -1,5 +1,5 @@
 // WasFehltKarte.tsx — Tab Ressourcen und Kalkulation: gelbe Karte oben mit allem, was fehlt, je Zeile ein Knopf dazu; darunter die
-// zugeklappten Zeilen (KlappZeile) mit einer kurzen Zusammenfassung rechts.
+// zugeklappten Zeilen (KlappZeile) mit einer kurzen Zusammenfassung rechts. Antwort: Karte oben in Tab AVOR, Kosten und Soll-Ist.
 import { useState } from "react";
 import type { ReactNode } from "react";
 
@@ -44,5 +44,19 @@ export function KlappZeile({ titel, zusatz, info, offen, onToggle, style }: {
       {zusatz && <span style={{ fontSize: 10, color: "var(--tc-text-3)", flex: "none" }}>{zusatz}</span>}
       <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--tc-text-3)", textAlign: "right", flex: "none" }}>{info}</span>
     </button>
+  );
+}
+
+/** Karte ganz oben mit der Antwort; gelb = etwas ist zu tun */
+export function Antwort({ frage, antwort, gelb, children, rechts }: { frage: string; antwort: string; gelb: boolean; children: ReactNode; rechts?: ReactNode }) {
+  return (
+    <section aria-label={frage} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 14px", marginBottom: 16, padding: "11px 14px", border: `1px solid ${gelb ? "#f0d08c" : "#bfe3c8"}`, background: gelb ? "#fff6e6" : "#eefaf1" }}>
+      <div style={{ flex: "1 1 210px", minWidth: 0 }}>
+        <div style={{ color: "#4b5a67" }}>{frage}</div>
+        <div style={{ fontSize: 18, fontWeight: 700, margin: "2px 0 3px", color: gelb ? "var(--tc-text)" : "#1c6b36" }}>{antwort}</div>
+        <div style={{ fontSize: 13, lineHeight: 1.45 }}>{children}</div>
+      </div>
+      {rechts}
+    </section>
   );
 }

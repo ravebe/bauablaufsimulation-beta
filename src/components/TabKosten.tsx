@@ -1,4 +1,5 @@
-// TabKosten.tsx — Ertrag, Lohnkosten und Marge aus den Mengen × Stammdaten-Raten je Task, gruppiert nach Gewerk und
+// TabKosten.tsx — Was bleibt übrig? Oben die Marge, darunter die Marge je Gewerk (Klick zeigt die Leistungspositionen); Verlauf über die
+// Zeit und Tabelle mit allen Beträgen sind zugeklappt. Aus Mengen × Stammdaten-Raten je Task, gruppiert nach Gewerk und
 // Bauteil-Kürzel. Keine Eingabe (Mengen/Kürzel werden im Tab Kalkulation gepflegt), einzig der Hinweis korrigiert falsche Mengen.
 //  - Ertrag     = Menge × Einheitspreis (Tab Ressourcen "Einheitspreis [CHF/Einh.]")
 //  - Lohnkosten = Menge × Leistungswert × Lohnansatz (Tab Ressourcen "Lohnansatz [CHF/h]")
@@ -13,14 +14,16 @@ import { LEERE_STAMMDATEN, ertragUndLohnJeGewerk } from "./stammdatenHelpers";
 import { ertragsoptik } from "./avorHelpers";
 import { BASISPLAN_FARBE, verlaufAufGemeinsamerAchse } from "./basisplan";
 import { dreiDZustandAufTagSetzen, tagVonDatum } from "./dreiDHeuteHelper";
-import { StatTile, CategoryBarChart, TimeSeriesChart, CockpitAbschnitt, useEingeklappt, FARBEN } from "./cockpitCharts";
+import { TimeSeriesChart, useEingeklappt, FARBEN } from "./cockpitCharts";
 import PlausiHinweis from "./PlausiHinweis";
+import { Antwort, KlappZeile } from "./WasFehltKarte";
 
 interface Props { sim: SimProjekt | null; /** fehlt ohne Schreibrecht */ updateSim?: (s: SimProjekt) => void; projectId?: string | null; api?: ApiInstance | null; sharedNadelTag?: React.MutableRefObject<number>; }
 
-import { fmtZahlFix2 } from "./zahlFormat";
+import { fmtBetragKurz, fmtZahlFix2 } from "./zahlFormat";
 // Tab Kosten: Beträge und Prozente immer mit genau 2 Nachkommastellen
 const fmtChf = fmtZahlFix2;
+const LOHN_FARBE = "#e8a06a", MARGE_FARBE = "#5bb974", VERLUST_FARBE = "#b3261e";
 
 type Summe = { ertrag: number; lohnkosten: number };
 const LEER: Summe = { ertrag: 0, lohnkosten: 0 };
@@ -34,7 +37,7 @@ function heuteIsoUndDatum(): { iso: string; datum: Date } {
 }
 
 export default function TabKosten({ sim, updateSim, projectId = null, api, sharedNadelTag }: Props) {
-  const { eingeklappt, toggle: toggleEingeklappt } = useEingeklappt(projectId, "kosten");
+  const { eingeklappt: offen, toggle } = useEingeklappt(projectId, "kosten-offen"); // true = aufgeklappt; je Gewerk "g:<key>"
   // null = Stammdaten-Reihenfolge (wie Tab Ressourcen), sonst höchster/niedrigster Ertrag zuoberst —
   // sortiert sowohl die Gewerk-Gruppen (nach Gesamtsumme) als auch die Kürzel-Zeilen darin.
   const [kostenSortRichtung, setKostenSortRichtung] = useState<"desc" | "asc" | null>(null);
@@ -64,9 +67,6 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
   });
   const marge = gesamt.ertrag - gesamt.lohnkosten;
   const margeProzent = gesamt.ertrag > 0 ? (marge / gesamt.ertrag) * 100 : 0;
-  const lohnansatz = stammdaten.umsatzChfProMannstunde ?? 80;
-
-  const gewerkeMitWerten = stammdaten.gewerke.filter(g => { const s = jeGewerk.get(g.key); return s && (s.ertrag > 0 || s.lohnkosten > 0); });
   // Mit Basisplan liegen beide Verläufe auf derselben Tagesachse (beginnt oder endet das Soll ausserhalb, reicht sie weiter)
   const { aktuell: ertrag, basis: ertragBasis } = verlaufAufGemeinsamerAchse(ertragsoptik(sim.tasks, stammdaten, kalender), sim.basisplan?.verlauf ?? []);
 
@@ -78,6 +78,10 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
     summe: jeGewerk.get(g.key) ?? LEER,
     raten: g.raten.map(r => ({ r, ...(jeGewerkKuerzel.get(`${g.key}::${r.kuerzel}`) ?? { ...LEER, anzahl: 0 }) })),
   }));
+  // Marge je Gewerk: höchste zuoberst, nur Gewerke mit Beträgen
+  const margen = gewerkeGruppiert.filter(e => e.summe.ertrag > 0 || e.summe.lohnkosten > 0)
+    .sort((a, b) => (b.summe.ertrag - b.summe.lohnkosten) - (a.summe.ertrag - a.summe.lohnkosten));
+  const groesster = Math.max(1, ...margen.map(e => Math.max(e.summe.ertrag, e.summe.lohnkosten)));
   const gewerkeAnzeige = !kostenSortRichtung ? gewerkeGruppiert : (() => {
     const richt = kostenSortRichtung === "desc" ? -1 : 1;
     return [...gewerkeGruppiert]
@@ -127,56 +131,88 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
   }
 
   const spalte = (breite: number): React.CSSProperties => ({ width: breite, textAlign: "right", flexShrink: 0 });
+  const anzahlRaten = gewerkeGruppiert.reduce((n, e) => n + e.raten.length, 0);
   const margeFarbe = (m: number) => m < 0 ? "var(--tc-red)" : undefined;
 
   return (
     <div style={{ padding: 14, fontSize: 12 }}>
-      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <StatTile label="Ertrag" title={"Summe über alle Tasks und Gewerke: Menge × Einheitspreis (CHF/Einh. aus Tab Ressourcen)."} wert={`${fmtChf(gesamt.ertrag)} CHF`} sub={ertragBasisGesamt !== null ? `Gemerkter Plan ${fmtChf(ertragBasisGesamt)} CHF` : "Menge × Einheitspreis"} />
-        <StatTile label="Lohnkosten" title={"Summe über alle Tasks und Gewerke: Personenstunden (Menge × Leistungswert) × Umsatz CHF/Mannstunde aus Tab Ressourcen."} wert={`${fmtChf(gesamt.lohnkosten)} CHF`} sub={`Personenstunden × ${fmtChf(lohnansatz)} CHF/h`} />
-        <StatTile label="Marge" title={"Ertrag minus Lohnkosten über das ganze Projekt, in Prozent vom Ertrag."} wert={`${fmtChf(marge)} CHF`} sub={`${fmtZahlFix2(margeProzent)} % vom Ertrag`} status={marge >= 0 ? "good" : "critical"} />
-        <StatTile label="Plan bis heute" title={"Geplante Marge bis heute gemäss aktuellem Terminplan: kumulierter Ertrag minus kumulierte Lohnkosten. Was wirklich gebaut ist, zeigt der Tab Soll-Ist."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
-          sub={`${heute.toLocaleDateString("de-CH")} · Ertrag ${fmtChf(ertragHeute)} − Lohn ${fmtChf(lohnHeute)}`} />
-      </div>
+      {margen.length === 0 ? (
+        <Antwort frage="Was bleibt übrig?" antwort="Noch keine Beträge" gelb>Es fehlen Einheitspreise (Tab Ressourcen) oder Mengen (Tab Kalkulation).</Antwort>
+      ) : (
+        <Antwort frage="Was bleibt übrig?" antwort={marge < 0 ? `${fmtBetragKurz(-marge)} CHF Verlust` : `${fmtBetragKurz(marge)} CHF Marge`} gelb={marge < 0}>
+          {marge >= 0 && gesamt.ertrag > 0 && <>{Math.round(margeProzent)} % vom Ertrag: </>}{fmtBetragKurz(gesamt.ertrag)} Ertrag, {fmtBetragKurz(gesamt.lohnkosten)} Lohnkosten
+        </Antwort>
+      )}
       <PlausiHinweis sim={sim} updateSim={updateSim} preise />
 
-      {ausgewaehltesDatumIso && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, fontSize: 11, color: "var(--tc-text-3)" }}>
-          <span>📍 {aktivesMarkerLabel}{!api && " — Klick ins Diagramm springt zu diesem Tag, aber es ist kein 3D-Modell verbunden"}{klickErgebnis && api ? ` — ${klickErgebnis}` : ""}</span>
+      {margen.length > 0 && (
+        <section aria-label="Marge je Gewerk" style={{ marginBottom: 16 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 12px", marginBottom: 6 }}>
+            <span style={{ fontSize: 14, fontWeight: 700, marginRight: "auto" }}>Marge je Gewerk</span>
+            {([["Lohnkosten", LOHN_FARBE], ["Marge", MARGE_FARBE], ...(margen.some(e => e.summe.lohnkosten > e.summe.ertrag) ? [["Verlust", VERLUST_FARBE]] : [])]).map(([text, farbe]) => (
+              <span key={text} style={{ display: "flex", alignItems: "center", gap: 5, color: "#4b5a67" }}><span style={{ width: 9, height: 9, background: farbe }} />{text}</span>
+            ))}
+          </div>
+          {margen.map(({ g, summe, raten }) => {
+            const m = summe.ertrag - summe.lohnkosten, auf = !!offen[`g:${g.key}`], breite = (v: number) => `${v / groesster * 100}%`;
+            return (
+              <div key={g.key} style={{ borderTop: "1px solid var(--tc-border-light)" }}>
+                <button type="button" aria-expanded={auf} title={`Ertrag ${fmtChf(summe.ertrag)} CHF, Lohnkosten ${fmtChf(summe.lohnkosten)} CHF, Marge ${fmtChf(m)} CHF`} onClick={() => toggle(`g:${g.key}`)}
+                  style={{ display: "block", width: "100%", minHeight: 44, padding: "8px 4px", border: "none", background: "none", textAlign: "left", fontFamily: "inherit", fontSize: 13, color: "var(--tc-text)", cursor: "pointer" }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span aria-hidden style={{ fontSize: 9, transform: auf ? "rotate(90deg)" : undefined }}>▶</span>
+                    <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{g.label || "(ohne Namen)"}</span>
+                    <span style={{ fontWeight: 600, whiteSpace: "nowrap", color: margeFarbe(m) }}>{fmtBetragKurz(m)}</span>
+                  </span>
+                  <span aria-hidden style={{ display: "flex", height: 8, marginTop: 6, marginLeft: 17 }}>
+                    <span style={{ width: breite(Math.min(summe.ertrag, summe.lohnkosten)), background: LOHN_FARBE }} />
+                    <span style={{ width: breite(Math.abs(m)), minWidth: 2, background: m < 0 ? VERLUST_FARBE : MARGE_FARBE }} />
+                  </span>
+                </button>
+                {auf && <div style={{ padding: "0 4px 8px 21px" }}>
+                  {raten.filter(r => r.anzahl > 0).map(({ r, ertrag: e, lohnkosten: l }) => (
+                    <div key={r.kuerzel} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 0", borderTop: "1px solid var(--tc-border-light)" }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ overflowWrap: "anywhere" }}>{r.bezeichnung || r.kuerzel}</div>
+                        <div style={{ fontSize: 11, color: "#4b5a67" }}>Ertrag {fmtBetragKurz(e)}, Lohnkosten {fmtBetragKurz(l)}</div>
+                      </div>
+                      <span style={{ fontWeight: 600, whiteSpace: "nowrap", color: margeFarbe(e - l) }}>{fmtBetragKurz(e - l)}</span>
+                    </div>
+                  ))}
+                </div>}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {ertrag.length > 0 && margen.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <KlappZeile titel="Verlauf über die Zeit" info="Diagramm" offen={!!offen["verlauf"]} onToggle={() => toggle("verlauf")} />
+          {offen["verlauf"] && <div style={{ padding: "10px 0 12px" }}>
+            <TimeSeriesChart tage={ertrag.map(e => e.tag)} einheit="CHF" formatWert={fmtBetragKurz} modus="linie"
+              markerIdx={aktiverMarkerIdx} markerLabel={aktivesMarkerLabel} onTagKlick={onChartTagKlick}
+              serien={[
+                { key: "ertrag", label: "Ertrag", color: FARBEN.kategorial[0], werte: ertrag.map(e => e.ertragKum) },
+                { key: "lohn", label: "Lohnkosten", color: FARBEN.kategorial[1], werte: ertrag.map(e => e.kostenKum) },
+                { key: "marge", label: "Marge", color: FARBEN.kategorial[2], werte: ertrag.map(e => e.ertragKum - e.kostenKum) },
+              ]}
+              weitereLinien={ertragBasis.length ? [{ key: "basisplan", label: "Ertrag gemerkter Plan", farbe: BASISPLAN_FARBE, werte: ertragBasis.map(e => e.ertragKum) }] : undefined} />
+            {ausgewaehltesDatumIso && (
+              <div style={{ marginTop: 6, color: "var(--tc-text-3)" }}>📍 {aktivesMarkerLabel}{!api && ", kein 3D-Modell verbunden"}{klickErgebnis && api ? `, ${klickErgebnis}` : ""}</div>
+            )}
+            <div style={{ marginTop: 6, lineHeight: 1.5, color: "var(--tc-text-2)" }}>
+              Geplant bis heute ({heute.toLocaleDateString("de-CH")}): <strong>{fmtChf(ertragHeute - lohnHeute)} CHF Marge</strong>, Ertrag {fmtChf(ertragHeute)} CHF, Lohnkosten {fmtChf(lohnHeute)} CHF.
+              {vorsprungHeute !== null && Math.abs(vorsprungHeute) >= 0.01 && <> Das ist <strong>{fmtChf(Math.abs(vorsprungHeute))} CHF {vorsprungHeute < 0 ? "weniger" : "mehr"} Ertrag</strong> als im gemerkten Plan «{sim.basisplan?.name}».</>}
+              {ertragBasisGesamt !== null && Math.abs(ertragBasisGesamt - gesamt.ertrag) >= 0.01 && <> Ganzer Ertrag im gemerkten Plan: {fmtChf(ertragBasisGesamt)} CHF.</>}
+            </div>
+          </div>}
         </div>
       )}
 
-      {gewerkeMitWerten.length > 0 && (
-        <CockpitAbschnitt titel="Ertrag, Lohnkosten und Marge je Gewerk" eingeklappt={!!eingeklappt["gewerk"]} onToggle={() => toggleEingeklappt("gewerk")}>
-          <CategoryBarChart einheit="CHF" formatWert={fmtChf}
-            kategorien={gewerkeMitWerten.map(g => g.label || g.key)}
-            serien={[
-              { key: "ertrag", label: "Ertrag", color: FARBEN.kategorial[0], werte: gewerkeMitWerten.map(g => jeGewerk.get(g.key)!.ertrag) },
-              { key: "lohn", label: "Lohnkosten", color: FARBEN.kategorial[1], werte: gewerkeMitWerten.map(g => jeGewerk.get(g.key)!.lohnkosten) },
-              { key: "marge", label: "Marge", color: FARBEN.kategorial[2], werte: gewerkeMitWerten.map(g => jeGewerk.get(g.key)!.ertrag - jeGewerk.get(g.key)!.lohnkosten) },
-            ]} />
-        </CockpitAbschnitt>
-      )}
-
-      {ertrag.length > 0 && (
-        <CockpitAbschnitt titel="Ertrag, Lohnkosten und Marge kumuliert" eingeklappt={!!eingeklappt["kumuliert"]} onToggle={() => toggleEingeklappt("kumuliert")}>
-          <TimeSeriesChart tage={ertrag.map(e => e.tag)} einheit="CHF" formatWert={fmtChf} modus="linie"
-            markerIdx={aktiverMarkerIdx} markerLabel={aktivesMarkerLabel} onTagKlick={onChartTagKlick}
-            serien={[
-              { key: "ertrag", label: "Ertrag (kumuliert)", color: FARBEN.kategorial[0], werte: ertrag.map(e => e.ertragKum) },
-              { key: "lohn", label: "Lohnkosten (kumuliert)", color: FARBEN.kategorial[1], werte: ertrag.map(e => e.kostenKum) },
-              { key: "marge", label: "Marge (kumuliert)", color: FARBEN.kategorial[2], werte: ertrag.map(e => e.ertragKum - e.kostenKum) },
-            ]}
-            weitereLinien={ertragBasis.length ? [{ key: "basisplan", label: "Ertrag gemerkter Plan", farbe: BASISPLAN_FARBE, werte: ertragBasis.map(e => e.ertragKum) }] : undefined} />
-          {vorsprungHeute !== null && Math.abs(vorsprungHeute) >= 0.01 && (
-            <div style={{ marginTop: 6, fontSize: 12, color: "var(--tc-text-2)" }}>
-              Bis heute sind laut aktuellem Plan <strong>{fmtChf(Math.abs(vorsprungHeute))} CHF {vorsprungHeute < 0 ? "weniger" : "mehr"} Ertrag</strong> vorgesehen als im gemerkten Plan «{sim.basisplan?.name}».
-            </div>
-          )}
-        </CockpitAbschnitt>
-      )}
-
-      <div style={{ display: "flex", gap: 6, fontSize: 9, color: "var(--tc-text-3)", padding: "4px 0", fontWeight: 600, position: "sticky", top: 0, background: "#fff", zIndex: 3 }}>
+      <KlappZeile titel="Tabelle mit allen Beträgen" info={anzahlRaten === 1 ? "1 Position" : `${anzahlRaten} Positionen`} offen={!!offen["tabelle"]} onToggle={() => toggle("tabelle")} />
+      {offen["tabelle"] && <div style={{ overflowX: "auto", paddingTop: 6 }}><div style={{ minWidth: 560 }}>
+      <div style={{ display: "flex", gap: 6, fontSize: 11, color: "var(--tc-text-3)", padding: "4px 0", fontWeight: 600 }}>
         <span style={{ width: 110, flexShrink: 0 }}>Leistungsposition</span>
         <span style={{ flex: 1, minWidth: 0 }}>Bezeichnung</span>
         <span style={{ ...spalte(100), display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 3, cursor: "pointer", userSelect: "none" }}
@@ -221,6 +257,7 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
         <span style={spalte(100)}>{fmtChf(gesamt.lohnkosten)}</span>
         <span style={{ ...spalte(100), color: margeFarbe(marge) }}>{fmtChf(marge)}</span>
       </div>
+      </div></div>}
     </div>
   );
 }
