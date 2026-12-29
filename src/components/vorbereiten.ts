@@ -1,4 +1,4 @@
-// vorbereiten.ts — Werkzeuge → «Bauablauf erstellen»: prüft, was einem sauberen Bauablauf im Weg steht (keine Gruppen, unmögliche oder
+// vorbereiten.ts — «Optimieren» → «Bauablauf ganz neu erstellen»: prüft, was einem sauberen Bauablauf im Weg steht (keine Gruppen, unmögliche oder
 // fehlende Mengen, Tasks ohne Kran, leere Tasks, fehlende Regel zum Geschoss darunter), und behebt die gewählten Punkte in einem Schritt.
 // Reine Funktionen — Dialog in VorbereitenDialog.tsx. Danach «Auslastung optimieren».
 import type { Task, SimProjekt, Kran, AblaufRegel } from "../types";

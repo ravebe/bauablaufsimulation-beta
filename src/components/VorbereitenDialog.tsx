@@ -1,4 +1,4 @@
-// VorbereitenDialog.tsx — Werkzeuge → «Bauablauf erstellen»: schlägt Gliederung, Korrekturen und Ablaufregeln vor und setzt die gewählten in
+// VorbereitenDialog.tsx — «Optimieren» → «Bauablauf ganz neu erstellen»: schlägt Gliederung, Korrekturen und Ablaufregeln vor und setzt die gewählten in
 // einem Schritt um (vorbereiten.ts, gruppieren.ts). Zuerst eine kurze Liste zum Abwählen, alle Einstellungen unter «Einzeln anpassen».
 // Danach öffnet sich «Auslastung optimieren» mit der schnellsten Reihenfolge.
 import { useEffect, useMemo, useRef, useState } from "react";

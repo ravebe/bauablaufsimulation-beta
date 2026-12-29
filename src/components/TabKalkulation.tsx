@@ -899,11 +899,11 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
           </span>
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4 }}>
             {optimiert.size > 0 && (
-              <span title="Die Termine stammen aus Tab Taskmanager → Werkzeuge → «Auslastung optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
+              <span title="Die Termine stammen aus Tab Taskmanager → «Optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
                 style={{ fontSize: 11, color: "#2e8b57", whiteSpace: "nowrap", cursor: "help" }}>⚡ Termine aus Auslastung optimieren</span>
             )}
             {anzahlZeitplanAbweichend > 0 && (
-              <span title={`Die Termine im Gantt entsprechen bei ${anzahlZeitplanAbweichend} Task(s) nicht der berechneten Dauer. Sie bleiben, bis du in Tab Taskmanager → Werkzeuge → "Auslastung optimieren" → «Nur Dauern übernehmen» klickst.`}
+              <span title={`Die Termine im Gantt entsprechen bei ${anzahlZeitplanAbweichend} Task(s) nicht der berechneten Dauer. Sie bleiben, bis du in Tab Taskmanager → «Optimieren» → «Nur Dauern übernehmen» klickst.`}
                 style={{ fontSize: 11, color: "#d9622b", whiteSpace: "nowrap", cursor: "help" }}>
                 {anzahlZeitplanAbweichend} Task{anzahlZeitplanAbweichend === 1 ? " weicht" : "s weichen"} vom Gantt ab
               </span>

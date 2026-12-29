@@ -47,7 +47,7 @@ import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
 import VorbereitenDialog from "./VorbereitenDialog";
 import VorschlagLeiste from "./VorschlagLeiste";
-import { besteReihenfolge } from "./vorschlaege";
+import { besteReihenfolge, zeitVorschlaege } from "./vorschlaege";
 import type { PersonalVorschlag } from "./vorschlaege";
 import PunkteMenu from "./PunkteMenu";
 import { exportEintraege } from "./exportEintraege";
@@ -106,10 +106,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   const [suchOffen, setSuchOffen] = useState(false);
   const [suchQuery, setSuchQuery] = useState("");
   const [plusMenuOffen, setPlusMenuOffen] = useState(false);
-  const [werkzeugOffen, setWerkzeugOffen] = useState(false);
-  const [autoVorgaengerOffen, setAutoVorgaengerOffen] = useState(false); // Werkzeuge → Auto-Vorgänger: Varianten zeigen
+  const [optimierenOffen, setOptimierenOffen] = useState(false); // «Was soll die App ändern?» (VorschlagLeiste.tsx)
   const [werkzeugBestaetigung, setWerkzeugBestaetigung] = useState<"ausrichten" | "entfernen" | null>(null); // Rückfrage vor dem Ausführen
-  const [zeitplanHinweisOffen, setZeitplanHinweisOffen] = useState(false);
   // "Auslastung optimieren": Vorschau der neuen Termine, erst nach Bestätigung übernommen
   // je Zeiteinheit (aktuelle + feinere) ein Ergebnis — feinere erlauben Nachfolger am selben Tag, siehe auslastungVorschauOeffnen
   // modus "dauern" = nur berechnete Dauer übernehmen (früher eigener Menüpunkt "Berechnete Dauer übernehmen"): Reihenfolge und
@@ -128,15 +126,16 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // «Automatisch nachführen» im Dialog (SimProjekt.autoNachfuehren, siehe nachfuehren.ts) — gilt beim Übernehmen
   const [autoNachfuehren, setAutoNachfuehren] = useState(false);
   // «Bauablauf erstellen» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
-  const [vorbereitenOffen, setVorbereitenOffen] = useState(false);
-  const [optimierenDanach, setOptimierenDanach] = useState(false);
+  const [vorbereitenOffen, setVorbereitenOffen] = useState<false | "beste" | "personal">(false); // "personal": auch mehr Personal war angehakt, danach neu rechnen und so vorschlagen
+  const [personalEntfallen, setPersonalEntfallen] = useState(false); // mehr Personal war angehakt, bringt nach den Korrekturen aber nichts mehr
+  const [optimierenDanach, setOptimierenDanach] = useState<false | "beste" | "personal">(false);
   // «Erst nach …» (ErstNachDialog.tsx): die beim Öffnen im Modell markierten Bauteile
   const [erstNachGuids, setErstNachGuids] = useState<Set<string> | null>(null);
   useEffect(() => {
     if (!optimierenDanach) return;
     setOptimierenDanach(false);
-    if (zeitplanStatus?.bereit) optimierenMitBester();
-    else { setWerkzeugOffen(true); setZeitplanHinweisOffen(true); }
+    if (zeitplanStatus?.bereit) optimierenMitBester(false, optimierenDanach === "personal");
+    else setOptimierenOffen(true); // zeigt, was noch fehlt
   }, [optimierenDanach]); // eslint-disable-line react-hooks/exhaustive-deps
   const [neuInputOffen, setNeuInputOffen] = useState(false);
   const [neuTaskInput, setNeuTaskInput] = useState("");
@@ -148,7 +147,6 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastClickIdx = useRef<number>(-1);
   const plusMenuRef = useClickOutside<HTMLDivElement>(plusMenuOffen, () => setPlusMenuOffen(false));
-  const werkzeugRef = useClickOutside<HTMLDivElement>(werkzeugOffen, () => { setWerkzeugOffen(false); setZeitplanHinweisOffen(false); });
 
   const aktivTaskId = selectedIds.length > 0 ? selectedIds[selectedIds.length - 1] : null;
   const aktivTask = aktiveSim?.tasks.find(t => t.id === aktivTaskId) ?? null;
@@ -340,17 +338,16 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     updateSim({ ...aktiveSim, tasks: verschiebeTaskBlock(aktiveSim.tasks, fromIdx, toIdx, selectedIds) });
   }
 
-  // Werkzeuge → "Auslastung optimieren" (auch "Nur Dauern übernehmen", siehe zeitplanUebernahmeHelpers.ts) — erst möglich,
+  // «Optimieren» (auch "Nur Dauern übernehmen", siehe zeitplanUebernahmeHelpers.ts) — erst möglich,
   // wenn Tab Kalkulation fehlerfrei ist (keine roten Mengen-Felder).
   const zeitplanStatus = aktiveSim ? pruefeZeitplanBereitschaft(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN) : null;
   // Hinweis statt Automatik: Termine im Gantt bleiben, bis im Dialog übernommen wird — wie viele Tasks von der berechneten Dauer
-  // abweichen, zeigt der Zähler am Werkzeug-Knopf und der Hinweis im Menü.
+  // abweichen, steht als Hinweis unter «Optimieren».
   // Termine aus "Auslastung optimieren" (am Task unverändert seither) weichen gewollt von der berechneten Dauer ab → nicht melden
   const optimierte = optimierteTasks(aktiveSim?.tasks ?? [], aktiveSim?.optimiertStand, aktiveSim?.stammdaten ?? LEERE_STAMMDATEN, aktiveSim?.kalender ?? LEERER_KALENDER, aktiveSim?.zeiteinheit);
   const abweichendeTasks = aktiveSim && zeitplanStatus?.bereit
     ? zeitplanAbweichendeTasks(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, aktiveSim.zeiteinheit, optimierte)
     : [];
-  const zeitplanAenderungen = abweichendeTasks.length > 0;
   // "Auslastung optimieren" — mit Kranpersonal (Tab Ressourcen → Kräne & Personal) arbeitet das Personal unter jedem Kran möglichst
   // voll (Pools je Unternehmer, siehe auslastungOptimierenKran.ts), sonst arbeitet jede Kolonne voll und nie an zwei Tasks gleichzeitig
   // (auslastungOptimieren.ts)
@@ -361,7 +358,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // gruppen: Reihenfolge «Nach Gruppen» (gruppenReihenfolge.ts) — aus Tab Bauablauf, mit dem aktuellen Gantt abgeglichen
   // abBeginn: Tasks ohne Vorgänger ab Projektbeginn statt frühestens am bisherigen Start (Standard ein; fehlt = wie bisher im Dialog)
   async function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean, tragen = vorschauRechnet?.tragen ?? auslastungVorschau?.tragen ?? true) {
-    if (!aktiveSim || !zeitplanStatus?.bereit) { setZeitplanHinweisOffen(o => !o); return; }
+    if (!aktiveSim || !zeitplanStatus?.bereit) { setOptimierenOffen(true); return; }
     kranSucheVerwerfen();
     vorschauAbbruch.current?.abort();
     setVorschauRechnet(null);
@@ -398,13 +395,21 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     else auslastungVorschauOeffnen(reihenfolge, luecken);
   }
   /** Nach «Bauablauf erstellen»: alle Reihenfolgen rechnen und die Vorschau mit der schnellsten öffnen */
-  async function optimierenMitBester(gewarnt = false) {
+  async function optimierenMitBester(gewarnt = false, mitPersonal = false) {
     if (!aktiveSim) return;
     const n = anzahlGemeldet(aktiveSim.tasks);
-    if (!gewarnt && n.bauteile + n.tasks > 0) { setIstWarnung({ reihenfolge: "gruppen", luecken: true, ...n, danach: () => optimierenMitBester(true) }); return; }
+    if (!gewarnt && n.bauteile + n.tasks > 0) { setIstWarnung({ reihenfolge: "gruppen", luecken: true, ...n, danach: () => optimierenMitBester(true, mitPersonal) }); return; }
     const abbruch = vorschauAbbruch.current = new AbortController();
     setVorschauRechnet({ reihenfolge: "gruppen", luecken: true, abBeginn: aktiveSim.autoNachfuehren?.abBeginn !== false, tragen: true });
     let beste: OptimierReihenfolge | null = null;
+    if (mitPersonal) {
+      try {
+        const p = (await zeitVorschlaege(aktiveSim, (await mitTragfolge(aktiveSim)).basis, abbruch.signal, false))?.personal;
+        if (abbruch.signal.aborted) return;
+        if (p) { setVorschauRechnet(null); await personalVorschlagOeffnen(p, true); return; }
+        setPersonalEntfallen(true);
+      } catch (e) { console.warn("[Optimieren] Vorschlag für mehr Personal nicht berechenbar", e); }
+    }
     try { beste = (await besteReihenfolge(aktiveSim, (await mitTragfolge(aktiveSim)).basis, abbruch.signal))?.reihenfolge ?? null; }
     catch (e) { console.warn("[Bauablauf erstellen] Vergleich der Reihenfolgen nicht möglich", e); }
     if (!abbruch.signal.aborted) auslastungVorschauOeffnen(beste ?? "gruppen", aktiveSim.autoNachfuehren?.luecken ?? true);
@@ -421,7 +426,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     setAuslastungVorschau({ modus: "optimieren", reihenfolge: p.reihenfolge, luecken, abBeginn: sim.autoNachfuehren?.abBeginn !== false, gruppen: bauablaufReihenfolge(sim), basis, tragfolge, tragen: true,
       ergebnisse: [{ einheit: sim.zeiteinheit ?? "tage", tasks: p.variante.tasks }], variante: p.variante });
   }
-  const vorschauSchliessen = () => { kranSucheVerwerfen(); vorschauAbbruch.current?.abort(); setVorschauRechnet(null); setAuslastungVorschau(null); };
+  const vorschauSchliessen = () => { setPersonalEntfallen(false); kranSucheVerwerfen(); vorschauAbbruch.current?.abort(); setVorschauRechnet(null); setAuslastungVorschau(null); };
   const kranSucheVerwerfen = () => { if (kranSuche && "laeuft" in kranSuche) kranSuche.abbruch.abort(); setKranSuche(null); };
   async function kranVorschlagStarten() {
     if (!aktiveSim || !auslastungVorschau) return;
@@ -443,7 +448,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     const v = auslastungVorschau.variante;
     updateSim({ ...aktiveSim, ...(v ? { kraene: v.kraene, unternehmerPersonal: v.unternehmer } : {}), tasks, zeiteinheit: einheit === "tage" ? undefined : einheit, optimiertStand: optimiert ? terminSignatur(tasks) : undefined,
       autoNachfuehren: auto, ...(optimiert ? { optimiertMit: gewaehlt } : {}) });
-    vorschauSchliessen();
+    vorschauSchliessen(); setOptimierenOffen(false);
   }
 
   // "Folge-Tasks neu ausrichten" — jeder Nachfolger beginnt am Arbeitstag NACH dem Ende seines Vorgängers (+ Wartetage),
@@ -503,6 +508,15 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
 
   return (
     <div className="tasklist-wrap">
+      {!readOnly && aktiveSim.tasks.length > 0 && (
+        <VorschlagLeiste key={`vorschlaege-${aktiveSim.id}`} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
+          fehlerTasks={zeitplanStatus?.fehlerTasks ?? []} abweichend={abweichendeTasks} offen={optimierenOffen} onOffen={setOptimierenOffen}
+          pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || !!vorbereitenOffen || !!erstNachGuids}
+          mitTragfolge={mitTragfolge} onReihenfolge={r => optimierenStarten(r, aktiveSim.autoNachfuehren?.luecken ?? true)} onPersonal={p => personalVorschlagOeffnen(p)}
+          onEinstellungen={() => { const e = letzteEinstellungen(aktiveSim); optimierenStarten(e?.reihenfolge, e?.luecken ?? true); }}
+          onNurDauern={() => auslastungVorschauOeffnen(undefined, undefined, "dauern")}
+          onVorbereiten={mitPersonal => { setVorbereitenOffen(mitPersonal ? "personal" : "beste"); }} onTask={(id, guids) => { setUnbenutzt(null); setSelectedIds([id]); if (api && guids.length) void markiereImModell(api, guidsZuBatch(guids)).catch(() => { /* Viewer nicht bereit: der Task ist trotzdem gewählt */ }); }} />
+      )}
       {/* Suche + Toggle */}
       <div style={{ display: "flex", alignItems: "center", padding: "6px 10px", gap: 4 }}>
         {suchOffen ? (
@@ -543,122 +557,6 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
               )}
             </div>
           )}
-          {!readOnly && aktiveSim && (
-            <div ref={werkzeugRef} style={{ position: "relative", display: "inline-flex" }}>
-              <button className="tc-btn-secondary" style={{ fontSize: 12, padding: "2px 6px", position: "relative" }}
-                title={zeitplanAenderungen ? `Werkzeuge — ${abweichendeTasks.length} Task${abweichendeTasks.length === 1 ? "" : "s"} weichen von der berechneten Dauer ab (Auslastung optimieren → Nur Dauern übernehmen)` : "Werkzeuge"}
-                onClick={() => { setWerkzeugOffen(o => !o); setZeitplanHinweisOffen(false); }}>
-                {zeitplanAenderungen && (
-                  <span style={{ position: "absolute", top: -6, right: -8, minWidth: 14, height: 14, padding: "0 3px", borderRadius: 7, background: "#d9622b", color: "#fff",
-                    fontSize: 9, fontWeight: 700, lineHeight: "14px", textAlign: "center", pointerEvents: "none" }}>{abweichendeTasks.length}</span>
-                )}
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#333" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-                </svg>
-              </button>
-              {werkzeugOffen && (
-                <Schwebend style={{ background: "#fff", border: "0.5px solid var(--tc-border)", borderRadius: 5, boxShadow: "0 2px 8px rgba(0,0,0,.12)", minWidth: 230 }}>
-                  {aktiveSim.tasks.length > 1 && (
-                    <button
-                      style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer", borderBottom: "0.5px solid #eef1f4" }}
-                      onClick={() => { setVorbereitenOffen(true); setWerkzeugOffen(false); }}>
-                      <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Bauablauf erstellen …</div>}>
-                        <div style={{ maxWidth: 300 }}>
-                        Legt Gliederung und Ablaufregeln automatisch an, korrigiert Mengen und Kräne und rechnet die schnellste Reihenfolge.
-                        Du siehst zuerst eine kurze Liste und nimmst weg, was nicht stimmt.
-                        </div>
-                      </Hinweis>
-                    </button>
-                  )}
-                  {aktiveSim.tasks.length > 1 && (
-                    <div style={{ borderBottom: "0.5px solid #eef1f4" }}>
-                      <button
-                        style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer" }}
-                        onClick={() => setAutoVorgaengerOffen(o => !o)}>
-                        <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Auto-Vorgänger {autoVorgaengerOffen ? "▾" : "▸"}</div>}>
-                          <div style={{ maxWidth: 300 }}>
-                          Verknüpft Tasks und Gruppen automatisch — wahlweise der Gantt-Reihenfolge nach (Task 2 ← Task 1, Task 3 ← Task 2 …, alles
-                          nacheinander) oder nach den aktuellen Terminen (jeder Task bekommt den Task, der als letzter vor seinem Start endet;
-                          was gleichzeitig läuft, bleibt parallel; Tasks ohne Termine der Gantt-Reihenfolge nach). Gruppen nur mit ihren
-                          Geschwistern. Automatische Vorgänger erscheinen blau und werden beim erneuten Ausführen neu bestimmt; von Hand
-                          gesetzte (schwarz) und Tasks mit Vorgängern vom Optimieren bleiben unverändert.
-                          </div>
-                        </Hinweis>
-                      </button>
-                      {autoVorgaengerOffen && (
-                        <div style={{ display: "flex", gap: 4, padding: "0 14px 8px" }}>
-                          {([["gantt", "Nach Gantt-Reihenfolge"], ["daten", "Nach aktuellen Terminen"]] as const).map(([m, label]) => (
-                            <button key={m} className="tc-btn-secondary" style={{ flex: 1, fontSize: 10, padding: "4px 6px" }}
-                              onClick={() => { autoVorgaenger(m); setAutoVorgaengerOffen(false); setWerkzeugOffen(false); }}>{label}</button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {aktiveSim.tasks.some(t => t.predecessorId) && (<>
-                    <button
-                      style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer", borderBottom: "0.5px solid #eef1f4" }}
-                      onClick={() => { setWerkzeugBestaetigung("ausrichten"); setWerkzeugOffen(false); }}>
-                      <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Folge-Tasks neu ausrichten</div>}>
-                        <div style={{ maxWidth: 300 }}>
-                        Jeder Nachfolger beginnt am Tag nach dem Ende seines Vorgängers plus Wartetage (Kalendertage, auch Wochenende/Feiertage/Ferien zählen als Wartezeit); fällt der Start auf einen freien Tag, rückt er auf den nächsten Arbeitstag. Die Dauer in Arbeitstagen bleibt. Mit Rückfrage.
-                        </div>
-                      </Hinweis>
-                    </button>
-                    <button
-                      style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", textAlign: "left", cursor: "pointer", borderBottom: "0.5px solid #eef1f4" }}
-                      onClick={() => { setWerkzeugBestaetigung("entfernen"); setWerkzeugOffen(false); }}>
-                      <Hinweis kopf={<div style={{ fontSize: 11, fontWeight: 500, color: "var(--tc-text)" }}>Vorgänger entfernen</div>}>
-                        <div style={{ maxWidth: 300 }}>
-                        Entfernt alle Vorgänger aller Tasks — von Hand gesetzte, Auto-Vorgänger und vom Optimieren ergänzte. Die Termine bleiben, wie sie sind. Mit Rückfrage.
-                        </div>
-                      </Hinweis>
-                    </button>
-                  </>)}
-                  {zeitplanStatus && (
-                    <div>
-                      <button
-                        style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", borderTop: "0.5px solid #eef1f4", textAlign: "left", cursor: "pointer" }}
-                        onClick={() => { { const e = letzteEinstellungen(aktiveSim); optimierenStarten(e?.reihenfolge, e?.luecken ?? true); }; if (zeitplanStatus.bereit) setWerkzeugOffen(false); }}>
-                        {(() => {
-                          const titel = <div style={{ fontSize: 11, fontWeight: 500, color: zeitplanStatus.bereit ? "var(--tc-text)" : "#9aa5b0" }}>Auslastung optimieren</div>;
-                          return zeitplanStatus.bereit ? (
-                            <Hinweis kopf={titel}>
-                              <div style={{ maxWidth: 300 }}>
-                              {mitKranPersonal
-                                ? "Plant die Tasks so, dass das Personal unter jedem Kran (Tab Ressourcen → Kräne & Personal) möglichst voll arbeitet — Leute desselben Unternehmers als Allrounder, höchstens das Personal unter dem Kran (1–2 mehr nur, wenn sonst Leute untätig wären). Arbeitsablauf je Leistungsposition, Vorgänger und Wartetage bleiben massgebend. Mit Vorschau."
-                                : "Je Gewerk + Unternehmer arbeitet eine Kolonne voll, immer an einer Arbeit gleichzeitig und am selben Tag weiter zur nächsten; was im Arbeitstag keinen Platz hat, geht am nächsten Tag weiter. Vorgänger und Wartetage bleiben massgebend. Mit Vorschau."}
-                              {" Im Dialog auch «Nur Dauern übernehmen»: berechnete Dauer je Task, Reihenfolge und Vorgänger bleiben."}
-                              </div>
-                            </Hinweis>
-                          ) : titel;
-                        })()}
-                        {!zeitplanStatus.bereit && <div style={{ fontSize: 9, color: "var(--tc-text-3)", marginTop: 2 }}>Klicken für Details, was dafür noch fehlt.</div>}
-                        {aktiveSim?.autoNachfuehren && <div style={{ fontSize: 9, marginTop: 2, color: "var(--tc-blue)", fontWeight: 600, whiteSpace: "normal", maxWidth: 320 }}>Automatisch nachführen ist an — Änderungen werden sofort neu optimiert (ausschalten im Dialog).</div>}
-                        {zeitplanAenderungen && (
-                          <div style={{ fontSize: 10, color: "#d9622b", marginTop: 4, maxWidth: 320, whiteSpace: "normal" }}>
-                            {abweichendeTasks.length} Task{abweichendeTasks.length === 1 ? " weicht" : "s weichen"} von der berechneten Dauer ab: {abweichendeTasks.slice(0, 6).map(t => t.name).join(", ")}{abweichendeTasks.length > 6 ? ` … und ${abweichendeTasks.length - 6} weitere` : ""}
-                          </div>
-                        )}
-                      </button>
-                      {zeitplanHinweisOffen && !zeitplanStatus.bereit && (
-                        <div style={{ padding: "8px 14px 10px", fontSize: 11, borderTop: "0.5px solid #eef1f4" }}>
-                          <div style={{ fontWeight: 600, marginBottom: 6 }}>Noch nicht möglich — es fehlt:</div>
-                          {zeitplanStatus.keineTasks && <div style={{ color: "var(--tc-text-3)" }}>Keine Tasks im Bauablauf vorhanden.</div>}
-                          {zeitplanStatus.fehlerTasks.length > 0 && (
-                            <div>
-                              <div style={{ color: "var(--tc-red)" }}>{zeitplanStatus.fehlerTasks.length} Task(s) mit Fehler in der Mengenermittlung (Tab Kalkulation):</div>
-                              <div style={{ color: "var(--tc-text-3)", marginTop: 2 }}>{zeitplanStatus.fehlerTasks.map(t => t.name).join(", ")}</div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </Schwebend>
-              )}
-            </div>
-          )}
         </>)}
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
           {!dock && <button className="tc-btn-secondary" style={{ fontSize: 12, padding: "4px 12px", fontWeight: 600 }}
@@ -675,23 +573,24 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
             }}>
             {ganttOffen ? "☰ Liste" : "▤ Gantt"}
           </button>}
-        <PunkteMenu title="Optionen / Export" abschnitte={[
+        <PunkteMenu title="Optionen, Vorgänger, Export" abschnitte={[
           ...(ganttSichtbar ? [{ titel: "Optionen", eintraege: [{
             label: freieTageAus ? "Wochenende, Ferien und Feiertage einblenden" : "Wochenende, Ferien und Feiertage ausblenden",
             title: "Arbeitsfreie Tage (graue Bänder) im Gantt einklappen bzw. wieder anzeigen",
             onClick: () => setFreieTageAus(!freieTageAus),
           }, ...basisplanMenue] }] : []),
+          ...(!readOnly && tasks.length > 1 ? [{ titel: "Vorgänger", eintraege: [
+            { label: "Automatisch nach Gantt-Reihenfolge", title: "Verknüpft alles nacheinander (Task 2 ← Task 1, Task 3 ← Task 2 …), Gruppen nur mit ihren Geschwistern. Von Hand gesetzte Vorgänger und Tasks mit Vorgängern vom Optimieren bleiben unverändert.", onClick: () => autoVorgaenger("gantt") },
+            { label: "Automatisch nach aktuellen Terminen", title: "Jeder Task bekommt den Task, der als letzter vor seinem Start endet; was gleichzeitig läuft, bleibt parallel. Von Hand gesetzte Vorgänger und Tasks mit Vorgängern vom Optimieren bleiben unverändert.", onClick: () => autoVorgaenger("daten") },
+            ...(tasks.some(t => t.predecessorId) ? [
+              { label: "Folge-Tasks neu ausrichten …", title: "Jeder Nachfolger beginnt am Tag nach dem Ende seines Vorgängers plus Wartetage (Kalendertage), an einem Arbeitstag. Die Dauer in Arbeitstagen bleibt. Mit Rückfrage.", onClick: () => setWerkzeugBestaetigung("ausrichten") },
+              { label: "Alle Vorgänger entfernen …", title: "Entfernt alle Vorgänger aller Tasks, auch von Hand gesetzte. Die Termine bleiben, wie sie sind. Mit Rückfrage.", onClick: () => setWerkzeugBestaetigung("entfernen") },
+            ] : []),
+          ] }] : []),
           ...(exportEintraege(aktiveSim, onIfcExport).length > 0 ? [{ titel: "Export", eintraege: exportEintraege(aktiveSim, onIfcExport) }] : []),
         ]} />
         </div>
       </div>
-
-      {aktiveSim && !readOnly && aktiveSim.tasks.length > 1 && (
-        <VorschlagLeiste key={`vorschlaege-${aktiveSim.id}`} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
-          pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || vorbereitenOffen || !!erstNachGuids}
-          mitTragfolge={mitTragfolge} onReihenfolge={r => optimierenStarten(r, aktiveSim.autoNachfuehren?.luecken ?? true)} onPersonal={p => personalVorschlagOeffnen(p)}
-          onVorbereiten={() => setVorbereitenOffen(true)} onTask={(id, guids) => { setUnbenutzt(null); setSelectedIds([id]); if (api && guids.length) void markiereImModell(api, guidsZuBatch(guids)).catch(() => { /* Viewer nicht bereit: der Task ist trotzdem gewählt */ }); }} />
-      )}
 
       {!readOnly && markierteBauteile > 0 && (
         <div style={{ margin: "0 10px 6px", padding: "5px 10px", border: "1px solid var(--tc-border)", background: "#fff", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px", fontSize: 12, fontFamily: "var(--tc-font)" }}>
@@ -702,7 +601,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       )}
       {erstNachGuids && !readOnly && (
         <ErstNachDialog key={aktiveSim.id} api={api} sim={aktiveSim} markiert={erstNachGuids} optimierbar={!!zeitplanStatus?.bereit} onSchliessen={() => setErstNachGuids(null)}
-          onUebernehmen={(neu, optimieren) => { updateSim(neu); setErstNachGuids(null); setOptimierenDanach(optimieren); }} />
+          onUebernehmen={(neu, optimieren) => { updateSim(neu); setErstNachGuids(null); setOptimierenDanach(optimieren && "beste"); }} />
       )}
 
       {werkzeugBestaetigung && aktiveSim && (() => {
@@ -743,7 +642,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         <VorbereitenDialog key={aktiveSim.id} api={api} sim={aktiveSim}
           wirkung={async (neu, signal) => pruefeZeitplanBereitschaft(neu.tasks, neu.stammdaten ?? LEERE_STAMMDATEN).bereit ? besteReihenfolge(neu, (await mitTragfolge(neu)).basis, signal) : null}
           onSchliessen={() => setVorbereitenOffen(false)}
-          onUebernehmen={(neu, optimieren) => { updateSim(neu.ablaufRegeln ? { ...neu, ablaufRegeln: regelnStempeln(aktiveSim.ablaufRegeln ?? [], neu.ablaufRegeln) } : neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
+          onUebernehmen={(neu, optimieren) => { updateSim(neu.ablaufRegeln ? { ...neu, ablaufRegeln: regelnStempeln(aktiveSim.ablaufRegeln ?? [], neu.ablaufRegeln) } : neu); setVorbereitenOffen(false); setOptimierenOffen(false); setOptimierenDanach(optimieren && vorbereitenOffen); }} />
       )}
 
       {istWarnung && (
@@ -983,6 +882,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                   )}
                 </>)}
               </>)}
+              {!nurDauern && personalEntfallen && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
+                Mit den korrigierten Grundlagen bringt mehr Personal keinen nennenswerten Zeitgewinn mehr. Es bleibt beim heutigen Personal.</div>}
               {!nurDauern && (() => {
                 const w = kranVorFundament(nachher, auslastungVorschau.variante?.kraene ?? aktiveSim.kraene ?? [], begriffeVon(aktiveSim));
                 return w && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
