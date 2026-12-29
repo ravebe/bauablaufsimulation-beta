@@ -8,7 +8,7 @@
 import { useState, useEffect } from "react";
 import type { ApiInstance, TcProjectMember } from "../hooks/useApi";
 import type { SimProjekt } from "../types";
-import { darfRechteVerwalten, STANDARD_ZUGRIFF_KEY } from "../zugriff";
+import { darfRechteVerwalten, gleicheEmail, istErsteller, STANDARD_ZUGRIFF_KEY, zugriffFuer, type Person } from "../zugriff";
 import { useClickOutside } from "../hooks/useClickOutside";
 
 type Zugriff = "edit" | "read" | "none";
@@ -32,8 +32,7 @@ interface Props {
   setSims: React.Dispatch<React.SetStateAction<SimProjekt[]>>;
   aktivId: string | null;
   onWechsel: (id: string) => void;
-  userId?: string | null;
-  userEmail?: string | null;
+  person: Person | null;
 }
 
 // Auf Modulebene definiert (nicht mehr innerhalb von ZugriffskontrollManager) — sonst entstünde bei
@@ -78,7 +77,7 @@ function AccessDropdown({ id, aktuell, onSelect, offenerDropdown, setOffenerDrop
   );
 }
 
-export default function ZugriffskontrollManager({ api, onClose, sims, setSims, aktivId, onWechsel, userId, userEmail }: Props) {
+export default function ZugriffskontrollManager({ api, onClose, sims, setSims, aktivId, onWechsel, person }: Props) {
   const aktiveSim = sims.find(s => s.id === aktivId) ?? null;
   const [mitglieder, setMitglieder] = useState<Mitglied[] | null>(null);
   const [istAdmin, setIstAdmin] = useState(false);
@@ -97,20 +96,16 @@ export default function ZugriffskontrollManager({ api, onClose, sims, setSims, a
         // "Admin" = Trimble-Connect-Projektrolle enthält "admin" (z.B. "Project Administrator") — die API
         // liefert role als freien String ohne dokumentierte Literale, daher bewusst case-insensitiver
         // Teilstring-Vergleich statt exaktem Abgleich.
-        // Abgleich primär über userId, zusätzlich per E-Mail (case-insensitiv) als Fallback — die
-        // Workspace-API liefert für api.user.getUser().id und project.getMembers()[].id nicht
-        // dokumentiert garantiert dieselbe ID-Quelle; bei realen Admin-Konten, die trotz korrekter
-        // Projektrolle als "kein Admin" erkannt wurden, griff der reine ID-Vergleich ins Leere.
-        const eigenes = liste.find(m => m.id === userId
-          || (!!userEmail && !!m.email && m.email.toLowerCase() === userEmail.toLowerCase()));
+        // Abgleich über alle bekannten IDs und die E-Mail: im 3D-Viewer ist getUser().id eine andere als in der Mitgliederliste.
+        const eigenes = liste.find(m => person?.ids.includes(m.id) || gleicheEmail(m.email, person?.email));
         setIstAdmin(!!eigenes?.role && eigenes.role.toLowerCase().includes("admin"));
       } catch {
         setFehler("Projektmitglieder konnten nicht geladen werden");
       }
     })();
-  }, [api, userId, userEmail]);
+  }, [api, person]);
 
-  const darfBearbeiten = darfRechteVerwalten(aktiveSim, userId, istAdmin);
+  const darfBearbeiten = darfRechteVerwalten(aktiveSim, person, istAdmin);
   const standard: Zugriff = (aktiveSim?.zugriff?.[STANDARD_ZUGRIFF_KEY] as Zugriff) ?? "read";
 
   function zugriffSetzen(key: string, wert: Zugriff) {
@@ -165,7 +160,7 @@ export default function ZugriffskontrollManager({ api, onClose, sims, setSims, a
             border: "1px solid var(--tc-border-light)", marginBottom: 16, background: "var(--tc-bg-hover)" }}>
             <div>
               <div style={{ fontSize: 12, fontWeight: 600 }}>Standardzugriff</div>
-              <div style={{ fontSize: 10, color: "var(--tc-text-3)" }}>Alle Projektmitglieder ohne eigene Regel</div>
+              <div style={{ fontSize: 10, color: "var(--tc-text-3)" }}>Alle Projektmitglieder ohne eigene Regel, ausser dem Ersteller</div>
             </div>
             <AccessDropdown id="standard" aktuell={standard} onSelect={v => zugriffSetzen(STANDARD_ZUGRIFF_KEY, v)}
               offenerDropdown={offenerDropdown} setOffenerDropdown={setOffenerDropdown} disabled={!darfBearbeiten} />
@@ -175,18 +170,23 @@ export default function ZugriffskontrollManager({ api, onClose, sims, setSims, a
           {fehler && <div style={{ fontSize: 11, color: "var(--tc-red)" }}>{fehler}</div>}
           {!fehler && mitglieder === null && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>Lade Projektmitglieder…</div>}
           {!fehler && mitglieder?.length === 0 && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>Keine weiteren Projektmitglieder gefunden</div>}
-          {mitglieder?.map(m => (
+          {mitglieder?.map(m => {
+            // Bin ich das? Dann mit allen eigenen IDs, sonst fehlte hier der Ersteller, der im 3D-Viewer angelegt hat
+            const ich = person && (person.ids.includes(m.id) || gleicheEmail(m.email, person.email));
+            const wer: Person = { ids: ich ? [m.id, ...person.ids] : [m.id], email: m.email };
+            return (
             <div key={m.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 10px",
               borderBottom: "1px solid var(--tc-border-light)" }}>
               <div>
-                <div style={{ fontSize: 12, fontWeight: 500 }}>👤 {m.name}</div>
+                <div style={{ fontSize: 12, fontWeight: 500 }}>👤 {m.name}{istErsteller(aktiveSim, wer) && <span style={{ fontWeight: 400, color: "var(--tc-text-3)" }}> · Ersteller</span>}</div>
                 {m.email && m.email !== m.name && <div style={{ fontSize: 9, color: "var(--tc-text-3)" }}>{m.email}</div>}
               </div>
-              <AccessDropdown id={m.id} aktuell={(aktiveSim?.zugriff?.[m.id] as Zugriff) ?? standard}
+              <AccessDropdown id={m.id} aktuell={zugriffFuer(aktiveSim, wer)}
                 onSelect={v => zugriffSetzen(m.id, v)}
                 offenerDropdown={offenerDropdown} setOffenerDropdown={setOffenerDropdown} disabled={!darfBearbeiten} />
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

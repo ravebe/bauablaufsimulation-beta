@@ -64,7 +64,7 @@ export function fuehreKonfliktZusammen(basis: SimProjekt[], eigene: SimProjekt[]
  * inzwischen, wird sie wieder angelegt).
  */
 export function stelleSimWiederHer(sims: SimProjekt[], frueher: SimProjekt, modus: "kopie" | "ersetzen",
-  standZeit: number, userId: string | null, neueId: () => string = () => crypto.randomUUID()): { sims: SimProjekt[]; id: string } {
+  standZeit: number, ersteller: Pick<SimProjekt, "erstellerId" | "erstellerEmail"> | null, neueId: () => string = () => crypto.randomUUID()): { sims: SimProjekt[]; id: string } {
   if (modus === "ersetzen") {
     const idx = sims.findIndex(s => s.id === frueher.id);
     if (idx < 0) return { sims: [...sims, frueher], id: frueher.id };
@@ -72,7 +72,7 @@ export function stelleSimWiederHer(sims: SimProjekt[], frueher: SimProjekt, modu
   }
   const d = new Date(standZeit);
   const stempel = `${d.toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric" })} ${d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })}`;
-  const kopie: SimProjekt = { ...frueher, id: neueId(), name: `${frueher.name} (Stand ${stempel})`, erstellerId: userId ?? frueher.erstellerId };
+  const kopie: SimProjekt = { ...frueher, id: neueId(), name: `${frueher.name} (Stand ${stempel})`, ...(ersteller ?? {}) };
   return { sims: [...sims, kopie], id: kopie.id };
 }
 

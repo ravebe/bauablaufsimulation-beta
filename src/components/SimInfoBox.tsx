@@ -6,6 +6,7 @@ import type { SimProjekt } from "../types";
 import { formatDatum, TASK_TYP_LABEL, TASK_TYP_LISTE } from "../types";
 import { ZEITEINHEIT_LABEL } from "./zeitHelpers";
 import type { ApiInstance } from "../hooks/useApi";
+import { istErsteller } from "../zugriff";
 import { simInfoDaten } from "./simInfo";
 
 const datumZeit = (iso?: string) => {
@@ -19,11 +20,11 @@ export default function SimInfoBox({ sim, api, onClose }: { sim: SimProjekt; api
     if (!sim.erstellerId || !api?.project.getMembers) return;
     let abgebrochen = false;
     api.project.getMembers().then(liste => {
-      const m = liste.find(x => x.id === sim.erstellerId);
+      const m = liste.find(x => istErsteller({ erstellerId: sim.erstellerId, erstellerEmail: sim.erstellerEmail }, { ids: [x.id], email: x.email }));
       if (m && !abgebrochen) setErstellerName([m.firstName, m.lastName].filter(Boolean).join(" ").trim() || m.email || null);
     }).catch(() => { /* Name bleibt unbekannt */ });
     return () => { abgebrochen = true; };
-  }, [sim.erstellerId, api]);
+  }, [sim.erstellerId, sim.erstellerEmail, api]);
 
   const d = simInfoDaten(sim);
   const erstellt = datumZeit(sim.erstelltAm);
@@ -34,7 +35,7 @@ export default function SimInfoBox({ sim, api, onClose }: { sim: SimProjekt; api
   const vierD = sim.modelle.filter(m => m.vierD).map(m => `${m.name} (${datumZeit(m.vierD!.am) ?? "—"})`);
   const abschnitte: [string, [string, React.ReactNode][]][] = [
     ["Allgemein", [
-      ["Ersteller", erstellerName ?? (sim.erstellerId ? "—" : "unbekannt")],
+      ["Ersteller", erstellerName ?? sim.erstellerEmail ?? (sim.erstellerId ? "—" : "unbekannt")],
       ["Erstellt", erstellt ?? "—"],
       ["Letzte Änderung", geaendert ? `${geaendert}${sim.geaendertVon ? ` · ${sim.geaendertVon}` : ""}` : "—"],
       ["Bearbeiten erlaubt", bearbeiter > 0 ? anz(bearbeiter, "Person", "Personen") + " (zusätzlich zum Ersteller)" : "nur Ersteller"],

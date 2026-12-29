@@ -78,7 +78,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   const sharedNadelTag = useRef<number>(-1);
 
   // Logik in eigenen Bausteinen (hooks/): Benutzer, Laden/Speichern, Anwesenheit, Rückgängig
-  const { userId, userName, userEmail, userFehler, erneutVersuchen: benutzerErneutVersuchen } = useAuth(api);
+  const { person, userName, userEmail, userFehler, erneutVersuchen: benutzerErneutVersuchen } = useAuth(api);
   // Alle Benutzer-Änderungen laufen über useUndo (updateSim / setSimsMitUndo) → rückgängig machbar
   const { updateSim, setSimsMitUndo, undo, redo, undoLen, redoLen, verlaufLeeren } = useUndo(sims, setSims, userName);
   const { syncStatus, syncFehler, geladen: cloudLoadDone, konflikt, konfliktAufloesen, ladeFehler, ladeHinweis, ladeHinweisSchliessen, erneutLaden } =
@@ -93,16 +93,12 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   // synchron beim Rendern, damit alle Tabs schon im selben Render mit der richtigen Arbeitszeit rechnen.
   setzeArbeitszeit(effektiveArbeitszeit(aktiveSim?.stammdaten), aktiveSim?.zeiteinheit);
 
-  // Auto-Migration: Alte Sims ohne erstellerId → aktueller User wird Ersteller
+  // Auto-Migration: Alte Sims ohne erstellerId → aktueller User wird Ersteller (auch wenn die Cloud später eine solche nachliefert)
+  const ohneErsteller = sims.some(s => !s.erstellerId);
   useEffect(() => {
-    if (!userId) return;
-    let changed = false;
-    const updated = sims.map(s => {
-      if (!s.erstellerId) { changed = true; return { ...s, erstellerId: userId }; }
-      return s;
-    });
-    if (changed) setSims(updated);
-  }, [userId, sims.length]);
+    if (!person || !ohneErsteller) return;
+    setSims(prev => prev.map(s => s.erstellerId ? s : { ...s, erstellerId: person.ids[0], erstellerEmail: person.email ?? undefined }));
+  }, [person, ohneErsteller]);
 
   // Datenbereinigung: Vorgänger zwischen einer Gruppe und ihrem eigenen Inhalt (Untergruppe ← Übergruppe, früher von
   // "Auto-Vorgänger" gesetzt) sind nicht möglich — beim Laden entfernen
@@ -118,8 +114,8 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   }, [sims.length]);
 
   // Zugriffskontrolle — Regeln zentral in zugriff.ts
-  const readOnly = !darfBearbeiten(aktiveSim, userId);
-  const andererBearbeiter = usePresence(api, aktiveSim, userId, userName);
+  const readOnly = !darfBearbeiten(aktiveSim, person);
+  const andererBearbeiter = usePresence(api, aktiveSim, person, userName);
   // Aus der Simulation entfernte Bauteile im Modell ausgeblendet halten (Tab Taskmanager → "Aus Simulation entfernt")
   // Klick auf den Titel / die aktive Simulationskarte → nochmals ausblenden (Modell beim Start nicht fertig geladen)
   const [ausblendenAuffrischen, setAusblendenAuffrischen] = useState(0);
@@ -130,7 +126,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   const darstellungAuffrischen = () => setAusblendenAuffrischen(n => n + 1);
   useAusgeschlosseneAusblenden(api, aktiveSim, geladeneModelle, ausblendenAuffrischen);
   // Nur Sims anzeigen die nicht "none" sind
-  const sichtbareSims = sims.filter(s => istSichtbar(s, userId));
+  const sichtbareSims = sims.filter(s => istSichtbar(s, person));
 
   const [headerDropdown, setHeaderDropdown] = useState(false);
   const [headerFilter, setHeaderFilter] = useState<"alle" | "meine" | "freigegeben">("alle");
@@ -327,7 +323,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
       )}
 
       {/* Benutzer nicht ermittelt → alles schreibgeschützt; sonst rätselt man, warum nichts mehr geht */}
-      {userFehler && !userId && (
+      {userFehler && !person && (
         <div className="alert err" style={{ justifyContent: "space-between", gap: 8 }}>
           <span title={userFehler}>⚠ Benutzer konnte nicht ermittelt werden ({userFehler}) — Bearbeiten, Löschen und Speichern sind gesperrt.</span>
           <button className="tc-btn-secondary" style={{ flexShrink: 0, height: 22, fontSize: 11 }}
@@ -467,7 +463,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
               onAktiveAuffrischen={darstellungAuffrischen}
               onModellGeladen={modellGeladen}
               geladeneModelle={geladeneModelle}
-              userId={userId}
+              person={person}
               sichtbar={aktTab === "projekte"}
               onKalender={setKalenderSimId}
               onIfcExport={setIfcExportSimId}
@@ -555,11 +551,11 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
 
       <FehlerGrenze bereich="Dialog">
       {zugriffsManagerOffen && <ZugriffskontrollManager api={api} onClose={() => setZugriffsManagerOffen(false)}
-        sims={sims} setSims={setSimsMitUndo} aktivId={aktivId} onWechsel={setAktivId} userId={userId} userEmail={userEmail} />}
+        sims={sims} setSims={setSimsMitUndo} aktivId={aktivId} onWechsel={setAktivId} person={person} />}
       {kalenderSim && <KalenderManager sim={kalenderSim} updateSim={updateSim} onClose={() => setKalenderSimId(null)} />}
-      {ifcExportSim && <IfcExportDialog sim={ifcExportSim} updateSim={updateSim} readOnly={!darfBearbeiten(ifcExportSim, userId)} api={api} geladeneModelle={geladeneModelle} benutzer={userName} onClose={() => setIfcExportSimId(null)} />}
-      {verlaufSimId !== undefined && <VersionsVerlauf api={api} sims={sims} nurSimId={verlaufSimId} darfBearbeiten={s => darfBearbeiten(s, userId)} onClose={() => setVerlaufSimId(undefined)}
-        onWiederherstellen={(frueher, modus, standZeit) => setSimsMitUndo(prev => stelleSimWiederHer(prev, frueher, modus, standZeit, userId).sims)} />}
+      {ifcExportSim && <IfcExportDialog sim={ifcExportSim} updateSim={updateSim} readOnly={!darfBearbeiten(ifcExportSim, person)} api={api} geladeneModelle={geladeneModelle} benutzer={userName} onClose={() => setIfcExportSimId(null)} />}
+      {verlaufSimId !== undefined && <VersionsVerlauf api={api} sims={sims} nurSimId={verlaufSimId} darfBearbeiten={s => darfBearbeiten(s, person)} onClose={() => setVerlaufSimId(undefined)}
+        onWiederherstellen={(frueher, modus, standZeit) => setSimsMitUndo(prev => stelleSimWiederHer(prev, frueher, modus, standZeit, person && { erstellerId: person.ids[0], erstellerEmail: person.email ?? undefined }).sims)} />}
       {hilfeOffen && <HilfeManager initialTab={aktTab} onClose={() => setHilfeOffen(false)} />}
       </FehlerGrenze>
     </div>

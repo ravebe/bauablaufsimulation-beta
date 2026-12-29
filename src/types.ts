@@ -155,6 +155,7 @@ export interface SimProjekt {
   zeiteinheit?: Zeiteinheit; // Tage (Standard) / Halbtage / Uhrzeit — Einstellung im ⋮ der Simulationskarte, siehe zeitHelpers.ts
   erstelltAm: string; // ISO string
   erstellerId?: string; // TC User ID des Erstellers
+  erstellerEmail?: string; // zusätzlich zur ID: Trimble meldet dieselbe Person im 3D-Viewer mit einer anderen ID als im Projekt (zugriff.ts)
   geaendertAm?: string; // ISO-Zeitstempel der letzten Bearbeitung (gesetzt in updateSim, App.tsx) — u.a. für den IFC-4D-Export
   geaendertVon?: string; // Name des letzten Bearbeiters
   zugriff?: Record<string, Zugriff>; // userId → Zugriff (default: "read")

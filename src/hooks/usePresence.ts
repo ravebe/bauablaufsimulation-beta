@@ -5,25 +5,26 @@ import { useEffect, useRef, useState } from "react";
 import type { SimProjekt } from "../types";
 import type { ApiInstance } from "./useApi";
 import { sendPresence } from "./useApi";
-import { darfBearbeiten, mitBearbeitungGeteilt } from "../zugriff";
+import { darfBearbeiten, mitBearbeitungGeteilt, type Person } from "../zugriff";
 
-export function usePresence(api: ApiInstance | null, aktiveSim: SimProjekt | null, userId: string | null, userName: string): string | null {
+export function usePresence(api: ApiInstance | null, aktiveSim: SimProjekt | null, person: Person | null, userName: string): string | null {
   const [andererBearbeiter, setAndererBearbeiter] = useState<string | null>(null);
-  const aktiveSimRef = useRef(aktiveSim);
-  useEffect(() => { aktiveSimRef.current = aktiveSim; });
+  const userId = person?.ids[0] ?? null;
+  const aktiveSimRef = useRef(aktiveSim), personRef = useRef(person);
+  useEffect(() => { aktiveSimRef.current = aktiveSim; personRef.current = person; });
 
   useEffect(() => {
     if (!api || !userId) return;
     let abgebrochen = false;
     const heartbeat = async () => {
-      const sim = aktiveSimRef.current;
-      if (!sim || !darfBearbeiten(sim, userId) || !mitBearbeitungGeteilt(sim, userId)) {
+      const sim = aktiveSimRef.current, ich = personRef.current;
+      if (!sim || !darfBearbeiten(sim, ich) || !mitBearbeitungGeteilt(sim, ich)) {
         if (!abgebrochen) setAndererBearbeiter(null);
         return;
       }
       const presence = await sendPresence(api, sim.id, userId, userName || "Kollege");
       if (abgebrochen) return;
-      const andere = Object.entries(presence).find(([uid, e]) => uid !== userId && e.simId === sim.id);
+      const andere = Object.entries(presence).find(([uid, e]) => !ich?.ids.includes(uid) && e.simId === sim.id);
       setAndererBearbeiter(andere ? andere[1].name : null);
     };
     heartbeat();

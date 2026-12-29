@@ -64,7 +64,12 @@ export interface ApiInstance {
     getProject: () => Promise<{ id: string; name: string }>;
     getMembers?: () => Promise<TcProjectMember[]>;
   };
+  user: { getUser: () => Promise<TcUser | null> };
+  /** nur Projekt-App: dieselbe Person, wie der eingebettete 3D-Viewer sie meldet (andere ID als auf der Projektseite) */
+  viewerUser?: { getUser: () => Promise<TcUser | null> };
 }
+
+export interface TcUser { id?: string; email?: string; firstName?: string; lastName?: string }
 
 export interface TcProjectMember {
   id: string;
