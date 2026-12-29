@@ -1,10 +1,10 @@
-// TabBauablauf.tsx — alles zur Reihenfolge an einem Ort: 1. innerhalb eines Bauteils, 2. Gruppen und Bauteilarten, 3. Ablaufregeln und die
-// Reihenfolgen aus «Erst nach …», 4. Begriffe. «Aktualisieren» rechnet neu und zeigt zuerst das Ergebnis (bauablaufAktualisieren.ts).
-import { useEffect, useRef, useState } from "react";
+// TabBauablauf.tsx — alles zur Reihenfolge an einem Ort: oben die Regeln (Ablaufregeln und Reihenfolgen aus «Erst nach …»), ein Klick auf ein
+// Bauteil im Modell beginnt eine neue; unten die Einstellungen (Arbeitsablauf im Bauteil, Reihenfolge der Gruppen und Bauteilarten, Begriffe). «Aktualisieren» rechnet neu und zeigt zuerst das Ergebnis (bauablaufAktualisieren.ts).
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt, Task } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import type { MitTragfolge } from "../hooks/useTragfolge";
-import { mitTimeout } from "../hooks/mitTimeout";
+import { useModellAuswahl } from "../hooks/useModellAuswahl";
 import type { Rate, Stammdaten } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { CockpitAbschnitt, useEingeklappt } from "./cockpitCharts";
@@ -27,7 +27,6 @@ import { pruefeZeitplanBereitschaft } from "./zeitplanUebernahmeHelpers";
 import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
 import { unbekannteWerte } from "./gruppieren";
 import { anzahlGemeldet } from "./istStand";
-import { guidsZuBatch } from "./modelHelpers";
 
 interface Props {
   sim: SimProjekt | null; updateSim: (s: SimProjekt) => void; readOnly?: boolean; api: ApiInstance | null; projectId?: string | null;
@@ -40,8 +39,8 @@ const datum = (iso: string) => iso ? iso.slice(0, 10).split("-").reverse().join(
 
 export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId = null, mitTragfolge, sichtbar, bauablaufSignal = 0 }: Props) {
   const { eingeklappt: gemerkt, toggle } = useEingeklappt(projectId, "bauablauf");
-  // Beim ersten Mal sind nur die Regeln offen, um sie geht es hier meistens. gemerkt hält nur Abweichungen davon fest
-  const eingeklappt: Record<string, boolean> = Object.fromEntries(["ablauf", "gruppen", "ablaufregeln", "begriffe"].map(k => [k, (k !== "ablaufregeln") !== !!gemerkt[k]]));
+  // Beim ersten Mal sind die Einstellungen zu, meistens geht es um die Regeln. gemerkt hält nur Abweichungen davon fest
+  const eingeklappt: Record<string, boolean> = Object.fromEntries(["ablauf", "gruppen", "begriffe"].map(k => [k, !gemerkt[k]]));
   const toggleEingeklappt = toggle;
   const bauablaufRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -72,19 +71,19 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
   const [vorlageSignal, setVorlageSignal] = useState(0);
   const gruppenAbschnittRef = useRef<HTMLDivElement>(null);
   const bauablaufImportRef = useRef<HTMLInputElement>(null);
-  // «Erst nach …» neu oder ändern; sim ohne die bisherige Reihenfolge, damit sie nicht doppelt zählt
-  const [erstNach, setErstNach] = useState<{ sim: SimProjekt; markiert: ReadonlySet<string>; bisher?: { nach: ReadonlySet<string>; vor: ReadonlySet<string> } } | null>(null);
+  // Neue Regel oder eine Reihenfolge aus «Erst nach …» ändern. Beim Ändern rechnet der Dialog ohne die bisherige, damit sie nicht doppelt zählt
+  const [erstNach, setErstNach] = useState<{ simId: string; markiert: ReadonlySet<string>; bisher?: { taskId: string; nach: ReadonlySet<string>; vor: ReadonlySet<string> } } | null>(null);
+  const bisherId = erstNach?.bisher?.taskId;
+  const dialogSim = useMemo(() => sim && bisherId ? erstNachLoesen(sim, bisherId) : sim, [sim, bisherId]);
+  if (erstNach && erstNach.simId !== sim?.id) setErstNach(null); // andere Simulation geöffnet
   const [danach, setDanach] = useState(false); // nach «Übernehmen und optimieren» die Vorschau öffnen
 
-  // Bauteile im Modell markieren, ohne die Ansicht zu ändern. Beim Verlassen des Tabs wieder abwählen, sonst bietet Tab Taskmanager an,
-  // sie alle einem Task zuzuordnen
+  // Ein Klick auf ein Bauteil im Modell beginnt eine neue Regel. Was eine Regel beim Aufklappen markiert, zählt nicht als Klick
+  const [, setzen] = useModellAuswahl(api, sichtbar && !readOnly && !!sim && !erstNach, neu => setErstNach({ simId: sim!.id, markiert: new Set(neu) }), true);
+  // Beim Verlassen des Tabs wieder abwählen, sonst bietet Tab Taskmanager an, die Bauteile einer Regel einem Task zuzuordnen
   const hatMarkiert = useRef(false);
-  const markieren = (guids: string[]) => {
-    hatMarkiert.current = guids.length > 0;
-    if (!api) return;
-    const viewer = api.viewer as unknown as { setSelection: (s: { modelObjectIds: ReturnType<typeof guidsZuBatch> }, m: string) => Promise<void> };
-    mitTimeout(viewer.setSelection({ modelObjectIds: guidsZuBatch(guids) }, "set"), 10000, "Markieren").catch(e => console.warn("[Bauablauf] Markieren fehlgeschlagen:", e));
-  };
+  const markieren = (guids: string[]) => { hatMarkiert.current = guids.length > 0; setzen(guids); };
+  const erstNachSchliessen = () => { setErstNach(null); markieren([]); };
   useEffect(() => { if (!sichtbar && hatMarkiert.current) markieren([]); }, [sichtbar]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!danach) return;
@@ -149,13 +148,13 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
       <div>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 10 }}>
           <Hinweis style={{ flex: 1, minWidth: 0 }} kopf={<span style={{ fontSize: 13, fontWeight: 700, color: "var(--tc-text)" }}>Bauablauf</span>}>
-            Alles zur Reihenfolge an einem Ort, in drei Stufen: <b>1.</b> innerhalb eines Bauteils (zwingend), <b>2.</b> Reihenfolge der
-            Gruppen und Bauteilarten (Vorrang beim Optimieren — wer zuerst Personal bekommt — und zugleich unten → oben für «Gruppe
-            darunter» in den Regeln), <b>3.</b> Ablaufregeln (zwingend zwischen Tasks, ergeben Vorgänger). Wie gerechnet wird
+            Oben stehen die <b>Regeln</b>: was zwingend erst nach etwas anderem kommt. Für eine neue ein Bauteil im Modell anklicken. Unten
+            die <b>Einstellungen</b>: Arbeitsablauf im Bauteil (zwingend), Reihenfolge der Gruppen und Bauteilarten (wer beim Optimieren zuerst
+            Personal bekommt, zugleich unten → oben für «Gruppe darunter» in den Regeln) und die Begriffe im Modell. Wie gerechnet wird
             (Optimieren / Nur Dauern, Reihenfolge, Lücken füllen, Automatisch nachführen), steht im Dialog Auslastung optimieren
             (Tab Taskmanager → 🔧). «Aktualisieren» rechnet alle Änderungen und zeigt zuerst das neue Bauende: Reihenfolge mit dem Gantt abgleichen (neue Gruppen
             und Bauteilarten hinten angehängt), Ablaufregeln anwenden und mit den Einstellungen des letzten Optimierens neu rechnen. Geändert wird erst mit «Übernehmen» — ein
-            Schritt für «Rückgängig». ⋮ = Stufe 2 und 3 als Datei exportieren/importieren; der Arbeitsablauf wird mit der Ressourcen-Datei übertragen.
+            Schritt für «Rückgängig». ⋮ = Regeln und Reihenfolge der Gruppen als Datei exportieren/importieren; der Arbeitsablauf wird mit der Ressourcen-Datei übertragen.
           </Hinweis>
           {!readOnly && (
             <button className="tc-btn-primary" style={{ fontSize: 11, padding: "0 10px", height: 24, flexShrink: 0 }} disabled={rechnet} onClick={() => void aktualisieren()}
@@ -205,8 +204,8 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
             </div>);
         })()}
         {festKonflikt && (() => {
-          // Ursachen aus einer Ablaufregel stehen unter dieser Regel (3.) — hier nur ein Verweis; die übrigen (Vorgänger von Hand /
-          // automatisch) hier mit «Zeigen ›» zur Stufe 2
+          // Ursachen aus einer Ablaufregel stehen unter dieser Regel — hier nur ein Verweis; die übrigen (Vorgänger von Hand /
+          // automatisch) hier mit «Zeigen ›» zur Reihenfolge der Gruppen
           const { namen, widersprueche } = festKonflikt;
           const ohneRegel = widersprueche.filter(x => !x.regelId);
           const regelNamen = [...new Set(widersprueche.filter(x => x.regelId).map(x => x.regelId!))]
@@ -230,10 +229,10 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
           return (
             <div className="alert err" style={{ marginBottom: 10, display: "flex", alignItems: "flex-start", gap: 8 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div>! Feste Reihenfolge («fest» in Stufe 2) widerspricht Vorgängern oder Ablaufregeln — für {namen.length} Task{namen.length === 1 ? "" : "s"} {uebernommen ? "aufgehoben" : "wird sie aufgehoben"}
+                <div>! Feste Reihenfolge («fest» in der Reihenfolge der Gruppen) widerspricht Vorgängern oder Ablaufregeln — für {namen.length} Task{namen.length === 1 ? "" : "s"} {uebernommen ? "aufgehoben" : "wird sie aufgehoben"}
                   {widersprueche.length === 0 ? <>: {namen.slice(0, 6).join(", ")}{namen.length > 6 ? " …" : ""}</> : "."}</div>
                 {regelNamen.length > 0 && (
-                  <div style={{ marginTop: 3 }}>Ursache bei der Ablaufregel {regelNamen.map((n, i) => <span key={i}>{i > 0 ? ", " : ""}<b>«{n}»</b></span>)} — Erklärung dort (unten, 3. Ablaufregeln).</div>
+                  <div style={{ marginTop: 3 }}>Ursache bei der Ablaufregel {regelNamen.map((n, i) => <span key={i}>{i > 0 ? ", " : ""}<b>«{n}»</b></span>)} — Erklärung dort (unter der Regel).</div>
                 )}
                 {ohneRegel.length > 0 && !w && (
                   <div style={{ marginTop: 3 }}>{ohneRegel.length} Ursache{ohneRegel.length === 1 ? "" : "n"} durch Vorgänger ohne Ablaufregel — «Zeigen ›».</div>
@@ -244,7 +243,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
                       <b>«{name(w.taskId)}»</b> ({w.taskWert}) wartet auf seinen Vorgänger <b>«{name(w.vorgaengerId)}»</b> ({w.vorgaengerWert}) — {herkunft(w)}.
                       {" "}«fest» bei <b>{w.stufe}</b> verlangt aber, dass {w.vorgaengerWert} erst beginnt, wenn alles in {w.taskWert} (derselben Gruppen darüber) fertig ist.
                       Beides zusammen geht nicht — deshalb ist «fest» für diesen Task aufgehoben.
-                      <div style={{ marginTop: 3 }}>Lösung: den Vorgänger im Gantt entfernen, oder {w.stufe} in Stufe 2 auf «weich» stellen.</div>
+                      <div style={{ marginTop: 3 }}>Lösung: den Vorgänger im Gantt entfernen, oder {w.stufe} in der Reihenfolge der Gruppen auf «weich» stellen.</div>
                     </> : <>
                       <b>«{name(w.taskId)}»</b> wartet auf seinen Vorgänger <b>«{name(w.vorgaengerId)}»</b> ({herkunft(w)}), der selbst wegen «fest» blockiert ist.
                     </>}
@@ -253,7 +252,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
               </div>
               {ohneRegel.length > 0 && (
                 <button type="button" className="tc-btn-secondary" style={{ flexShrink: 0, fontSize: 11, padding: "3px 10px" }} onClick={zeigen}
-                  title={"Ursache erklären und zur Stufe (2.) springen; nochmals klicken: nächste Stelle"}>
+                  title={"Ursache erklären und zur Reihenfolge der Gruppen springen; nochmals klicken: nächste Stelle"}>
                   {ohneRegel.length > 1 && festNr !== null ? `Zeigen ${festNr + 1}/${ohneRegel.length} ›` : "Zeigen ›"}
                 </button>
               )}
@@ -277,8 +276,8 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
                   Ist der frühe Beginn gewollt (z.B. unabhängige Bauteile), Hinweis ausblenden.</div>
               </div>
               {!readOnly && <button type="button" className="tc-btn-secondary" style={{ flexShrink: 0, fontSize: 11, padding: "3px 10px" }}
-                title="Neue Regel «Geschoss nach Decke darunter» als Entwurf unter 3. Ablaufregeln anlegen — Bauteilart prüfen, speichern, dann «↻ Aktualisieren»"
-                onClick={() => { if (eingeklappt["ablaufregeln"]) toggleEingeklappt("ablaufregeln"); setVorlageSignal(n => n + 1); }}>+ Regel anlegen</button>}
+                title="Neue Regel «Geschoss nach Decke darunter» als Entwurf unter «Regeln» anlegen — Bauteilart prüfen, speichern, dann «↻ Aktualisieren»"
+                onClick={() => setVorlageSignal(n => n + 1)}>+ Regel anlegen</button>}
               <button type="button" title="Hinweis ausblenden — erscheint wieder beim nächsten «↻ Aktualisieren»"
                 style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "inherit", padding: "2px 0 0", lineHeight: 1, flexShrink: 0 }}
                 onClick={() => setOhneAus(true)}>✕</button>
@@ -287,8 +286,24 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
         })()}
         {bauablaufInfo && <div style={{ marginBottom: 10, padding: "6px 10px", background: "var(--tc-blue-bg)", border: "1px solid #c5dbef", fontSize: 11, color: "var(--tc-text-2)" }}>
           {bauablaufInfo} <span style={{ color: "var(--tc-text-3)" }}>Rückgängig oben in der Kopfzeile.</span></div>}
+        {erstNach && !readOnly ? (
+          <ErstNachDialog key={bisherId ?? "neu"} imTab sichtbar={sichtbar} neueRegel={!erstNach.bisher} api={api} sim={dialogSim!} markiert={erstNach.markiert} bisher={erstNach.bisher}
+            optimierbar={pruefeZeitplanBereitschaft(sim.tasks, stammdaten).bereit} onSchliessen={erstNachSchliessen}
+            onUebernehmen={(neu, optimieren) => { updateSim(neu); erstNachSchliessen(); setBauablaufInfo(optimieren ? null : bisherId ? "Regel geändert." : "Regel übernommen."); setDanach(optimieren); }} />
+        ) : api && !readOnly && <div role="note" style={{ marginBottom: 12, padding: "9px 12px", background: "#fff8e1", border: "1px solid #f2c94c", borderRadius: 5, fontSize: 12, color: "var(--tc-text)" }}><b>Neue Regel:</b> Klicke ein Bauteil im Modell an.</div>}
+        {/* Solange eine Regel entsteht, ist der Rest gesperrt: Ein Klick auf eine andere Regel würde Bauteile markieren, die dann als gewählt gälten */}
+        <div inert={!!erstNach} style={erstNach ? { opacity: 0.45 } : undefined}>
+        <div style={{ marginBottom: 20 }}>
+          <Hinweis style={{ marginBottom: 6 }} kopf={<span style={{ fontSize: 13, fontWeight: 700, color: "var(--tc-text)" }}>Regeln ({(sim.ablaufRegeln?.length ?? 0) + einzelRegeln(sim.tasks).length})</span>}>«Erst A fertig, dann B» — z.B. Elemente erst versetzen, wenn die Platte darunter fertig ist, oder die Kanalisation einer Etappe vor ihrem Magerbeton. A und B wählen Tasks nach Gruppe, Bauteilart, Kategorie, Unternehmer oder Name (mehrere Bedingungen = alle müssen zutreffen, mehrere Werte = einer genügt; «ausser» = keiner darf zutreffen). Bezug: überall, nur in derselben Gruppe (z.B. selbe Etappe) oder Gruppe darunter (unten → oben wie in Stufe 2, auf den Ebenen darüber dieselbe Gruppe). Vorlage «Kranaussparung»: schliesst diese Decken erst nach allen Arbeiten mit Kran. Ein Klick auf eine Regel markiert ihre Bauteile im Modell. Die Regeln setzen nach jeder Änderung automatische Vorgänger (blau, Tooltip «Ablaufregel») — nur die nötigen — und gelten so beim Optimieren, Nachführen und Ausrichten. Zu früh beginnende Tasks rücken nach hinten. Von Hand gesetzte Vorgänger bleiben; Regel ausschalten oder löschen entfernt ihre Vorgänger.</Hinweis>
+          <AblaufRegelnEditor sim={sim} updateSim={updateSim} readOnly={!!readOnly} aktualisiertSignal={aktualisiertSignal}
+            onMarkieren={markieren} wirkungRechnen={regelWirkung}
+            festKonflikte={festKonflikt?.widersprueche.filter(w => w.regelId)} onFestAusblenden={festAusblenden} vorlageSignal={vorlageSignal} />
+          <EinzelRegeln sim={sim} readOnly={!!readOnly} onMarkieren={markieren} onLoeschen={id => updateSim(erstNachLoesen(sim, id))}
+            onAendern={e => { const guids = (ts: Task[]) => new Set(ts.flatMap(t => t.objektGuids)); setErstNach({ simId: sim.id, markiert: guids([e.task]), bisher: { taskId: e.task.id, nach: guids(e.nach), vor: guids(e.vor) } }); }} />
+        </div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: "var(--tc-text)", marginBottom: 8 }}>Einstellungen</div>
         {stammdaten.gewerke.length > 0 && (<>
-            <CockpitAbschnitt titel="1. Innerhalb eines Bauteils — Arbeitsablauf je Leistungsposition" eingeklappt={!!eingeklappt["ablauf"]} onToggle={() => toggleEingeklappt("ablauf")}
+            <CockpitAbschnitt titel="Arbeitsablauf im Bauteil" eingeklappt={!!eingeklappt["ablauf"]} onToggle={() => toggleEingeklappt("ablauf")}
               hinweis={<>Zwingend: in welcher Reihenfolge die Leistungspositionen an einem Task arbeiten (z.B. Schalung → Bewehrung → Beton). Gilt für berechnete Dauer, Personal je Tag und Optimierung. Wird mit der Ressourcen-Datei übertragen.</>}>
               <ArbeitsablaufEditor stammdaten={stammdaten} readOnly={readOnly}
                 onRateAendern={(gewerkKey, kuerzel, patch) => {
@@ -307,7 +322,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
         </>)}
         <div ref={bauablaufRef} />
         <div ref={gruppenAbschnittRef} style={stufeFokus ? { outline: "2px solid #e0a43a", outlineOffset: 2 } : undefined}>
-        <CockpitAbschnitt titel="2. Reihenfolge der Gruppen und Bauteilarten" eingeklappt={!!eingeklappt["gruppen"]} onToggle={() => toggleEingeklappt("gruppen")}
+        <CockpitAbschnitt titel="Reihenfolge der Gruppen und Bauteilarten" eingeklappt={!!eingeklappt["gruppen"]} onToggle={() => toggleEingeklappt("gruppen")}
           hinweis={<>Weich: wer beim Optimieren mit Reihenfolge «Nach Gruppen» zuerst Personal bekommt — Stufe für Stufe von oben nach unten (z.B. zuerst Etappe, dann Geschoss, dann Bauteilart), bei Gleichstand der kritische Pfad. Ist in der vorderen Gruppe gerade nichts möglich, arbeiten die Leute schon in der nächsten. Die Reihenfolge der Werte einer Gruppenebene gilt zugleich als unten → oben für den Bezug «Gruppe darunter» der Ablaufregeln (z.B. UG → EG → 1.OG). Gleichnamige Gruppen zählen gleich (z.B. «UG» in jeder Etappe); Tasks ausserhalb der Gruppen kommen zuerst. Wirkt beim nächsten Optimieren.</>}>
           <div style={readOnly ? { pointerEvents: "none", opacity: 0.7 } : undefined}>
             <GruppenReihenfolgeEditor wert={bauablaufReihenfolge(sim)} stammdaten={stammdaten}
@@ -326,25 +341,12 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
           </div>
         </CockpitAbschnitt>
         </div>
-        <CockpitAbschnitt titel="3. Ablaufregeln (zwingend)" eingeklappt={!!eingeklappt["ablaufregeln"]} onToggle={() => toggleEingeklappt("ablaufregeln")}
-          hinweis={<>«Erst A fertig, dann B» — z.B. Elemente erst versetzen, wenn die Platte darunter fertig ist, oder die Kanalisation einer Etappe vor ihrem Magerbeton. A und B wählen Tasks nach Gruppe, Bauteilart, Kategorie, Unternehmer oder Name (mehrere Bedingungen = alle müssen zutreffen, mehrere Werte = einer genügt; «ausser» = keiner darf zutreffen). Bezug: überall, nur in derselben Gruppe (z.B. selbe Etappe) oder Gruppe darunter (unten → oben wie in Stufe 2, auf den Ebenen darüber dieselbe Gruppe). Vorlage «Kranaussparung»: schliesst diese Decken erst nach allen Arbeiten mit Kran. Ein Klick auf eine Regel markiert ihre Bauteile im Modell. Die Regeln setzen nach jeder Änderung automatische Vorgänger (blau, Tooltip «Ablaufregel») — nur die nötigen — und gelten so beim Optimieren, Nachführen und Ausrichten. Zu früh beginnende Tasks rücken nach hinten. Von Hand gesetzte Vorgänger bleiben; Regel ausschalten oder löschen entfernt ihre Vorgänger.</>}>
-          <AblaufRegelnEditor sim={sim} updateSim={updateSim} readOnly={!!readOnly} aktualisiertSignal={aktualisiertSignal}
-            onMarkieren={markieren} wirkungRechnen={regelWirkung}
-            festKonflikte={festKonflikt?.widersprueche.filter(w => w.regelId)} onFestAusblenden={festAusblenden} vorlageSignal={vorlageSignal} />
-          <EinzelRegeln sim={sim} readOnly={!!readOnly} onMarkieren={markieren} onLoeschen={id => updateSim(erstNachLoesen(sim, id))}
-            onAendern={e => { const guids = (ts: Task[]) => new Set(ts.flatMap(t => t.objektGuids)); setErstNach({ sim: erstNachLoesen(sim, e.task.id), markiert: guids([e.task]), bisher: { nach: guids(e.nach), vor: guids(e.vor) } }); }}
-            onNeu={api ? () => setErstNach({ sim, markiert: new Set() }) : undefined} />
-        </CockpitAbschnitt>
-        <CockpitAbschnitt titel="4. Begriffe im Modell" eingeklappt={!!eingeklappt["begriffe"]} onToggle={() => toggleEingeklappt("begriffe")}
+        <CockpitAbschnitt titel="Begriffe im Modell" eingeklappt={!!eingeklappt["begriffe"]} onToggle={() => toggleEingeklappt("begriffe")}
           hinweis={<>Wie Etappen, Geschosse und Bauteile in diesem Projekt heissen. Daraus erkennt die App die Gliederung, die Kranfundamente und die Bauteile für die Vorlagen der Ablaufregeln. Gilt nur für dieses Projekt.</>}>
           <BegriffeEditor wert={sim.begriffe} readOnly={!!readOnly} onChange={b => updateSim({ ...sim!, begriffe: b })} />
         </CockpitAbschnitt>
+        </div>
       </div>
-      {erstNach && !readOnly && (
-        <ErstNachDialog key={erstNach.sim.id} api={api} sim={erstNach.sim} markiert={erstNach.markiert} bisher={erstNach.bisher}
-          optimierbar={pruefeZeitplanBereitschaft(sim.tasks, stammdaten).bereit} onSchliessen={() => setErstNach(null)}
-          onUebernehmen={(neu, optimieren) => { updateSim(neu); setErstNach(null); setDanach(optimieren); }} />
-      )}
     </div>
   );
 }
@@ -352,11 +354,11 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
 const knopf: React.CSSProperties = { border: "1px solid var(--tc-border)", background: "#fff", cursor: "pointer", fontSize: 11, padding: "1px 8px", color: "var(--tc-text-2)", fontFamily: "inherit" };
 
 /** Reihenfolgen aus «Erst nach …»: einzelne Bauteile, von Hand im Modell gewählt */
-function EinzelRegeln({ sim, readOnly, onMarkieren, onAendern, onLoeschen, onNeu }: { sim: SimProjekt; readOnly: boolean; onMarkieren: (guids: string[]) => void;
-  onAendern: (e: EinzelRegel) => void; onLoeschen: (id: string) => void; onNeu?: () => void }) {
+function EinzelRegeln({ sim, readOnly, onMarkieren, onAendern, onLoeschen }: { sim: SimProjekt; readOnly: boolean; onMarkieren: (guids: string[]) => void;
+  onAendern: (e: EinzelRegel) => void; onLoeschen: (id: string) => void }) {
   const [offen, setOffen] = useState<string | null>(null);
   const liste = einzelRegeln(sim.tasks), namen = (ts: Task[]) => ts.map(t => `«${t.name}»`).join(", ");
-  if (!liste.length && (readOnly || !onNeu)) return null;
+  if (!liste.length) return null;
   return (
     <div style={{ marginTop: 14, fontSize: 11 }}>
       <div style={{ fontWeight: 600, color: "var(--tc-text)", marginBottom: 4 }}>Einzelne Bauteile («Erst nach …»)</div>
@@ -377,8 +379,6 @@ function EinzelRegeln({ sim, readOnly, onMarkieren, onAendern, onLoeschen, onNeu
             </div>}
           </div>);
       })}
-      {!readOnly && onNeu && <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "5px 10px" }} title="Bauteile im Modell anklicken und wählen, wonach oder wovor sie kommen"
-        onClick={() => { setOffen(null); onNeu(); }}>+ Bauteile im Modell anklicken</button>}
     </div>
   );
 }

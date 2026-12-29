@@ -75,7 +75,7 @@ interface Props {
   ganttHier?: boolean;
   /** IFC-4D-Export der aktiven Simulation (Dialog in App.tsx) */
   onIfcExport?: () => void;
-  /** zu Tab Bauablauf → 2. Reihenfolge der Gruppen und Bauteilarten (dort wird sie bearbeitet) */
+  /** zu Tab Bauablauf → Reihenfolge der Gruppen und Bauteilarten (dort wird sie bearbeitet) */
   onZuBauablauf?: () => void;
   /** Vorgänger aus der Lage im Modell (hooks/useTragfolge.ts) */ mitTragfolge: MitTragfolge;
 }
@@ -878,7 +878,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                 <ReihenfolgeWahl sim={auslastungVorschau.basis ?? aktiveSim} gruppen={auslastungVorschau.gruppen} luecken={luecken} abBeginn={abBeginn} reihenfolge={reihenfolge} stil={wahl}
                   onWahl={r => auslastungVorschauOeffnen(r, luecken)} />
                 {reihenfolge === "gruppen" && (
-                  // bearbeitet wird die Reihenfolge an einem Ort: Tab Bauablauf → 2. (gilt auch für «Gruppe darunter» der Ablaufregeln)
+                  // bearbeitet wird die Reihenfolge an einem Ort: Tab Bauablauf → Einstellungen (gilt auch für «Gruppe darunter» der Ablaufregeln)
                   <div style={{ marginTop: 6, padding: "6px 10px", background: "#fff", border: "1px solid var(--tc-border-light)", fontSize: 11, display: "flex", alignItems: "flex-start", gap: 8 }}>
                     <div style={{ flex: 1, minWidth: 0, lineHeight: 1.6 }}>
                       {auslastungVorschau.gruppen.stufen.filter(s => s.aktiv).length === 0
@@ -957,7 +957,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                       <Hinweis inZeile>
                         Rechnet diese Optimierung mit anderen Krandaten durch: Personal unter den Kränen (nie weniger als die Min. Personen
                         einer Arbeit, höchstens {RICHTWERT_PERSONEN_PRO_KRAN} je Kran oder so viele wie heute), Beginn eines Krans, sobald alle
-                        Kranfundamente seit {begriffeVon(aktiveSim).kranfundamentTage} Tagen fertig sind (Tasks mit {begriffeVon(aktiveSim).kranfundament.map(b => `«${b}»`).join(" oder ") || "Begriff aus Tab Bauablauf → 4."} im Namen), und Ende der Kräne mit dem Bauende.
+                        Kranfundamente seit {begriffeVon(aktiveSim).kranfundamentTage} Tagen fertig sind (Tasks mit {begriffeVon(aktiveSim).kranfundament.map(b => `«${b}»`).join(" oder ") || "Begriff aus Tab Bauablauf → Begriffe im Modell"} im Namen), und Ende der Kräne mit dem Bauende.
                         Es ändert sich nichts, bis du eine Variante wählst und übernimmst.
                       </Hinweis>
                     </div>
@@ -1051,7 +1051,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                 )}
                 {!nurDauern && (auslastungVorschau.gelockert?.length ?? 0) > 0 && (
                   <div style={{ marginBottom: 8, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", fontSize: 11, color: "#8a5a00" }}>
-                    Feste Reihenfolge (Bauablauf → 2. «fest») widerspricht Vorgängern oder Ablaufregeln — für {auslastungVorschau.gelockert!.length} Task{auslastungVorschau.gelockert!.length === 1 ? "" : "s"} aufgehoben:
+                    Feste Reihenfolge (Bauablauf → Einstellungen, «fest») widerspricht Vorgängern oder Ablaufregeln — für {auslastungVorschau.gelockert!.length} Task{auslastungVorschau.gelockert!.length === 1 ? "" : "s"} aufgehoben:
                     {" "}{auslastungVorschau.gelockert!.slice(0, 6).join(", ")}{auslastungVorschau.gelockert!.length > 6 ? " …" : ""}
                   </div>
                 )}
@@ -1064,7 +1064,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <div style={{ marginBottom: 8, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", fontSize: 11, color: "#8a5a00" }}>
                       <b>{ohne.length} Task{ohne.length === 1 ? "" : "s"} im {ohne[0].wert}</b> beginn{ohne.length === 1 ? "t" : "en"} vor dem Ende von {ohne[0].darunter} derselben Gruppe, ohne Vorgänger dorthin
                       (Personal füllt Lücken): {ohne.slice(0, 4).map(o => `«${name(o.taskId)}»`).join(", ")}{ohne.length > 4 ? " …" : ""}.
-                      {" "}Regel «Gruppe darunter» anlegen: Tab Bauablauf → 3. Ablaufregeln (dort nach «↻ Aktualisieren» mit Button).
+                      {" "}Regel «Gruppe darunter» anlegen: Tab Bauablauf → Regeln (dort nach «↻ Aktualisieren» mit Button).
                     </div>
                   );
                 })()}

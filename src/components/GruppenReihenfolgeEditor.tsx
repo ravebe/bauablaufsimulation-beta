@@ -1,4 +1,4 @@
-// GruppenReihenfolgeEditor.tsx — Tab Bauablauf → 2. Reihenfolge der Gruppen und Bauteilarten: Stufen (Gruppenebenen des
+// GruppenReihenfolgeEditor.tsx — Tab Bauablauf → Reihenfolge der Gruppen und Bauteilarten: Stufen (Gruppenebenen des
 // Gantts, Bauteilart) ein-/ausschalten und ordnen, je Stufe die Werte ordnen (ziehen oder ‹ ›). Was vorne steht, bekommt beim
 // Optimieren «Nach Gruppen» zuerst Personal; die Werte einer Gruppenebene gelten zugleich als unten → oben für «Gruppe darunter».
 import { useState } from "react";

@@ -67,7 +67,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   // «Zur Kranoptik» (Tab Ressourcen → Kräne & Personal): zu Tab AVOR, dort die Kranoptik aufklappen und hinscrollen
   const [kranoptikSignal, setKranoptikSignal] = useState(0);
   const zuKranoptik = () => { setTabGruppe("erweitert"); setAktTab("avor"); setKranoptikSignal(n => n + 1); };
-  // «bearbeiten →» (Dialog Auslastung optimieren → Nach Gruppen): zu Tab Bauablauf → 2. Reihenfolge
+  // «bearbeiten →» (Dialog Auslastung optimieren → Nach Gruppen): zu Tab Bauablauf → Reihenfolge
   const [bauablaufSignal, setBauablaufSignal] = useState(0);
   const zuBauablauf = () => { setTabGruppe("haupt"); setAktTab("bauablauf"); setBauablaufSignal(n => n + 1); };
   useEffect(() => {

@@ -120,7 +120,7 @@ export function wertTitel(s: PrioStufe, wert: string, stammdaten: Stammdaten): s
   return (ablauf ? `${wert}: ${ablauf}\n` : "") + "Ziehen, um die Reihenfolge zu ändern";
 }
 
-/** Reihenfolge der Gruppen und Bauteilarten einer Simulation (Tab Bauablauf → 2.): gespeicherte, mit dem Gantt und den
+/** Reihenfolge der Gruppen und Bauteilarten einer Simulation (Tab Bauablauf → Einstellungen): gespeicherte, mit dem Gantt und den
  *  Leistungspositionen aus Tab Ressourcen abgeglichen — überall gleich verwendet (Bauablauf, Optimieren, Nachführen, Ablaufregeln). */
 export function bauablaufReihenfolge(sim: Pick<SimProjekt, "gruppenReihenfolge" | "tasks" | "stammdaten">): GruppenReihenfolge {
   return gruppenReihenfolgeAbgleichen(sim.gruppenReihenfolge, sim.tasks, alleKuerzel(sim.stammdaten ?? LEERE_STAMMDATEN));

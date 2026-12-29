@@ -2,7 +2,7 @@
 // des Viewers) ergibt sich, welche Stützen und Wände unter welcher Decke enden. Fehlt die Verknüpfung (z.B. weil die Stütze in einer
 // anderen Etappe steckt als die Decke über ihr), wird der Task der Stütze automatischer Vorgänger der Decke. Braucht keine bestimmte
 // Gliederung und keine Attribute: Decken erkennt die App am Begriff «Platten», nicht tragende Bauteile am Begriff «Nicht tragend»
-// (Tab Bauablauf → 4., begriffe.ts).
+// (Tab Bauablauf → Begriffe im Modell, begriffe.ts).
 // Umgekehrt beginnt eine Wand oder Stütze erst, wenn die Decke oder Bodenplatte fertig ist, auf der sie steht (deckenDarunter) — die
 // Ablaufregeln vergleichen dafür nur die Gruppen und übersehen die Decke der Nachbaretappe.
 import type { Task } from "../types";
