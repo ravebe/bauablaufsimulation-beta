@@ -15,7 +15,7 @@ interface WorkspaceGlobal {
 export type HostApi = ApiInstance & {
   ui: { setMenu: (menu: { title: string; icon?: string; command?: string }) => Promise<unknown> };
 };
-export type ViewerApi = Pick<ApiInstance, "viewer"> & {
+export type ViewerApi = Pick<ApiInstance, "viewer" | "project" | "user"> & {
   ui: { setUI: (element: { name: "SidePanel"; state: "collapsed" | "expanded" }) => Promise<void> };
   embed: {
     setTokens: (t: { accessToken: string }) => Promise<boolean>;
@@ -98,5 +98,12 @@ export function sobaldSichtbar(el: Element, fn: () => void): () => void {
   return () => io.disconnect();
 }
 
-/** Eine API für die ganze App: alles von Connect aussen, nur der Viewer vom eingebetteten iframe */
-export const projektApi = (host: HostApi, viewer: ViewerApi): ApiInstance => ({ ...host, viewer: viewer.viewer });
+/** Eine API für die ganze App: alles von Connect aussen, nur der Viewer vom eingebetteten iframe. Ausnahme Mitgliederliste:
+ *  getMembers() schlägt auf der Projektseite fehl, im Viewer geht es */
+export const projektApi = (host: HostApi, viewer: ViewerApi): ApiInstance => ({
+  ...host, viewer: viewer.viewer, viewerUser: viewer.user,
+  project: { ...host.project, getMembers: async () => {
+    try { return await mitTimeout(viewer.project.getMembers!(), 8000, "Mitglieder"); }
+    catch { return host.project.getMembers!(); }
+  } },
+});

@@ -3,7 +3,7 @@ import type { SimModell, SimProjekt, Task } from "../types";
 import { normalisiereAufArbeitstage } from "../types";
 import type { Zeiteinheit } from "./zeitHelpers";
 import { benoetigteZeiteinheit, feinerAls, rundeZeitenAufEinheit, ZEITEINHEIT_LABEL } from "./zeitHelpers";
-import { darfBearbeiten as darfSimBearbeiten } from "../zugriff";
+import { darfBearbeiten as darfSimBearbeiten, type Person } from "../zugriff";
 import type { ApiInstance } from "../hooks/useApi";
 import GanttImport from "./GanttImport";
 import AutoVerknuepfung from "./AutoVerknuepfung";
@@ -41,12 +41,12 @@ interface Props {
   /** Klick auf die Karte der aktiven Simulation → entfernte Bauteile erneut ausblenden */
   onAktiveAuffrischen?: () => void;
   geladeneModelle: { id: string; name: string }[];
-  userId?: string | null;
+  person: Person | null;
   /** Tab "Projekte" ist gerade sichtbar — beim Wechsel wird der Verknüpfungs-Bereich zugeklappt */
   sichtbar?: boolean;
 }
 
-export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAktivId, onAktiveAuffrischen, userId, sichtbar = true, onKalender, onIfcExport, onVerlauf, onModellGeladen }: Props) {
+export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAktivId, onAktiveAuffrischen, person, sichtbar = true, onKalender, onIfcExport, onVerlauf, onModellGeladen }: Props) {
   const [aufgeklappt, setAufgeklappt] = useState<string | null>(aktivId);
   // Sim-ID, deren Verknüpfungs-Aktion (Auto-Verknüpfung / Attribut-Tasks) nach Klick auf den Umschalter
   // eingeblendet ist — Klick ausserhalb oder Tab-Wechsel blendet sie wieder aus (Komponente bleibt gemountet,
@@ -214,7 +214,8 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
       id: crypto.randomUUID(),
       name: neuName.trim(),
       erstelltAm: new Date().toISOString(),
-      erstellerId: userId || undefined,
+      erstellerId: person?.ids[0],
+      erstellerEmail: person?.email ?? undefined,
       tasks: [],
       modelle: [],
     };
@@ -370,7 +371,8 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
       id: crypto.randomUUID(),
       name: kopierDialog.name.trim() || `${orig.name} (Kopie)`,
       erstelltAm: new Date().toISOString(),
-      erstellerId: userId || undefined,
+      erstellerId: person?.ids[0],
+      erstellerEmail: person?.email ?? undefined,
       tasks,
       ganttImport: kopierDialog.tasks ? orig.ganttImport : undefined,
       modelle: kopierDialog.modelle ? structuredClone(orig.modelle) : [],
@@ -455,7 +457,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
         const offen = aufgeklappt === sim.id;
         const istAktiv = aktivId === sim.id;
         // Personen mit "edit" haben dieselben Rechte wie der Ersteller — Regeln in zugriff.ts
-        const darfBearbeiten = darfSimBearbeiten(sim, userId);
+        const darfBearbeiten = darfSimBearbeiten(sim, person);
 
         return (
           <div key={sim.id} className={`sim-card ${istAktiv ? "aktiv" : ""}`}>
