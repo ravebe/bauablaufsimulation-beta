@@ -7,11 +7,12 @@ import { useCloudSync } from "./hooks/useCloudSync";
 import { usePresence } from "./hooks/usePresence";
 import { useUndo } from "./hooks/useUndo";
 import { useAusgeschlosseneAusblenden } from "./hooks/useAusgeschlosseneAusblenden";
-import { fehlerKontextSetzen, IST_DEV } from "./hooks/fehlerMelden";
+import { fehlerKontextSetzen, fehlerMelden, IST_DEV } from "./hooks/fehlerMelden";
 import type { SimProjekt } from "./types";
 import { ohneVerschachtelteVorgaenger } from "./types";
 import { darfBearbeiten, istSichtbar } from "./zugriff";
 import TabProjekte from "./components/TabProjekte";
+import { zeigeNurModelle } from "./components/modelleAnzeigen";
 import TabBauteile from "./components/TabBauteile";
 import TabAbspielen from "./components/TabAbspielen";
 import TabKalkulation from "./components/TabKalkulation";
@@ -123,6 +124,14 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   const [modellStand, setModellStand] = useState(0);
   const modellGeladen = () => { setModellStand(n => n + 1); setAusblendenAuffrischen(n => n + 1); };
   const mitTragfolge = useTragfolge(api, modellStand);
+  /** Aktive Simulation ausserhalb des Tabs Projekte wechseln: der 3D-Viewer zeigt danach nur ihre Modelle */
+  const simWechseln = async (id: string) => {
+    setAktivId(id);
+    if (!api || id === aktivId) return;
+    try { await zeigeNurModelle(api, sims.find(s => s.id === id)?.modelle ?? []); }
+    catch (e) { fehlerMelden("Modelle im 3D-Viewer", e instanceof Error ? e.message : String(e)); }
+    modellGeladen();
+  };
   const darstellungAuffrischen = () => setAusblendenAuffrischen(n => n + 1);
   useAusgeschlosseneAusblenden(api, aktiveSim, geladeneModelle, ausblendenAuffrischen);
   // Nur Sims anzeigen die nicht "none" sind
@@ -551,7 +560,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
 
       <FehlerGrenze bereich="Dialog">
       {zugriffsManagerOffen && <ZugriffskontrollManager api={api} onClose={() => setZugriffsManagerOffen(false)}
-        sims={sims} setSims={setSimsMitUndo} aktivId={aktivId} onWechsel={setAktivId} person={person} />}
+        sims={sims} setSims={setSimsMitUndo} aktivId={aktivId} onWechsel={simWechseln} person={person} />}
       {kalenderSim && <KalenderManager sim={kalenderSim} updateSim={updateSim} onClose={() => setKalenderSimId(null)} />}
       {ifcExportSim && <IfcExportDialog sim={ifcExportSim} updateSim={updateSim} readOnly={!darfBearbeiten(ifcExportSim, person)} api={api} geladeneModelle={geladeneModelle} benutzer={userName} onClose={() => setIfcExportSimId(null)} />}
       {verlaufSimId !== undefined && <VersionsVerlauf api={api} sims={sims} nurSimId={verlaufSimId} darfBearbeiten={s => darfBearbeiten(s, person)} onClose={() => setVerlaufSimId(undefined)}
