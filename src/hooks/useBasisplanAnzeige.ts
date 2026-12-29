@@ -1,5 +1,5 @@
 // useBasisplanAnzeige.ts — Vergleich mit dem Basisplan für das Gantt (graue Balken, Spalte «Abw.») samt Option
-// "Basisplan ausblenden" (⋮ → Optionen). zeilen bleibt gleich, solange sich Plan, Basisplan und Kalender nicht
+// "Gemerkten Plan ausblenden" (⋮ → Optionen). zeilen bleibt gleich, solange sich Plan, Basisplan und Kalender nicht
 // ändern — sonst würde das Gantt beim Abspielen ständig neu gezeichnet.
 import { useMemo } from "react";
 import type { SimProjekt } from "../types";
@@ -11,8 +11,8 @@ export function useBasisplanAnzeige(sim: SimProjekt | null | undefined, projectI
   const { tasks, basisplan, kalender } = sim ?? {};
   const zeilen = useMemo(() => (aus || !basisplan || !tasks ? undefined : basisplanVergleich(tasks, basisplan, kalender)), [aus, basisplan, tasks, kalender]);
   const menue = basisplan ? [{
-    label: aus ? "Basisplan einblenden" : "Basisplan ausblenden",
-    title: `Graue Balken und Abweichung zum Basisplan «${basisplan.name}» im Gantt zeigen bzw. ausblenden`,
+    label: aus ? "Gemerkten Plan einblenden" : "Gemerkten Plan ausblenden",
+    title: `Graue Balken und Abweichung zum gemerkten Plan «${basisplan.name}» im Gantt zeigen bzw. ausblenden`,
     onClick: () => setAus(!aus),
   }] : [];
   return { zeilen, menue };

@@ -163,7 +163,7 @@ export default function TabBaufortschritt({ sim, updateSim, readOnly, benutzer, 
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 12px", marginBottom: 10 }}>
         <div style={{ flex: "1 1 220px", minWidth: 0 }}>
           <div style={{ fontSize: 15, fontWeight: 600 }}>{u.gesamt.fertig} von {u.gesamt.alle} {mitBauteilen ? "Bauteilen" : "Tasks"} fertig, {prozent(u.gesamt)} %</div>
-          <div style={{ fontSize: 12, color: "#5b6b79" }}>Verglichen mit {basisplan ? `Basisplan «${basisplan.name}»` : "dem aktuellen Terminplan"}</div>
+          <div style={{ fontSize: 12, color: "#5b6b79" }}>Verglichen mit {basisplan ? `dem gemerkten Plan «${basisplan.name}»` : "dem aktuellen Terminplan"}</div>
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>Stand am
           <input type="date" style={FELD} value={stichtag} onChange={e => { if (e.target.value) setStichtag(e.target.value); }} /></label>

@@ -20,7 +20,6 @@ import TabAvor from "./components/TabAvor";
 import TabBauablauf from "./components/TabBauablauf";
 import { useTragfolge } from "./hooks/useTragfolge";
 import TabKosten from "./components/TabKosten";
-import TabBasisplan from "./components/TabBasisplan";
 import TabBaufortschritt from "./components/TabBaufortschritt";
 import TabSollIst from "./components/TabSollIst";
 import ZugriffskontrollManager from "./components/ZugriffskontrollManager";
@@ -35,13 +34,13 @@ import { setzeArbeitszeit } from "./components/zeitHelpers";
 import { effektiveArbeitszeit } from "./components/stammdatenHelpers";
 import "./App.css";
 
-export type Tab = "projekte" | "bauteile" | "bauablauf" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "basisplan" | "baufortschritt" | "sollist";
+export type Tab = "projekte" | "bauteile" | "bauablauf" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "baufortschritt" | "sollist";
 export type TabGruppe = "haupt" | "erweitert" | "sollist";
 /** Seiten der Tab-Leiste von links nach rechts — die Pfeile am Rand blättern um eine Seite */
 const TAB_SEITEN: { gruppe: TabGruppe; tabs: Tab[]; titel: string }[] = [
   { gruppe: "haupt", tabs: ["projekte", "bauteile", "bauablauf", "abspielen"], titel: "Projekte / Taskmanager / Bauablauf / Abspielen anzeigen" },
   { gruppe: "erweitert", tabs: ["ressourcen", "kalkulation", "avor", "kosten"], titel: "Ressourcen / Kalkulation / AVOR / Kosten anzeigen" },
-  { gruppe: "sollist", tabs: ["basisplan", "baufortschritt", "sollist"], titel: "Basisplan / Baufortschritt / Soll-Ist anzeigen" },
+  { gruppe: "sollist", tabs: ["baufortschritt", "sollist"], titel: "Baufortschritt / Soll-Ist anzeigen" },
 ];
 
 
@@ -60,7 +59,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   const [ganttTab, setGanttTab] = useState<"bauteile" | "abspielen">("abspielen");
   if ((aktTab === "bauteile" || aktTab === "abspielen") && ganttTab !== aktTab) setGanttTab(aktTab);
   const [tabGruppe, setTabGruppe] = useState<TabGruppe>("haupt");
-  const letzterTab = useRef<Record<TabGruppe, Tab>>({ haupt: "projekte", erweitert: "ressourcen", sollist: "basisplan" });
+  const letzterTab = useRef<Record<TabGruppe, Tab>>({ haupt: "projekte", erweitert: "ressourcen", sollist: "sollist" });
   // «Zur Kranplanung» (Tab AVOR → Hinweis Kran fehlt): zu Tab Ressourcen, dort Kräne & Personal aufklappen und hinscrollen
   const [kranplanungSignal, setKranplanungSignal] = useState(0);
   const zuKranplanung = () => { setTabGruppe("erweitert"); setAktTab("ressourcen"); setKranplanungSignal(n => n + 1); };
@@ -432,15 +431,6 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
           </button>
         </>) : (<>
           <button
-            className={`tc-tab ${aktTab === "basisplan" ? "active" : ""}`}
-            onClick={() => setAktTab("basisplan")}
-          >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" width="16" height="16">
-              <path d="M2 4h8M2 7h8M6 10.5h8M6 13.5h8"/>
-            </svg>
-            <span>Basisplan</span>
-          </button>
-          <button
             className={`tc-tab ${aktTab === "baufortschritt" ? "active" : ""}`}
             onClick={() => setAktTab("baufortschritt")}
           >
@@ -551,11 +541,6 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
             <TabKosten sim={aktiveSim} updateSim={readOnly ? undefined : updateSim} projectId={projectId} api={api} sharedNadelTag={sharedNadelTag} />
           </FehlerGrenze>}
         </div>
-        <div className="tc-tab-pane" style={{ display: aktTab === "basisplan" ? "block" : "none" }}>
-          {geoeffnet("basisplan") && <FehlerGrenze bereich="Tab Basisplan">
-            <TabBasisplan key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} benutzer={userName} />
-          </FehlerGrenze>}
-        </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "baufortschritt" ? "block" : "none" }}>
           {geoeffnet("baufortschritt") && <FehlerGrenze bereich="Tab Baufortschritt">
             <TabBaufortschritt key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} benutzer={userName} projectId={projectId} api={api} modellStand={modellStand} sichtbar={aktTab === "baufortschritt"} />
@@ -563,7 +548,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "sollist" ? "block" : "none" }}>
           {geoeffnet("sollist") && <FehlerGrenze bereich="Tab Soll-Ist">
-            <TabSollIst key={aktiveSim?.id} sim={aktiveSim} api={api} sichtbar={aktTab === "sollist"} onZuBaufortschritt={() => setAktTab("baufortschritt")} />
+            <TabSollIst key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} benutzer={userName} projectId={projectId} api={api} sichtbar={aktTab === "sollist"} onZuBaufortschritt={() => setAktTab("baufortschritt")} />
           </FehlerGrenze>}
         </div>
       </div>

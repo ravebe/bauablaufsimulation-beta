@@ -1,5 +1,5 @@
-// basisplan.ts — Basisplan (Soll): eingefrorene Kopie des Terminplans, z.B. beim Vertragsabschluss, und der Vergleich
-// mit dem aktuellen Plan. Reine Logik; Oberfläche: TabBasisplan.tsx, GanttChart.tsx (graue Balken), TabKosten.tsx.
+// basisplan.ts — Basisplan (Soll, in der App «gemerkter Plan»): eingefrorene Kopie des Terminplans, z.B. beim Vertragsabschluss, und der Vergleich
+// mit dem aktuellen Plan. Reine Logik; Oberfläche: TabSollIst.tsx, GemerkterPlan.tsx, GanttChart.tsx (graue Balken), TabKosten.tsx.
 //  - Gespeichert werden nur Tasks (keine Gruppen) — das Soll einer Gruppe ergibt sich aus ihren Tasks.
 //  - Der Ertragsverlauf wird mitgespeichert, weil spätere Preisänderungen das Soll nicht verändern dürfen.
 //  - Abweichung = Verschiebung des Endes in ganzen Arbeitstagen, später = positiv.
@@ -61,6 +61,9 @@ export function spanne(zeiten: Zeitraum[]): Zeitraum | undefined {
   }
   return min === Infinity ? undefined : { start: iso(new Date(min)), end: iso(new Date(max)) };
 }
+
+/** Vorschlag für den Namen: Plan vom 29.12.2026 */
+export const planName = (am = new Date()) => `Plan vom ${iso(am).split("-").reverse().join(".")}`;
 
 export function basisplanErstellen(sim: SimProjekt, name: string, benutzer?: string, am = new Date()): Basisplan {
   const pfade = gruppenPfade(sim.tasks);
@@ -155,7 +158,7 @@ export function basisplanVergleich(tasks: Task[], basisplan: Basisplan, kalender
   return [...(nachId.get(null) ?? []), ...zeilen.flatMap(z => [z, ...(nachId.get(z.id) ?? [])])];
 }
 
-/** Kennzahlen für den Tab Basisplan */
+/** Kennzahlen für den Tab Soll-Ist */
 export function basisplanUebersicht(zeilen: BasisplanZeile[], kalender: Kalender = LEERER_KALENDER) {
   const zaehle = (a: BasisplanArt) => zeilen.filter(z => z.art === a).length;
   const blatt = zeilen.filter(z => z.art !== "gruppe");
