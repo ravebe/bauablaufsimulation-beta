@@ -19,7 +19,9 @@ import { gleicheGanttAb } from "./ganttAbgleich";
 import IfcImportDialog from "./IfcImportDialog";
 import type { IfcImportUebernahme } from "./IfcImportDialog";
 import { enthaeltBauablauf } from "./ifcImport";
-import { ladeTcDateiEnde, tcExplorer, modellPfade } from "../hooks/tcDateien";
+import { ladeTcDateiEnde, tcExplorer } from "../hooks/tcDateien";
+import { mitTimeout } from "../hooks/mitTimeout";
+import { auswahlAusBaum } from "./modellAuswahlListe";
 import type { TcExplorerEintrag } from "../hooks/tcDateien";
 import ModellOrdnerBaum from "./ModellOrdnerBaum";
 
@@ -226,49 +228,52 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
     setZeigeNeu(false);
   }
 
-  // Modelle laden → Checkbox-Picker öffnen
+  // Modellauswahl öffnen: sofort die Liste aus dem Viewer, die Ordnerstruktur aus dem Explorer kommt nach (bei Projekten mit
+  // vielen Ordnern dauert das). Hat der Benutzer dann schon etwas angehakt, bleibt die Liste, damit nichts unter der Maus wegspringt.
+  const auswahlNr = useRef(0);
   async function modelleUebernehmen(simId: string) {
-    setModellLaden(true);
     setModellMsg(null);
-    if (!api) {
-      setModellMsg({ simId, typ: "err", text: "TC API nicht verbunden" });
-      setModellLaden(false);
-      return;
-    }
+    if (!api) { setModellMsg({ simId, typ: "err", text: "TC API nicht verbunden" }); return; }
+    setModellLaden(true);
+    const nr = ++auswahlNr.current;
     const simModelle = sims.find(s => s.id === simId)?.modelle ?? [];
     const vorauswahl = new Set<string>(simModelle.map(m => m.id));
-    // Ordnerstruktur bei jedem Öffnen frisch aus dem Explorer laden
-    try {
-      const baum = await tcExplorer(api);
-      const pfade = modellPfade(baum.rootId, baum.eintraege);
-      const alle: SimModell[] = baum.eintraege.filter(e => e.typ === "modell")
-        .map(e => ({ id: e.id, name: e.name, versionId: e.versionId, pfad: pfade.get(e.id) }));
-      // zugewiesene Modelle, die im Explorer nicht (mehr) vorkommen, bleiben abwählbar
-      const fehlend = simModelle.filter(m => !pfade.has(m.id));
-      setModellPicker({
-        simId, alle: [...alle, ...fehlend], ausgewaehlt: vorauswahl,
-        baum: { ...baum, eintraege: [...baum.eintraege, ...fehlend.map(m => ({ typ: "modell" as const, id: m.id, name: `${m.name} (nicht im Explorer gefunden)`, parentId: baum.rootId }))] },
-        hinweis: baum.unvollstaendig ? "Einzelne Ordner konnten nicht gelesen werden — Struktur evtl. unvollständig." : undefined,
-      });
+    // zugewiesene Modelle, die nicht (mehr) vorkommen, bleiben abwählbar
+    const mitZugewiesenen = (alle: SimModell[]) => [...alle, ...simModelle.filter(m => !alle.some(a => a.id === m.id))];
+
+    const viewerListe = mitTimeout(api.viewer.getModels(), 15000, "Modell-Liste").then(alle => alle.map((m, i): SimModell => ({
+      id: m.id || (m as { modelId?: string }).modelId || `model-${i}`,
+      name: m.name || (m as { fileName?: string }).fileName || m.id || `Modell ${i + 1}`,
+      versionId: m.versionId,
+    }))).catch((e): SimModell[] => { console.warn("[Modelle] Liste aus dem Viewer nicht geladen:", e instanceof Error ? e.message : e); return []; });
+    const explorer = tcExplorer(api).catch(e => { console.warn("[Modelle] Explorer nicht geladen:", e instanceof Error ? e.message : e); return null; });
+
+    let listeGezeigt = false, fertig = false;
+    void viewerListe.then(alle => {
+      if (!alle.length || fertig || nr !== auswahlNr.current) return;
+      listeGezeigt = true;
+      setModellPicker({ simId, alle: mitZugewiesenen(alle), ausgewaehlt: vorauswahl, baum: null, hinweis: "Ordnerstruktur wird geladen…" });
       setModellLaden(false);
+    });
+
+    const baum = await explorer;
+    const ausViewer = baum && !baum.unvollstaendig ? [] : await viewerListe;
+    if (nr !== auswahlNr.current) return;
+    fertig = true;
+    setModellLaden(false);
+    if (!baum) {
+      if (listeGezeigt) setModellPicker(prev => prev?.simId === simId ? { ...prev, hinweis: "Ordnerstruktur nicht verfügbar. Liste der Modelle aus dem Viewer." } : prev);
+      else setModellMsg({ simId, typ: "err", text: "Modelle konnten nicht geladen werden. Bitte nochmals versuchen." });
       return;
-    } catch (e) {
-      console.warn("[Modelle] Explorer nicht geladen, Liste aus dem Viewer:", e instanceof Error ? e.message : e);
     }
-    try {
-      const alle = await api.viewer.getModels();
-      const alleFormatiert = alle.map((m, i) => ({
-        id: m.id || (m as any).modelId || `model-${i}`,
-        name: m.name || (m as any).fileName || m.id || `Modell ${i + 1}`,
-        versionId: m.versionId,
-      }));
-      setModellPicker({ simId, alle: alleFormatiert, ausgewaehlt: vorauswahl, baum: null,
-        hinweis: "Ordnerstruktur nicht verfügbar — Liste der Modelle aus dem Viewer." });
-    } catch (e) {
-      setModellMsg({ simId, typ: "err", text: `Fehler: ${e instanceof Error ? e.message : String(e)}` });
-    } finally {
-      setModellLaden(false);
-    }
+    const { alle, eintraege } = auswahlAusBaum(baum, ausViewer, simModelle);
+    const neu = { simId, alle, ausgewaehlt: vorauswahl, baum: { ...baum, eintraege },
+      hinweis: baum.unvollstaendig ? "Nicht alle Ordner konnten gelesen werden. Modelle ohne bekannten Ordner stehen zuunterst." : undefined };
+    if (!listeGezeigt) { setModellPicker(neu); return; }
+    // geschlossen → nicht wieder öffnen; schon etwas angehakt → Liste behalten, nur Ordnerpfade ergänzen
+    setModellPicker(prev => prev?.simId !== simId ? prev
+      : prev.ausgewaehlt === vorauswahl ? neu
+      : { ...prev, alle: prev.alle.map(m => ({ ...m, pfad: alle.find(a => a.id === m.id)?.pfad ?? m.pfad })), hinweis: undefined });
   }
 
   // Ausgewählte Modelle aus Picker speichern
@@ -725,7 +730,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                   disabled={modellLaden}
                   onClick={e => { e.stopPropagation(); modelleUebernehmen(sim.id); }}
                 >
-                  {modellLaden ? "⟳ Lade Ordnerstruktur…" : "⟳ Modelle auswählen…"}
+                  {modellLaden ? "⟳ Lade Modelle…" : "⟳ Modelle auswählen…"}
                 </button>
 
                 {modellPicker?.simId === sim.id && (

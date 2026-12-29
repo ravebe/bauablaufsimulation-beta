@@ -177,13 +177,13 @@ export interface TcExplorerEintrag {
 }
 
 /** Ordnerbaum des Projekts für die Modellauswahl — nur Ordner, in denen (auch weiter unten) Modelle
- *  liegen. `unvollstaendig`: einzelne Ordner nicht lesbar oder Projekt zu gross (Limit im Proxy). */
+ *  liegen. `unvollstaendig`: einzelne Ordner nicht lesbar oder Projekt zu gross (Anzahl- und Zeitlimit im Proxy). */
 export async function tcExplorer(api: ApiInstance): Promise<{ rootId: string; eintraege: TcExplorerEintrag[]; unvollstaendig: boolean }> {
   const proj = await mitTimeout(api.project.getProject(), 10000, "Projekt");
   return mitWiederholung(async () => {
     const token = await holeAccessToken(api);
     const params = new URLSearchParams({ projectId: proj.id, location: await projektRegion(api), mode: "explorer" });
-    const res = await fetchMitTimeout(`/api/tc-datei?${params}`, { headers: { Authorization: `Bearer ${token}` } }, 65000, "Trimble Connect");
+    const res = await fetchMitTimeout(`/api/tc-datei?${params}`, { headers: { Authorization: `Bearer ${token}` } }, 45000, "Trimble Connect");
     if (!res.ok) throw new Error(`Ordnerstruktur nicht erhalten: ${await fehlerText(res)}`);
     return await res.json() as { rootId: string; eintraege: TcExplorerEintrag[]; unvollstaendig: boolean };
   }, {
