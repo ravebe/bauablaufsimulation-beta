@@ -114,7 +114,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // modus "dauern" = nur berechnete Dauer übernehmen (früher eigener Menüpunkt "Berechnete Dauer übernehmen"): Reihenfolge und
   // Vorgänger bleiben, keine Personalplanung — siehe berechneZeitplanUebernahme
   const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[];
-    /** Simulation, mit der gerechnet wurde: samt Vorgängern aus der Tragfolge (null = Lage der Bauteile nicht lesbar) */ basis?: SimProjekt; tragfolge?: Tragfolge | null; /** Option «Stützen und Wände vor der Decke» */ tragen?: boolean;
+    /** Simulation, mit der gerechnet wurde: samt Vorgängern aus der Tragfolge (null = Lage der Bauteile nicht lesbar) */ basis?: SimProjekt; tragfolge?: Tragfolge | null; /** Option «nach ihrer Lage im Modell» */ tragen?: boolean;
     /** gewählte Variante aus «Kräne vorschlagen» — wird mit den Terminen übernommen */ variante?: KranVariante } | null>(null);
   // Hinweis vor dem Optimieren, wenn schon Fertigmeldungen da sind (Tab Baufortschritt)
   const [istWarnung, setIstWarnung] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; bauteile: number; tasks: number; danach?: () => void } | null>(null);
@@ -393,7 +393,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       if (vorschauAbbruch.current === abbruch) setVorschauRechnet(null);
     }
   }
-  /** Simulation mit den Vorgängern aus der Tragfolge: Stützen und Wände vor der Decke darüber. Ist die Lage nicht lesbar (Modell nicht
+  /** Simulation mit den Vorgängern aus der Tragfolge: Stützen und Wände vor der Decke darüber und nach der darunter. Ist die Lage nicht lesbar (Modell nicht
    *  geladen, keine Verbindung), wird ohne sie optimiert und die Vorschau sagt es. */
   async function mitTragfolge(sim: SimProjekt) {
     const gemerkt = tragMerk.current?.sim === sim && tragMerk.current.stand === modellStand ? tragMerk.current : null;
@@ -804,6 +804,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         const { reihenfolge, luecken, abBeginn, tragen = true } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
         const rechnet = !!vorschauRechnet;
         const nurDauern = modus === "dauern";
+        const wartende = new Set(auslastungVorschau.tragfolge?.stehtAuf.map(s => s.task)).size; // Stützen und Wände, die neu auf die Decke unter ihnen warten
         const aktuellesErgebnis = ergebnisse[0];
         const fruehestesEnde = ergebnisse.map(e => ende(e.tasks)).reduce((a, b) => (b < a ? b : a));
         const vorschlag = ergebnisse.find(e => ende(e.tasks) === fruehestesEnde) ?? aktuellesErgebnis;
@@ -936,11 +937,12 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                 <div style={optionZeile}>
                   <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600, color: "var(--tc-text)" }}>
                     <input type="checkbox" checked={tragen} onChange={e => auslastungVorschauOeffnen(reihenfolge, luecken, "optimieren", abBeginn, e.target.checked)} />
-                    Stützen und Wände vor der Decke darüber
+                    Decken, Stützen und Wände nach ihrer Lage im Modell
                   </label>
                   <Hinweis inZeile>
                     Liest im geladenen Modell, welche Stützen und Wände unter einer Decke stehen. Fehlt die Verknüpfung (z.B. weil die Stütze
-                    in einer anderen Etappe steckt), wartet die Decke neu auf sie. Ohne Haken wird das nicht geprüft; schon übernommene
+                    in einer anderen Etappe steckt), wartet die Decke neu auf sie. Ebenso warten Stützen und Wände auf die Decke oder
+                    Bodenplatte, auf der sie stehen. Ohne Haken wird das nicht geprüft; schon übernommene
                     Verknüpfungen bleiben.
                   </Hinweis>
                 </div>
@@ -1012,12 +1014,13 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
               })()}
               {!nurDauern && auslastungVorschau.tragfolge !== undefined && (auslastungVorschau.tragfolge === null
                 ? <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
-                  Die Lage der Bauteile ist nicht lesbar. Ob Stützen und Wände vor der Decke darüber kommen, wurde nicht geprüft. Modell im Viewer laden und nochmals öffnen.</div>
-                : (auslastungVorschau.tragfolge.decken > 0 || auslastungVorschau.tragfolge.gemischt.length > 0) && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff", border: "1px solid var(--tc-border-light)" }}>
-                  <b style={{ color: "var(--tc-text)" }}>Stützen und Wände vor der Decke:</b>{" "}
+                  Die Lage der Bauteile ist nicht lesbar. Ob Decken, Stützen und Wände in der richtigen Reihenfolge kommen, wurde nicht geprüft. Modell im Viewer laden und nochmals öffnen.</div>
+                : (auslastungVorschau.tragfolge.verknuepfungen > 0 || auslastungVorschau.tragfolge.gemischt.length > 0) && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff", border: "1px solid var(--tc-border-light)" }}>
+                  <b style={{ color: "var(--tc-text)" }}>Reihenfolge nach der Lage im Modell:</b>{" "}
                   {auslastungVorschau.tragfolge.decken === 0 ? "Keine Decke wartet neu." : auslastungVorschau.tragfolge.decken === 1
                     ? "1 Decke wartet neu, bis alles steht, was im Modell unter ihr liegt."
                     : `${auslastungVorschau.tragfolge.decken} Decken warten neu, bis alles steht, was im Modell unter ihnen liegt.`}
+                  {wartende > 0 && ` ${wartende === 1 ? "1 Task mit Stützen oder Wänden wartet" : `${wartende} Tasks mit Stützen oder Wänden warten`} neu auf die Decke oder Bodenplatte darunter.`}
                   {(() => {
                     const bremsen = tragfolgeBremsen(auslastungVorschau.tragfolge.paare, nachher);
                     return bremsen.length > 0 && <details style={{ marginTop: 4 }}>
@@ -1032,7 +1035,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{auslastungVorschau.tragfolge.gemischt.map(id => <li key={id}>{nachher.find(t => t.id === id)?.name}</li>)}</ul>
                   </details>}</div>)}
               {!nurDauern && auslastungVorschau.tragfolge && lageLueckenhaft(auslastungVorschau.tragfolge) && <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
-                Bei {auslastungVorschau.tragfolge.ohneLage!.fehlt} von {auslastungVorschau.tragfolge.ohneLage!.von} Bauteilen ist die Lage nicht bekannt. Ob ihre Decken auf Stützen und Wände warten, wurde nicht geprüft. Alle Modelle im Viewer laden und nochmals öffnen.</div>}
+                Bei {auslastungVorschau.tragfolge.ohneLage!.fehlt} von {auslastungVorschau.tragfolge.ohneLage!.von} Bauteilen ist die Lage nicht bekannt. Ihre Reihenfolge wurde nicht geprüft. Alle Modelle im Viewer laden und nochmals öffnen.</div>}
               {umstellen && (
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" }}>
                   Arbeiten wechseln innerhalb eines Tages: Mit der Zeiteinheit <strong>«{ZEITEINHEIT_LABEL[vorschlag.einheit]}»</strong> beginnen

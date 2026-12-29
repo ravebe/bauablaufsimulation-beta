@@ -23,6 +23,7 @@ import type { Task, Kran, TagesLauf, GruppenReihenfolge, UnternehmerPersonal } f
 import { rangJeTask, vergleicheRang, gruppenJeTask } from "./gruppenReihenfolge";
 import { istGruppe, vorgaengerListe, mitVorgaengern, terminSchluessel } from "../types";
 import { STANDARD_BEGRIFFE, enthaeltBegriff } from "./begriffe";
+import { istErstNach } from "./ablaufRegeln";
 import type { Stammdaten } from "./stammdatenHelpers";
 import { dauerBerechnetTask, hatKalkulationsWerte, schritteFuerTask } from "./stammdatenHelpers";
 import type { Kalender } from "./kalenderHelpers";
@@ -46,8 +47,9 @@ const WARTEN_ERLAUBT_TAGE = 0.5;
  *  Gruppen und Bauteilart (gruppenReihenfolge.ts, OptimierOptionen.gruppen), bei Gleichstand der kritische Pfad. */
 export type OptimierReihenfolge = "kritischerPfad" | "startdatum" | "gantt" | "gruppen";
 
-/** Kranfundament laut Task-Namen (Begriffe des Projekts) */
-export const istKranfundament = (t: Task, begriffe: string[] = STANDARD_BEGRIFFE.kranfundament): boolean => enthaeltBegriff(t.name, begriffe);
+/** Kranfundament laut Task-Namen (Begriffe des Projekts). Was mit «Erst nach …» nach hinten geschoben wurde (z.B. die Bodenplatte einer Rampe
+ *  in der Etappe «Kranfundament»), ist keines: Sonst käme alles, worauf es wartet, vor allen andern Arbeiten. */
+export const istKranfundament = (t: Task, begriffe: string[] = STANDARD_BEGRIFFE.kranfundament): boolean => enthaeltBegriff(t.name, begriffe) && !istErstNach(t);
 
 /** Kranfundamente und alles, worauf sie warten: ohne sie steht der Kran nicht — sie bekommen in jeder Reihenfolge zuerst Personal */
 export function kranfundamentKette(tasks: Task[], begriffe?: string[]): Set<string> {

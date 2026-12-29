@@ -141,6 +141,13 @@ function nameMitZusatz(name: string, gruppen: Iterable<string>, zusatz: string, 
   return teile.map((s, j) => j === i ? s.replace(/(\s*)$/, (_, leer: string) => ` (${zusatz})${leer}`) : s).join(trenner);
 }
 
+/** Vorgeschlagener Name für den abgetrennten Teil: der bisherige mit «(nach Decke)» bzw. «(vor Wand)» */
+export function neuerName(tasks: Task[], task: Task, ziele: string[], vor: string[], stammdaten: Stammdaten, b: AlleBegriffe = STANDARD_BEGRIFFE): string {
+  const art = tasks.find(t => t.id === (ziele[0] ?? vor[0]));
+  if (!art) return task.name;
+  return nameMitZusatz(task.name, gruppenJeTask(tasks).get(task.id)?.values() ?? [], `${ziele.length ? "nach" : "vor"} ${artNamen(tasks, stammdaten, b).get(art.bauteilKuerzel ?? "") ?? art.name}`, b.trenner);
+}
+
 /** Anteil der markierten Bauteile an jeder Menge (Gewerk-key → 0 bis 1) */
 export type Anteile = ReadonlyMap<string, Record<string, number>>;
 
@@ -206,14 +213,15 @@ function mitDauer(t: Task, sim: SimProjekt): Task {
 }
 
 /** Auswahl eines Tasks: erst nach ziele, aber vor den Tasks in vor (beides darf leer sein) */
-export interface Auftrag extends AuswahlTeil { ziele: string[]; vor?: string[] }
+export interface Auftrag extends AuswahlTeil { ziele: string[]; vor?: string[];
+  /** Name des neuen Tasks, wenn nur ein Teil markiert ist (leer: Vorschlag aus neuerName) */ name?: string }
 /** Geht nicht: frueher müsste vor spaeter kommen, wartet aber selbst darauf. task = Task der Auswahl */
 export interface Konflikt { task: string; frueher: string; spaeter: string }
 
-/** Markierte Bauteile einordnen: abtrennen, wo nur ein Teil markiert ist, Vorgänger setzen und nach hinten schieben (nie nach vorne).
+/** Markierte Bauteile einordnen: abtrennen, wo nur ein Teil markiert ist (ganz = false), Vorgänger setzen und nach hinten schieben (nie nach vorne).
  *  Teile ohne Ziel und ohne vor bleiben unverändert. Bei einem Konflikt ist das Ergebnis unvollständig und nicht zu übernehmen. */
 export function erstNach(sim: SimProjekt, teile: Auftrag[], anteile: Anteile = new Map(), b: AlleBegriffe = STANDARD_BEGRIFFE): { sim: SimProjekt; konflikte: Konflikt[] } {
-  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, gruppen = gruppenJeTask(sim.tasks), namen = artNamen(sim.tasks, stammdaten, b);
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER;
   const konflikte: Konflikt[] = [];
   let tasks = sim.tasks;
   /** nach hinten schieben, bis alle Vorgänger fertig sind, samt Nachfolgern */
@@ -230,8 +238,7 @@ export function erstNach(sim: SimProjekt, teile: Auftrag[], anteile: Anteile = n
     if (!task || !(ziele.length || vor.length)) continue;
     let id = task.id;
     if (!teil.ganz) {
-      const art = tasks.find(t => t.id === (ziele[0] ?? vor[0]))!, zusatz = `${ziele.length ? "nach" : "vor"} ${namen.get(art.bauteilKuerzel ?? "") ?? art.name}`;
-      const { rest, neu } = abtrennen(task, teil.guids, anteile.get(task.id) ?? {}, nameMitZusatz(task.name, gruppen.get(teil.task.id)?.values() ?? [], zusatz, b.trenner));
+      const { rest, neu } = abtrennen(task, teil.guids, anteile.get(task.id) ?? {}, teil.name?.trim() || neuerName(sim.tasks, teil.task, ziele, vor, stammdaten, b));
       id = neu.id;
       tasks = tasks.flatMap(t => t.id === task.id ? [rest, mitDauer(neu, sim)] : [t]);
       if (!ziele.length) tasks = auchAuf(tasks, task.id, id);
