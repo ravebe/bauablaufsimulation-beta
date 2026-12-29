@@ -8,7 +8,11 @@ import { LEERER_KALENDER } from "./kalenderHelpers";
 import { LEERE_STAMMDATEN, alleKuerzel, gewerkeFuerKuerzel, dauerBerechnetTask, schritteFuerTask, ausschlussFilterListe, aktiveFilterIds, objektAusgeschlossen, mengenRelevanteSignatur } from "./stammdatenHelpers";
 import type { Gewerk, Rate, Stammdaten } from "./stammdatenHelpers";
 import { kuerzelVorschlag } from "./bauteilkatalogHelpers";
-import { StatTile, CategoryBarChart, CockpitAbschnitt, useEingeklappt, FARBEN } from "./cockpitCharts";
+import { StatTile, CategoryBarChart, useEingeklappt, FARBEN } from "./cockpitCharts";
+import { WasFehltKarte, KlappZeile } from "./WasFehltKarte";
+import type { FehltPunkt } from "./WasFehltKarte";
+import { kalkulationsLuecken, taskGruppen } from "./wasFehlt";
+import { begriffeVon } from "./begriffe";
 import { ladeObjektAttribute, guidsZuBatch, zeigeBauteileImModell } from "./modelHelpers";
 import { berechneAlleMengen, mengenStandJetzt, modelleMitAltenMengen } from "./mengenBerechnung";
 import { dauerTage } from "./zeitHelpers";
@@ -113,8 +117,10 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   const STUFE_FARBE: Record<Stufe, string> = { ok: "var(--tc-green-dark)", teil: "#e08a00", fehler: "var(--tc-red)" };
   const meldungStil = (aktiv: boolean, stufe: Stufe) => aktiv ? { color: STUFE_FARBE[stufe], fontWeight: 700 } : undefined;
   const [manuelleLoeschErgebnis, setManuelleLoeschErgebnis] = useState<string | null>(null);
-  const [suchOffen, setSuchOffen] = useState(false);
   const [suchQuery, setSuchQuery] = useState("");
+  // «Zeigen» in der Karte oben: nur diese Tasks. Fest beim Klick, damit eine Zeile beim Ausfüllen nicht verschwindet
+  const [nurWahl, setNurTasks] = useState<{ simId: string; titel: string; ids: Set<string> } | null>(null);
+  const nurTasks = nurWahl && nurWahl.simId === sim?.id ? nurWahl : null;
   const [sortSpalte, setSortSpalte] = useState<SortSpalte | null>(null);
   const [sortRichtung, setSortRichtung] = useState<"asc" | "desc">("asc");
   const [spaltenFilter, setSpaltenFilter] = useState<Partial<Record<SortSpalte, Set<string>>>>({});
@@ -123,13 +129,13 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   // Eingabetext des "Berechnet"-Felds während des Tippens: Leeren setzt die Übersteuerung zurück, würde das Feld aber sofort wieder
   // mit dem automatischen Wert füllen — so lässt sich löschen und neu schreiben (auch bei Mehrfachauswahl)
   const [kraeneMenuOffenTaskId, setKraeneMenuOffenTaskId] = useState<string | null>(null);
-  // Menüs mit Klick-Fänger (Spaltenfilter, Suche, Kräne) schliessen auch bei Klick ins 3D-Modell (Fenster verliert den Fokus)
+  // Menüs mit Klick-Fänger (Spaltenfilter, Kräne) schliessen auch bei Klick ins 3D-Modell (Fenster verliert den Fokus)
   useEffect(() => {
-    if (!filterMenuOffen && !suchOffen && !kraeneMenuOffenTaskId) return;
-    const zu = () => { setFilterMenuOffen(null); setSuchOffen(false); setKraeneMenuOffenTaskId(null); };
+    if (!filterMenuOffen && !kraeneMenuOffenTaskId) return;
+    const zu = () => { setFilterMenuOffen(null); setKraeneMenuOffenTaskId(null); };
     window.addEventListener("blur", zu);
     return () => window.removeEventListener("blur", zu);
-  }, [filterMenuOffen, suchOffen, kraeneMenuOffenTaskId]);
+  }, [filterMenuOffen, kraeneMenuOffenTaskId]);
   // Mehrfachauswahl von Zeilen per Klick (Strg/Cmd = einzelne dazu/weg, Shift = Bereich ab der
   // letzten Klick-Position) — dient dem gebündelten Bearbeiten (z.B. Kräne) mehrerer Tasks zugleich.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -213,7 +219,8 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     }
   }, [sim, updateSim]);
 
-  const { eingeklappt, toggle: toggleEingeklappt } = useEingeklappt(projectId, "kalkulation");
+  // Gruppen («g:Kürzel») und «Vergleich» sind zu, bis sie aufgeklappt werden (true = offen)
+  const { eingeklappt: offen, toggle } = useEingeklappt(projectId, "kalkulation-offen");
 
   function startResize(spalte: Spalte, e: React.MouseEvent, aktuelleBreite: number) {
     e.preventDefault(); e.stopPropagation();
@@ -282,7 +289,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     if (e.shiftKey && letzterKlickIdx.current >= 0) {
       const from = Math.min(letzterKlickIdx.current, idx);
       const to = Math.max(letzterKlickIdx.current, idx);
-      setSelectedIds(zeilenGefiltert.slice(from, to + 1).map(z => z.t.id));
+      setSelectedIds(zeilenSichtbar.slice(from, to + 1).map(z => z.t.id));
     } else if (e.ctrlKey || e.metaKey) {
       setSelectedIds(prev => prev.includes(taskId) ? prev.filter(id => id !== taskId) : [...prev, taskId]);
     } else if (!(selectedIds.length > 1 && selectedIds.includes(taskId))) {
@@ -515,7 +522,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   // Automatische Spaltenbreiten: breitester Inhalt je Spalte (gemessen in der Schrift der App) + Zellabstand,
   // mindestens die Standardbreite; von Hand gezogene Breiten gehen vor.
   const PAD = 8; // paddingLeft jeder Zelle ab der 2. Spalte
-  const kopfBreite = (s: Spalte) => textBreite(SPALTEN_LABEL[s], 9, true) + 26 + (s === "task" ? 16 : 0) + PAD;
+  const kopfBreite = (s: Spalte) => textBreite(SPALTEN_LABEL[s], 9, true) + 26 + PAD;
   const maxText = (texte: string[], px = 12, fett = false) => Math.max(0, ...texte.map(t => textBreite(t, px, fett)));
   const gewerkeJeZeile = zeilen.map(z => z.t.bauteilKuerzel ? gewerkeFuerKuerzel(stammdaten, z.t.bauteilKuerzel) : []);
   const gewerkLabelBreite = Math.max(76, maxText(gewerkeJeZeile.flat().map(g => `▸ ${g.label} ⚠`)));
@@ -541,7 +548,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   // (nicht der eigenen Spalte), damit das Filter-Popover wie in Tabellenkalkulationen üblich nur
   // noch erreichbare Werte zeigt.
   function eindeutigeWerte(spalte: SortSpalte): string[] {
-    let basis = zeilen;
+    let basis = nurTasks ? zeilen.filter(z => nurTasks.ids.has(z.t.id)) : zeilen;
     if (suchQuery.trim()) {
       const q = suchQuery.trim().toLowerCase();
       basis = basis.filter(z => z.t.name.toLowerCase().includes(q) || (z.t.bauteilKuerzel ?? "").toLowerCase().includes(q));
@@ -587,7 +594,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
   }
 
   // Such- + Filter- + Sortier-Pipeline
-  let zeilenGefiltert = zeilen;
+  let zeilenGefiltert = nurTasks ? zeilen.filter(z => nurTasks.ids.has(z.t.id)) : zeilen;
   if (suchQuery.trim()) {
     const q = suchQuery.trim().toLowerCase();
     zeilenGefiltert = zeilenGefiltert.filter(z => z.t.name.toLowerCase().includes(q) || (z.t.bauteilKuerzel ?? "").toLowerCase().includes(q));
@@ -627,6 +634,46 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     zeilenGefiltert = geordnet;
   }
 
+  // Ohne Suche, Filter und Sortierung stehen die Tasks nach Bauteilart, zugeklappt; sonst als flache Liste. zeilenSichtbar = was
+  // wirklich da steht: nur das darf die Mehrfachauswahl (Shift) treffen, nie Tasks in einer zugeklappten Gruppe.
+  const flach = !!(nurTasks || suchQuery.trim() || sortSpalte || mengenSortModus || Object.keys(spaltenFilter).length || taskSort === "aktiv");
+  const zeileById = new Map(zeilenGefiltert.map(z => [z.t.id, z] as const));
+  const gruppen = flach ? [] : taskGruppen(zeilenGefiltert.map(z => z.t), stammdaten, begriffeVon(sim).trenner)
+    .map(g => ({ ...g, zeilen: g.taskIds.map(id => zeileById.get(id)!) }));
+  const gruppeOffen = (key: string) => !!offen[`g:${key}`];
+  const zeilenSichtbar = flach ? zeilenGefiltert : gruppen.flatMap(g => gruppeOffen(g.key) ? g.zeilen : []);
+  const tabelleOffen = flach || zeilenSichtbar.length > 0;
+  function gruppeUmschalten(g: { key: string; taskIds: string[] }) {
+    if (gruppeOffen(g.key)) setSelectedIds(prev => prev.filter(id => !g.taskIds.includes(id)));
+    toggle(`g:${g.key}`);
+    letzterKlickIdx.current = -1;
+  }
+
+  const luecken = kalkulationsLuecken(sim.tasks, stammdaten);
+  const lueckenIds = new Set(Object.values(luecken).flat());
+  const mengenAlt = !readOnly && !!api && mengenVeraltet;
+  const zeigen = (titel: string, ids: string[]) => (
+    <button className="tc-btn-secondary" style={{ fontSize: 11 }} onClick={() => {
+      setNurTasks({ simId: sim.id, titel, ids: new Set(ids) }); setSuchQuery(""); setSpaltenFilter({}); setSelectedIds([]); letzterKlickIdx.current = -1;
+    }}>Zeigen</button>
+  );
+  const nTasks = (n: number) => `${n} Task${n === 1 ? "" : "s"}`;
+  const punkt = (id: keyof typeof luecken, titel: (n: string) => string, text: string, knopf?: React.ReactNode): FehltPunkt[] => {
+    const ids = luecken[id], t = titel(nTasks(ids.length));
+    return ids.length ? [{ id, titel: t, text, aktion: <>{zeigen(t, ids)}{knopf}</> }] : [];
+  };
+  const kannRechnen = !readOnly && !!api;
+  const berechnenKnopf = kannRechnen && <button className="tc-btn-primary" disabled={mengenLaeuft} onClick={mengenBerechnen}>{mengenLaeuft ? "Wird berechnet…" : "Berechnen"}</button>;
+  const punkte: FehltPunkt[] = [
+    ...(mengenAlt ? [{ id: "veraltet", titel: "Die Mengen sind veraltet", text: `${veraltetGrund}.`, aktion: berechnenKnopf }] : []),
+    ...punkt("ohneMenge", n => `${n} ohne Menge`, "Die App kann sie aus dem Modell berechnen.", !mengenAlt && berechnenKnopf),
+    ...punkt("ohnePosition", n => `${n} ohne Leistungsposition`, "Die App schlägt eine vor. Findet sie keine, wählst du sie in der Liste.",
+      kannRechnen && <button className="tc-btn-primary" disabled={bulkLaeuft} onClick={alleUnzugeordnetenZuordnen}>{bulkLaeuft ? "Wird zugeordnet…" : "Zuordnen"}</button>),
+    ...punkt("unbekannt", n => `${n} mit unbekannter Leistungsposition`, "Lege sie im Tab Ressourcen an oder wähle hier eine andere."),
+    ...punkt("mengeFehler", n => `${n} mit unvollständiger Menge`, "Im Modell fehlt bei einzelnen Bauteilen das Attribut. Trage die Menge von Hand ein."),
+    ...punkt("vonHand", n => `${n} ohne Menge und ohne Formel`, "Trage die Menge von Hand ein."),
+  ];
+
   function headerKlick(spalte: SortSpalte) {
     if (sortSpalte !== spalte) { setSortSpalte(spalte); setSortRichtung("asc"); }
     else if (sortRichtung === "asc") setSortRichtung("desc");
@@ -658,12 +705,6 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
             ▾
           </span>
         )}
-        {spalte === "task" && (
-          <span onClick={() => setSuchOffen(o => !o)} title="Tasks suchen"
-            style={{ cursor: "pointer", flexShrink: 0, display: "flex", alignItems: "center", color: suchQuery ? "var(--tc-blue)" : "var(--tc-text-3)" }}>
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="6.5" cy="6.5" r="5" /><line x1="10.2" y1="10.2" x2="14.5" y2="14.5" /></svg>
-          </span>
-        )}
         {istFilterbar && sortSpalteTyp && filterMenuOffen === sortSpalteTyp && (
           <>
             <div style={{ position: "fixed", inset: 0, zIndex: 90 }} onClick={() => setFilterMenuOffen(null)} />
@@ -690,19 +731,6 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
             </Schwebend>
           </>
         )}
-        {spalte === "task" && suchOffen && (
-          <>
-            <div style={{ position: "fixed", inset: 0, zIndex: 90 }} onClick={() => setSuchOffen(false)} />
-            <Schwebend style={{ background: "#fff", border: "1px solid #d4dce4", boxShadow: "0 2px 8px rgba(0,0,0,.12)", padding: 4, display: "flex", alignItems: "center", gap: 4 }}>
-              <input autoFocus placeholder="Task suchen…" value={suchQuery} onChange={e => setSuchQuery(e.target.value)}
-                style={{ width: 160, padding: "3px 6px", fontSize: 11, border: "1px solid #d4dce4", fontFamily: "inherit", outline: "none" }}
-                onKeyDown={e => { if (e.key === "Escape") setSuchOffen(false); }} />
-              {suchQuery && (
-                <span style={{ cursor: "pointer", fontSize: 12, color: "#8a9baa", flexShrink: 0 }} onClick={() => setSuchQuery("")}>✕</span>
-              )}
-            </Schwebend>
-          </>
-        )}
         {idx < ALLE_SPALTEN.length - 1 && (
           <div className="col-resize-handle" onMouseDown={e => startResize(spalte, e, colWEff[spalte])}
             style={{ position: "absolute", top: -4, right: -3, width: 7, height: 18, cursor: "col-resize", zIndex: 2 }} />
@@ -722,6 +750,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
           <select disabled={readOnly} value={z.t.bauteilKuerzel ?? ""} onChange={e => taskAendernBulk(z.t.id, { bauteilKuerzel: e.target.value || undefined })}
             style={{ width: "90%", fontSize: 12, padding: "3px 4px", border: "1px solid #d4dce4", fontFamily: "inherit" }}>
             <option value="">–</option>
+            {z.t.bauteilKuerzel && !kuerzelListe.includes(z.t.bauteilKuerzel) && <option value={z.t.bauteilKuerzel}>{z.t.bauteilKuerzel} (nicht angelegt)</option>}
             {kuerzelOptionen.map(o => <option key={o.k} value={o.k}>{o.label}</option>)}
           </select>
         );
@@ -846,26 +875,39 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     }
   }
 
-  return (
-    <div ref={wurzelRef} style={{ display: "flex", flexDirection: "column", height: "100%", fontSize: 12 }}>
-      <div style={{ padding: "14px 14px 0", flexShrink: 0 }}>
-        <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-          <StatTile label="Total Abweichung" title={"Summe der Differenzen Berechnet − Geplant (in Tagen) über alle Tasks mit Leistungsposition.\nPositiv: laut Mengen und Leistungswerten braucht es insgesamt mehr Zeit als im Gantt geplant, negativ: weniger."} wert={`${fmtZahlMitVorzeichen(gesamtAbweichungTage)} d`} status={gesamtAbweichungTage !== 0 ? "warning" : "good"} sub="Berechnet − Geplant, alle Tasks" />
-          <StatTile label="Tasks mit Leistungsposition" title={"Tasks mit zugeordnetem Leistungsposition / alle Tasks der Tabelle.\nNur Tasks mit Leistungsposition bekommen Mengen, eine berechnete Dauer und fliessen in Personal, Kosten und Kranauslastung ein."} wert={`${tasksMitKuerzel}/${zeilen.length}`} />
-          <StatTile label="Tasks mit Abweichung" title={"Anzahl Tasks, deren berechnete Dauer mehr als 150 % oder weniger als 67 % der geplanten Dauer beträgt (Spalte Differenz).\nTipp: Legende \"Fehler / fehlende Attribute\" anklicken, um diese Tasks zuoberst zu sortieren."} sub="Berechnet > 150 % oder < 67 % von Geplant" wert={String(anzahlAbweichung)} status={anzahlAbweichung > 0 ? "warning" : "good"} />
-          <StatTile label="Ø Abweichung" title={"Durchschnittliche prozentuale Abweichung |Berechnet − Geplant| ÷ Geplant über alle Tasks mit Leistungsposition und geplanter Dauer (ohne Vorzeichen — zu lange und zu kurze Tasks heben sich nicht auf)."} wert={`${fmtZahl(durchschnAbweichungProzent)}%`} />
+  function renderZeile(z: Zeile, idx: number) {
+    const offeneGewerke = z.t.bauteilKuerzel
+      ? gewerkeFuerKuerzel(stammdaten, z.t.bauteilKuerzel).filter(g => expandedGewerk.has(`${z.t.id}::${g.key}`))
+      : [];
+    const ausgewaehlt = selectedIds.includes(z.t.id);
+    return (
+      <Fragment key={z.t.id}>
+        <div style={{ display: "grid", gridTemplateColumns: gridTemplate, alignItems: "center", padding: "6px 0", background: ausgewaehlt ? "var(--tc-blue-bg)" : "", borderBottom: offeneGewerke.length > 0 ? "none" : "1px solid var(--tc-border-light)" }}
+          onClick={e => zeileAnklicken(z.t.id, idx, e)}
+          onMouseDown={e => { if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault(); }}
+          onMouseEnter={e => { if (!ausgewaehlt) e.currentTarget.style.background = "#f5f9fc"; }}
+          onMouseLeave={e => { if (!ausgewaehlt) e.currentTarget.style.background = ""; }}>
+          {ALLE_SPALTEN.map((s, i) => (
+            <div key={s} style={{ minWidth: 0, paddingLeft: i > 0 ? 8 : 0 }}>{renderZelle(s, z)}</div>
+          ))}
         </div>
-        {kuerzelKategorien.length > 0 && (
-          <CockpitAbschnitt titel="Geplant vs. berechnet je Leistungsposition" eingeklappt={!!eingeklappt["kuerzel-chart"]} onToggle={() => toggleEingeklappt("kuerzel-chart")}>
-            <CategoryBarChart einheit="Tage" kategorien={kuerzelKategorien}
-              serien={[
-                { key: "geplant", label: "Geplant", color: FARBEN.kategorial[0], werte: kuerzelKategorien.map(k => summeProKuerzel.get(k)!.geplant) },
-                { key: "berechnet", label: "Berechnet", color: FARBEN.kategorial[1], werte: kuerzelKategorien.map(k => summeProKuerzel.get(k)!.berechnet) },
-              ]} formatWert={fmtZahl} />
-          </CockpitAbschnitt>
-        )}
+        {offeneGewerke.map(g => (
+          <GewerkObjektListe key={`${z.t.id}::${g.key}`} t={z.t} gewerk={g}
+            rate={g.raten.find(r => r.kuerzel === z.t.bauteilKuerzel)!} api={api} stammdaten={stammdaten}
+            readOnly={readOnly} taskAendern={taskAendern}
+            mengenBearbeitungStart={mengenBearbeitungStart} mengenBearbeitungEnde={mengenBearbeitungEnde} mengenEnterCommit={mengenEnterCommit} />
+        ))}
+        {offeneGewerke.length > 0 && <div style={{ borderBottom: "1px solid var(--tc-border-light)" }} />}
+      </Fragment>
+    );
+  }
 
-        {/* Aktionen/Export/Import im ⋮ rechts in der Legendenzeile — hier nur Ergebnisse und versteckte Datei-Inputs */}
+  return (
+    <div ref={wurzelRef} style={{ display: "flex", flexDirection: "column", height: "100%", overflowY: "auto", fontSize: 12 }}>
+      <div style={{ padding: "14px 14px 0", flexShrink: 0 }}>
+        {zeilen.length > 0 && <WasFehltKarte titel={lueckenIds.size ? `${nTasks(lueckenIds.size)} ${lueckenIds.size === 1 ? "braucht" : "brauchen"} dich` : "Mengen neu berechnen"} allesDa="Alle Tasks haben Leistungsposition und Menge" punkte={punkte} />}
+
+        {/* Aktionen/Export/Import im ⋮ neben dem Titel — hier nur Ergebnisse und versteckte Datei-Inputs */}
         <input ref={importCsvInputRef} type="file" accept=".csv" style={{ display: "none" }}
           onChange={e => e.target.files?.[0] && kalkulationImportierenCsv(e.target.files[0])} />
         <input ref={importJsonInputRef} type="file" accept=".json" style={{ display: "none" }}
@@ -880,38 +922,15 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
           </div>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 9, color: "var(--tc-text-3)", marginBottom: 12 }}>
-          <span onClick={() => setMengenSortModus(m => m === "auto" ? null : "auto")} title="Automatisch berechnete Felder zuoberst"
-            style={{ cursor: "pointer", fontWeight: mengenSortModus === "auto" ? 700 : 400, color: mengenSortModus === "auto" ? "var(--tc-blue)" : "var(--tc-text-3)" }}>
-            <span style={{ color: "var(--tc-blue)", fontWeight: 700 }}>■</span> automatisch aus Formel
-          </span>
-          <span onClick={() => setMengenSortModus(m => m === "manuell" ? null : "manuell")} title="Manuell angepasste Felder zuoberst"
-            style={{ cursor: "pointer", fontWeight: mengenSortModus === "manuell" ? 700 : 400, color: mengenSortModus === "manuell" ? "#333" : "var(--tc-text-3)" }}>
-            <span style={{ color: "#333", fontWeight: 700 }}>■</span> manuell angepasst
-          </span>
-          <span onClick={() => setMengenSortModus(m => m === "fehler" ? null : "fehler")} title="Fehlerhafte Felder zuoberst, danach Tasks mit deutlicher Abweichung Berechnet↔Geplant"
-            style={{ cursor: "pointer", fontWeight: mengenSortModus === "fehler" ? 700 : 400, color: mengenSortModus === "fehler" ? "var(--tc-red)" : "var(--tc-text-3)" }}>
-            <span style={{ color: "var(--tc-red)", fontWeight: 700 }}>■</span> Fehler / fehlende Attribute
-          </span>
-          <span onClick={() => setMengenSortModus(m => m === "leer" ? null : "leer")} title="Leere Felder zuoberst"
-            style={{ cursor: "pointer", fontWeight: mengenSortModus === "leer" ? 700 : 400, color: mengenSortModus === "leer" ? "var(--tc-blue)" : "var(--tc-text-3)" }}>
-            <span style={{ display: "inline-block", width: 7, height: 7, background: "#fff", border: "1px solid #999", verticalAlign: "middle" }} /> Leere Felder
-          </span>
-          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4 }}>
-            {optimiert.size > 0 && (
-              <span title="Die Termine stammen aus Tab Taskmanager → «Optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
-                style={{ fontSize: 11, color: "#2e8b57", whiteSpace: "nowrap", cursor: "help" }}>⚡ Termine aus Auslastung optimieren</span>
-            )}
-            {anzahlZeitplanAbweichend > 0 && (
-              <span title={`Die Termine im Gantt entsprechen bei ${anzahlZeitplanAbweichend} Task(s) nicht der berechneten Dauer. Sie bleiben, bis du in Tab Taskmanager → «Optimieren» → «Nur Dauern übernehmen» klickst.`}
-                style={{ fontSize: 11, color: "#d9622b", whiteSpace: "nowrap", cursor: "help" }}>
-                {anzahlZeitplanAbweichend} Task{anzahlZeitplanAbweichend === 1 ? " weicht" : "s weichen"} vom Gantt ab
-              </span>
-            )}
-            {!readOnly && api && mengenVeraltet && (
-              <span title={`${veraltetGrund} — Mengen sind veraltet (⋮ → Mengen aus Bauteilen berechnen)`}
-                style={{ fontSize: 11, color: "#d9622b" }}>⚠</span>
-            )}
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>{flach ? nTasks(zeilenGefiltert.length) : "Alle Tasks nach Bauteilart"}</div>
+          {nurTasks && (
+            <button className="tc-btn-secondary" style={{ fontSize: 11 }} title="Wieder alle Tasks zeigen" onClick={() => { setNurTasks(null); setSelectedIds([]); }}>{nurTasks.titel} ✕</button>
+          )}
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="search" placeholder="Task suchen…" aria-label="Task suchen" value={suchQuery} onChange={e => { setSuchQuery(e.target.value); letzterKlickIdx.current = -1; }}
+              onKeyDown={e => { if (e.key === "Escape") setSuchQuery(""); }}
+              style={{ width: 130, padding: "4px 7px", fontSize: 11, border: "1px solid #d4dce4", fontFamily: "inherit" }} />
             <PunkteMenu title="Zuordnen, Mengen berechnen, Export, Import" abschnitte={[
               ...(!readOnly ? [{ titel: "Aktionen", eintraege: [
                 ...(api ? [
@@ -933,46 +952,86 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
             ]} />
           </div>
         </div>
+        {tabelleOffen && (
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 12px", fontSize: 9, color: "var(--tc-text-3)", marginBottom: 8 }}>
+          <span onClick={() => setMengenSortModus(m => m === "auto" ? null : "auto")} title="Automatisch berechnete Felder zuoberst"
+            style={{ cursor: "pointer", fontWeight: mengenSortModus === "auto" ? 700 : 400, color: mengenSortModus === "auto" ? "var(--tc-blue)" : "var(--tc-text-3)" }}>
+            <span style={{ color: "var(--tc-blue)", fontWeight: 700 }}>■</span> automatisch aus Formel
+          </span>
+          <span onClick={() => setMengenSortModus(m => m === "manuell" ? null : "manuell")} title="Manuell angepasste Felder zuoberst"
+            style={{ cursor: "pointer", fontWeight: mengenSortModus === "manuell" ? 700 : 400, color: mengenSortModus === "manuell" ? "#333" : "var(--tc-text-3)" }}>
+            <span style={{ color: "#333", fontWeight: 700 }}>■</span> manuell angepasst
+          </span>
+          <span onClick={() => setMengenSortModus(m => m === "fehler" ? null : "fehler")} title="Fehlerhafte Felder zuoberst, danach Tasks mit deutlicher Abweichung Berechnet↔Geplant"
+            style={{ cursor: "pointer", fontWeight: mengenSortModus === "fehler" ? 700 : 400, color: mengenSortModus === "fehler" ? "var(--tc-red)" : "var(--tc-text-3)" }}>
+            <span style={{ color: "var(--tc-red)", fontWeight: 700 }}>■</span> Fehler / fehlende Attribute
+          </span>
+          <span onClick={() => setMengenSortModus(m => m === "leer" ? null : "leer")} title="Leere Felder zuoberst"
+            style={{ cursor: "pointer", fontWeight: mengenSortModus === "leer" ? 700 : 400, color: mengenSortModus === "leer" ? "var(--tc-blue)" : "var(--tc-text-3)" }}>
+            <span style={{ display: "inline-block", width: 7, height: 7, background: "#fff", border: "1px solid #999", verticalAlign: "middle" }} /> Leere Felder
+          </span>
+          {(sortSpalte || mengenSortModus || Object.keys(spaltenFilter).length > 0) && (
+            <span onClick={() => { setSortSpalte(null); setMengenSortModus(null); setSpaltenFilter({}); }} title="Sortierung und Filter der Spalten aufheben"
+              style={{ marginLeft: "auto", cursor: "pointer", color: "var(--tc-blue)", fontWeight: 600 }}>Wieder nach Bauteilart</span>
+          )}
+        </div>
+        )}
       </div>
-      {/* flex:1 + minHeight:0 macht diesen Bereich zum echten, höhenbegrenzten Scrollcontainer
-          (statt eines unbegrenzt mitwachsenden Blocks) — erst dadurch greift position:sticky auf
-          der Kopfzeile und fixiert sie beim Scrollen. overflow:"auto" deckt zugleich das breite
-          Grid horizontal ab; minHeight bei offenem Such-/Filterpopup verhindert, dass der Bereich
-          bei 0 Treffern auf die Kopfzeile schrumpft und das Popup abschneidet. */}
-      <div style={{ flex: 1, minHeight: (suchOffen || filterMenuOffen) ? 260 : 0, overflow: "auto", padding: "0 14px 14px" }}
+      {/* Eigener Scrollcontainer mit Höhe, damit position:sticky auf der Kopfzeile greift; overflow:"auto" deckt auch das breite Grid
+          ab. Die Mindesthöhe hält die Liste in niedrigen Fenstern bedienbar, dann scrollt der ganze Tab. containerType: die Titel
+          der Gruppen sind so breit wie der sichtbare Bereich (cqw), nicht wie alle Spalten. */}
+      <div style={{ flex: tabelleOffen ? "1 1 auto" : "none", minHeight: tabelleOffen ? 280 : undefined, overflow: "auto", padding: "0 14px 8px", containerType: "inline-size" }}
         onClick={e => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
         {/* so breit wie alle Spalten zusammen (nicht nur der sichtbare Bereich) — sonst endet die Markierung/Trennlinie einer Zeile am Fensterrand */}
-        <div style={{ width: "max-content", minWidth: "100%" }} onClick={e => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
+        <div style={{ width: tabelleOffen ? "max-content" : undefined, minWidth: "100%" }} onClick={e => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
+        {tabelleOffen && (
         <div style={{ display: "grid", gridTemplateColumns: gridTemplate, fontSize: 9, color: "var(--tc-text-3)", fontWeight: 600, padding: "4px 0", position: "sticky", top: 0, background: "#fff", zIndex: 3 }}>
           {ALLE_SPALTEN.map((s, i) => renderHeaderZelle(s, i))}
         </div>
-        {zeilenGefiltert.map((z, idx) => {
-          const offeneGewerke = z.t.bauteilKuerzel
-            ? gewerkeFuerKuerzel(stammdaten, z.t.bauteilKuerzel).filter(g => expandedGewerk.has(`${z.t.id}::${g.key}`))
-            : [];
-          const ausgewaehlt = selectedIds.includes(z.t.id);
-          return (
-            <Fragment key={z.t.id}>
-              <div style={{ display: "grid", gridTemplateColumns: gridTemplate, alignItems: "center", padding: "6px 0", background: ausgewaehlt ? "var(--tc-blue-bg)" : "", borderBottom: offeneGewerke.length > 0 ? "none" : "1px solid var(--tc-border-light)" }}
-                onClick={e => zeileAnklicken(z.t.id, idx, e)}
-                onMouseDown={e => { if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault(); }}
-                onMouseEnter={e => { if (!ausgewaehlt) e.currentTarget.style.background = "#f5f9fc"; }}
-                onMouseLeave={e => { if (!ausgewaehlt) e.currentTarget.style.background = ""; }}>
-                {ALLE_SPALTEN.map((s, i) => (
-                  <div key={s} style={{ minWidth: 0, paddingLeft: i > 0 ? 8 : 0 }}>{renderZelle(s, z)}</div>
-                ))}
-              </div>
-              {offeneGewerke.map(g => (
-                <GewerkObjektListe key={`${z.t.id}::${g.key}`} t={z.t} gewerk={g}
-                  rate={g.raten.find(r => r.kuerzel === z.t.bauteilKuerzel)!} api={api} stammdaten={stammdaten}
-                  readOnly={readOnly} taskAendern={taskAendern}
-                  mengenBearbeitungStart={mengenBearbeitungStart} mengenBearbeitungEnde={mengenBearbeitungEnde} mengenEnterCommit={mengenEnterCommit} />
-              ))}
-              {offeneGewerke.length > 0 && <div style={{ borderBottom: "1px solid var(--tc-border-light)" }} />}
-            </Fragment>
-          );
-        })}
+        )}
+        {flach ? zeilenGefiltert.map((z, idx) => renderZeile(z, idx)) : gruppen.map(g => (
+          <Fragment key={g.key}>
+            <KlappZeile titel={g.label} zusatz={g.key && g.key !== g.label ? g.key : undefined} offen={gruppeOffen(g.key)} onToggle={() => gruppeUmschalten(g)}
+              info={`${nTasks(g.zeilen.length)}${g.menge != null ? `, ${fmtZahl(g.menge)} ${g.einheit}` : ""}`}
+              style={{ position: "sticky", left: 0, width: "100cqw", marginBottom: 6 }} />
+            {gruppeOffen(g.key) && <div style={{ marginBottom: 12 }}>{g.zeilen.map(z => renderZeile(z, zeilenSichtbar.indexOf(z)))}</div>}
+          </Fragment>
+        ))}
+        {flach && zeilenGefiltert.length === 0 && <div style={{ padding: "10px 0", color: "var(--tc-text-3)" }}>Kein Task passt dazu.</div>}
         </div>
+      </div>
+      <div style={{ padding: "0 14px 14px", flexShrink: 0 }}>
+        <KlappZeile titel="Vergleich geplant und berechnet" offen={!!offen["vergleich"]} onToggle={() => toggle("vergleich")}
+          info={anzahlZeitplanAbweichend > 0 ? `${nTasks(anzahlZeitplanAbweichend)} ${anzahlZeitplanAbweichend === 1 ? "weicht" : "weichen"} vom Gantt ab` : "Diagramm"} />
+        {offen["vergleich"] && (
+          <div style={{ paddingTop: 10 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
+            {optimiert.size > 0 && (
+              <span title="Die Termine stammen aus Tab Taskmanager → «Optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
+                style={{ fontSize: 11, color: "#2e8b57", whiteSpace: "nowrap", cursor: "help" }}>⚡ Termine aus Auslastung optimieren</span>
+            )}
+            {anzahlZeitplanAbweichend > 0 && (
+              <span title={`Die Termine im Gantt entsprechen bei ${anzahlZeitplanAbweichend} Task(s) nicht der berechneten Dauer. Sie bleiben, bis du in Tab Taskmanager → «Optimieren» → «Nur Dauern übernehmen» klickst.`}
+                style={{ fontSize: 11, color: "#d9622b", whiteSpace: "nowrap", cursor: "help" }}>
+                {anzahlZeitplanAbweichend} Task{anzahlZeitplanAbweichend === 1 ? " weicht" : "s weichen"} vom Gantt ab
+              </span>
+            )}
+            </div>
+        <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+          <StatTile label="Total Abweichung" title={"Summe der Differenzen Berechnet − Geplant (in Tagen) über alle Tasks mit Leistungsposition.\nPositiv: laut Mengen und Leistungswerten braucht es insgesamt mehr Zeit als im Gantt geplant, negativ: weniger."} wert={`${fmtZahlMitVorzeichen(gesamtAbweichungTage)} d`} status={gesamtAbweichungTage !== 0 ? "warning" : "good"} sub="Berechnet − Geplant, alle Tasks" />
+          <StatTile label="Tasks mit Leistungsposition" title={"Tasks mit zugeordnetem Leistungsposition / alle Tasks der Tabelle.\nNur Tasks mit Leistungsposition bekommen Mengen, eine berechnete Dauer und fliessen in Personal, Kosten und Kranauslastung ein."} wert={`${tasksMitKuerzel}/${zeilen.length}`} />
+          <StatTile label="Tasks mit Abweichung" title={"Anzahl Tasks, deren berechnete Dauer mehr als 150 % oder weniger als 67 % der geplanten Dauer beträgt (Spalte Differenz).\nTipp: Legende \"Fehler / fehlende Attribute\" anklicken, um diese Tasks zuoberst zu sortieren."} sub="Berechnet > 150 % oder < 67 % von Geplant" wert={String(anzahlAbweichung)} status={anzahlAbweichung > 0 ? "warning" : "good"} />
+          <StatTile label="Ø Abweichung" title={"Durchschnittliche prozentuale Abweichung |Berechnet − Geplant| ÷ Geplant über alle Tasks mit Leistungsposition und geplanter Dauer (ohne Vorzeichen — zu lange und zu kurze Tasks heben sich nicht auf)."} wert={`${fmtZahl(durchschnAbweichungProzent)}%`} />
+        </div>
+            {kuerzelKategorien.length > 0 && (
+            <CategoryBarChart einheit="Tage" kategorien={kuerzelKategorien}
+              serien={[
+                { key: "geplant", label: "Geplant", color: FARBEN.kategorial[0], werte: kuerzelKategorien.map(k => summeProKuerzel.get(k)!.geplant) },
+                { key: "berechnet", label: "Berechnet", color: FARBEN.kategorial[1], werte: kuerzelKategorien.map(k => summeProKuerzel.get(k)!.berechnet) },
+              ]} formatWert={fmtZahl} />
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -19,7 +19,7 @@ interface Props { sim: SimProjekt; updateSim: (s: SimProjekt) => void; readOnly?
 const feld: React.CSSProperties = { fontSize: 11, padding: "3px 5px", border: "1px solid #d4dce4", fontFamily: "inherit" };
 
 /** Grösste Summe des Personals aller Unternehmer an einem Tag (geprüft an jedem Beginn eines Zeitraums). */
-function maxSumme(kran: Kran): { summe: number; tag: string | null } {
+export function maxSumme(kran: Kran): { summe: number; tag: string | null } {
   const tage = new Set<string>([kran.verfuegbarVon ?? "0000-01-01"]);
   for (const p of kran.personal ?? []) if (p.von) tage.add(p.von);
   let best = { summe: 0, tag: null as string | null };
@@ -236,7 +236,6 @@ export default function KranPersonalEditor({ sim, updateSim, readOnly, bekannteU
       {!readOnly && (
         <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "5px 10px" }} onClick={() => speichern([...kraene, neuerKran(kraene)])}>+ Kran hinzufügen</button>
       )}
-      <UnternehmerPersonalEditor sim={sim} updateSim={updateSim} readOnly={readOnly} bekannteUnternehmer={bekannteUnternehmer} alleUnternehmer={alleUnternehmer} />
     </div>
   );
 }
@@ -316,7 +315,7 @@ const isoTagDanach = (iso: string) => {
 /** Personal je Unternehmer über alle Kräne (SimProjekt.unternehmerPersonal): je Zeile Unternehmer, «höchstens n Personen» (harte
  *  Grenze für alle seine Leute — Pools, Kolonnen ohne Kran, Überzug) oder «wie Leistungsposition» (z.B. Akkordant: jede Arbeit mit
  *  den Min. Personen ihrer Leistungsposition aus Tab Ressourcen, eigene Kolonne, auch parallel — nur die Kranzeit gilt), von/bis. «↓ von Kränen übernehmen» füllt die Zeilen aus dem Personal unter den Kränen (personalJeUnternehmerAusKraenen). */
-function UnternehmerPersonalEditor({ sim, updateSim, readOnly, bekannteUnternehmer, alleUnternehmer }: {
+export function UnternehmerPersonalEditor({ sim, updateSim, readOnly, bekannteUnternehmer, alleUnternehmer }: {
   sim: SimProjekt; updateSim: (s: SimProjekt) => void; readOnly?: boolean; bekannteUnternehmer: string[]; alleUnternehmer: string[];
 }) {
   const liste = sim.unternehmerPersonal ?? [];
@@ -341,9 +340,8 @@ function UnternehmerPersonalEditor({ sim, updateSim, readOnly, bekannteUnternehm
     .map(r => ({ label: `${g.label} · ${r.kuerzel.trim()}`, personen: r.anzahlPersonen })));
   const spalten = "180px 150px 90px 130px 130px 20px";
   return (
-    <div style={{ marginTop: 14, borderTop: "1px solid var(--tc-border-light)", paddingTop: 10 }}>
+    <div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--tc-text)" }}>Personal je Unternehmer (über alle Kräne)</span>
         <span style={{ fontSize: 10, color: "var(--tc-text-3)" }}
           title={"«höchstens»: so viele Leute des Unternehmers arbeiten gleichzeitig höchstens — über alle Kräne und Arbeiten zusammen (auch nicht kranpflichtige wie Beton, ohne Überzug). Mehrere Zeilen mit von/bis = Personal im Zeitverlauf, z.B. 7, ab drei Wochen später 10.\n«wie Leistungsposition»: z.B. Akkordant — jede Arbeit bekommt die Min. Personen ihrer Leistungsposition (Tab Ressourcen, Kategorien oben) als eigene Kolonne, auch mehrere gleichzeitig; sein Personal unter dem Kran wird nicht verwendet. Die Kranzeit gilt weiterhin (Kranzeit % in den Kategorien oben).\nOhne Zeile gilt wie bisher das Personal unter den Kränen. «↓ von Kränen übernehmen» füllt die Zeilen aus dem Personal unter den Kränen. Wirkt beim nächsten Optimieren (bzw. sofort mit «Automatisch nachführen»)."}>
           ⓘ Grenze bzw. wie Leistungsposition, je Zeitraum</span>

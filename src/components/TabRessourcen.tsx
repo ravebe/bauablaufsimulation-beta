@@ -1,12 +1,16 @@
 // TabRessourcen.tsx — Stammdaten-Editor (Leistungswerte/Personal/CHF je Bauteil-Kürzel), Basis
 // für die Menge→Tage-Kalkulation (Tab Kalkulation) und die Kosten-Auswertung (Tab Kosten).
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import type { SimProjekt } from "../types";
 import { istGruppe, nsKey } from "../types";
 import type { Gewerk, GewerkeKatalog, Rate, Stammdaten, AusschlussFilter } from "./stammdatenHelpers";
 import { LEERE_STAMMDATEN, effektiveArbeitszeit, mitArbeitszeit, GEWERKE_KATALOGE, mengenRelevanteSignatur, alleKuerzel, stammdatenAlsJson, parseStammdatenJson, stammdatenAlsCsv, parseStammdatenCsv, ausschlussFilterListe, aktiveFilterIds, einheitUmrechnungsfaktor, istRateKranpflichtig, ebkpSetzen } from "./stammdatenHelpers";
-import { StatTile, CockpitAbschnitt, useEingeklappt } from "./cockpitCharts";
-import KranPersonalEditor from "./KranPersonalEditor";
+import { StatTile, useEingeklappt } from "./cockpitCharts";
+import { HinweisKnopf, HinweisText } from "./Hinweis";
+import { WasFehltKarte, KlappZeile } from "./WasFehltKarte";
+import { ressourcenLuecken } from "./wasFehlt";
+import type { RessourcenLuecke } from "./wasFehlt";
+import KranPersonalEditor, { UnternehmerPersonalEditor, maxSumme } from "./KranPersonalEditor";
 import EntwurfInput from "./EntwurfInput";
 import { fmtZahl } from "./zahlFormat";
 import type { Arbeitszeit } from "./zeitHelpers";
@@ -83,14 +87,29 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
   const oeffnungPickerRef = useRef<HTMLDivElement>(null);
   const einheitFocusRef = useRef<Record<number, string>>({});
   const lsRatenColwKey = nsKey(LS_RATEN_COLW, projectId);
-  const { eingeklappt, toggle: toggleEingeklappt } = useEingeklappt(projectId, "ressourcen");
+  // alles ausser der Karte «Angaben fehlen» ist zu, bis es aufgeklappt wird (true = offen)
+  const { eingeklappt: offen, toggle } = useEingeklappt(projectId, "ressourcen-offen");
+  const [kranHinweis, setKranHinweis] = useState(false);
+  const positionenRef = useRef<HTMLDivElement>(null);
   // Sprung aus Tab AVOR («Zur Kranplanung»): Kräne & Personal aufklappen und hinscrollen (nach dem Umschalten des Tabs)
   const kranplanungRef = useRef<HTMLDivElement>(null);
+  function zuKraenen() {
+    if (!offen["kraene"]) toggle("kraene");
+    setTimeout(() => kranplanungRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  }
+  // «Eintragen»: Leistungspositionen aufklappen, Zeile in die Mitte holen und das passende Feld gleich zum Tippen bereit machen
+  function zurPosition(gewerk: number, rate: number, feld: "lw" | "kuerzel") {
+    if (!offen["positionen"]) toggle("positionen");
+    setTimeout(() => {
+      const zeile = positionenRef.current?.querySelector<HTMLElement>(`[data-rate="${gewerk}-${rate}"]`);
+      const eingabe = zeile?.querySelector<HTMLInputElement>(feld === "lw" ? 'input[type="number"]' : "input");
+      eingabe?.scrollIntoView({ block: "center", inline: "nearest" });
+      eingabe?.focus({ preventScroll: true });
+    }, 80);
+  }
   useEffect(() => {
     if (!kranplanungSignal) return;
-    if (eingeklappt["kraene"]) toggleEingeklappt("kraene");
-    const id = setTimeout(() => kranplanungRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
-    return () => clearTimeout(id);
+    zuKraenen();
   }, [kranplanungSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ratenColW, setRatenColW] = useState<Record<RatenSpalte, number>>(() => {
     try {
@@ -139,7 +158,9 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
     return () => document.removeEventListener("mousedown", onDocMouseDown);
   }, [oeffnungPickerOffenFuer]);
 
-  // (Export/Import/Kategorie hinzufügen im ⋮ auf Höhe "Umsatz CHF", siehe ressourcenMenu)
+  // (Export/Import/Kategorie hinzufügen im ⋮ neben «Alle Angaben», siehe ressourcenMenu)
+
+  const luecken = useMemo(() => sim ? ressourcenLuecken(sim) : [], [sim]);
 
   if (!sim) return <div style={{ padding: 14, fontSize: 12, color: "var(--tc-text-3)" }}>Kein aktives Projekt ausgewählt</div>;
 
@@ -441,7 +462,35 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
     } finally { setMengenLaeuft(false); }
   }
 
-  // ⋮-Menü (Export, Import, Kategorie hinzufügen) — einmal je Tab, rechts auf Höhe "Lohnansatz [CHF/h]"
+  function positionAnlegen(gewerkIdx: number, kuerzel: string) {
+    const neu = stammdaten.gewerke[gewerkIdx].raten.length;
+    speichern({ ...stammdaten, gewerke: stammdaten.gewerke.map((g, i) => i !== gewerkIdx ? g : { ...g, raten: [...g.raten, { ...NEUE_RATE, kuerzel }] }) });
+    zurPosition(gewerkIdx, neu, "lw");
+  }
+  function lueckenAktion(l: RessourcenLuecke) {
+    if (l.art === "position") return !readOnly && (
+      // ein Kürzel kann in jede Kategorie gehören, darum wählt der Mensch
+      <select aria-label={`${l.kuerzel} anlegen in`} value="" onChange={e => positionAnlegen(Number(e.target.value), l.kuerzel!)}
+        style={{ fontSize: 11, padding: "5px 6px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff" }}>
+        <option value="" disabled>Anlegen in …</option>
+        {stammdaten.gewerke.map((g, i) => <option key={g.key} value={i}>{g.label}</option>)}
+      </select>
+    );
+    const kran = l.art === "kran" || l.art === "kranPersonal";
+    return (
+      <button className="tc-btn-primary" onClick={() => {
+        if (l.art === "formel") setFormelOffenFuer(prev => new Set(prev).add(`${l.gewerk}-${l.rate}`));
+        if (kran) zuKraenen(); else zurPosition(l.gewerk!, l.rate!, l.art === "leistungswert" ? "lw" : "kuerzel");
+      }}>{readOnly || l.art === "kran" || l.art === "doppelt" || l.art === "formel" ? "Ansehen" : "Eintragen"}</button>
+    );
+  }
+  const positionenOffen = !!offen["positionen"] || stammdaten.gewerke.length === 0;
+  const kraene = sim.kraene ?? [];
+  const personenJeKran = kraene.reduce((s, k) => s + maxSumme(k).summe, 0);
+  const anzahlUnternehmer = new Set((sim.unternehmerPersonal ?? []).map(z => z.unternehmer.trim()).filter(Boolean)).size;
+  const zahl = (n: number, ein: string, mehr: string) => `${n} ${n === 1 ? ein : mehr}`;
+
+  // ⋮-Menü (Export, Import, Kategorie hinzufügen) — einmal je Tab, rechts neben «Alle Angaben»
   const ressourcenMenu = (
     <PunkteMenu title="Mengen berechnen, Optionen, Export, Import, Kategorie hinzufügen" abschnitte={[
       ...(!readOnly && api ? [{ titel: "Aktionen", eintraege: [
@@ -484,25 +533,27 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
       )}
 
       {stammdaten.gewerke.length > 0 && (
+        <WasFehltKarte titel={luecken.length === 1 ? "1 Angabe fehlt" : `${luecken.length} Angaben fehlen`} allesDa="Alle Angaben sind da"
+          punkte={luecken.map(l => ({ id: l.id, titel: l.titel, text: l.text, aktion: lueckenAktion(l) }))} />
+      )}
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
+        {stammdaten.gewerke.length > 0 && <div style={{ fontSize: 13, fontWeight: 700 }}>Alle Angaben</div>}
+        {(!readOnly || stammdaten.gewerke.length > 0) && <div style={{ marginLeft: "auto" }}>{ressourcenMenu}</div>}
+      </div>
+
+      {mengenMeldung && <div style={{ fontSize: 10, marginBottom: 10, ...(mengenFrisch ? { fontWeight: 700, color: mengenMeldung.stufe === "ok" ? "var(--tc-green-dark)" : mengenMeldung.stufe === "teil" ? "#e08a00" : "var(--tc-red)" } : { color: "var(--tc-text-3)" }) }}>{mengenMeldung.text}</div>}
+      {ladeErgebnis && <div style={{ fontSize: 10, color: "var(--tc-text-3)", marginBottom: 10 }}>{ladeErgebnis}</div>}
+
+      {stammdaten.gewerke.length > 0 && <KlappZeile titel="Leistungspositionen" info={`${alleRaten.length} in ${zahl(stammdaten.gewerke.length, "Kategorie", "Kategorien")}`} offen={positionenOffen} onToggle={() => toggle("positionen")} style={{ marginBottom: 8 }} />}
+      {positionenOffen && (
+      <div ref={positionenRef} style={{ marginBottom: 18 }}>
+      {stammdaten.gewerke.length > 0 && (
         <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
           <StatTile label="Elemente ohne Leistungswert" title={"Leistungspositionen in den Stammdaten, bei denen kein Leistungswert (LW h/Einh.) eingetragen ist — für sie gibt es keine berechnete Dauer, kein Personal und keine Lohnkosten. Welche es sind, steht unter den Kacheln."} wert={String(kuerzelOhneLw.length)} status={kuerzelOhneLw.length > 0 ? "warning" : "good"} />
           <StatTile label="Elemente ohne Stammdaten" title={"Leistungspositionen, die in Tasks (Tab Kalkulation) verwendet werden, aber in keiner Kategorie hier angelegt sind — diese Tasks lassen sich nicht berechnen. Welche es sind, steht unter den Kacheln."} wert={String(kuerzelOhneRate.length)} status={kuerzelOhneRate.length > 0 ? "warning" : "good"} />
           <StatTile label="Unbenutzte Elemente" title={"Leistungspositionen, die hier angelegt sind, aber in keinem Task der aktiven Simulation vorkommen — kein Fehler, nur ein Hinweis (z.B. Vorlage-Leistungspositionen)."} wert={String(kuerzelUnbenutzt.length)} />
         </div>
       )}
-
-      {stammdaten.gewerke.length > 0 ? (<>
-        {/* Lohnansatz und Arbeitszeit übereinander; die genaue Arbeitszeit (Uhrzeiten) erst über ⋮ neben der Arbeitszeit */}
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 16, marginBottom: 12 }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontWeight: 600, width: LABEL_BREITE_KOPF }} title="Lohnkosten je Personenstunde — Lohnkosten = Menge × Leistungswert × Lohnansatz (Tab Kosten)">Lohnansatz [CHF/h]:</span>
-              {numInput(stammdaten.umsatzChfProMannstunde ?? 80, v => speichern({ ...stammdaten, umsatzChfProMannstunde: v ?? 80 }), 60)}
-            </div>
-            <ArbeitszeitEingabe wert={effektiveArbeitszeit(stammdaten)} readOnly={!!readOnly} onChange={az => speichern(mitArbeitszeit(stammdaten, az))} />
-          </div>
-          <div style={{ marginLeft: "auto" }}>{ressourcenMenu}</div>
-        </div>
         {(kuerzelOhneLw.length > 0 || kuerzelOhneRate.length > 0 || ohneKranzeit.length > 0) && (
           <div style={{ marginBottom: 16, fontSize: 11 }}>
             {ohneKranzeit.length > 0 && (
@@ -518,14 +569,6 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
             )}
           </div>
         )}
-      </>) : (
-        // ohne Kategorie gibt es keine Kopfzeile mit ⋮ → hier oben rechts
-        !readOnly && <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>{ressourcenMenu}</div>
-      )}
-
-      {mengenMeldung && <div style={{ fontSize: 10, marginBottom: 10, ...(mengenFrisch ? { fontWeight: 700, color: mengenMeldung.stufe === "ok" ? "var(--tc-green-dark)" : mengenMeldung.stufe === "teil" ? "#e08a00" : "var(--tc-red)" } : { color: "var(--tc-text-3)" }) }}>{mengenMeldung.text}</div>}
-      {ladeErgebnis && <div style={{ fontSize: 10, color: "var(--tc-text-3)", marginBottom: 10 }}>{ladeErgebnis}</div>}
-
       <div style={{ overflowX: "auto" }}>
       {stammdaten.gewerke.map((gewerk, gi) => {
         // Mengen-Ist-Total der ganzen Kategorie (alle Kürzel zusammen) für die Titelzeile — rot,
@@ -620,7 +663,7 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
             }
             const preisWarnung = mengeSumme > 0 && preisFraglich(gewerk, r, begriffeVon(sim).preisFraglich);
             return (
-            <div key={ri} style={{ padding: "3px 0", borderBottom: "1px solid var(--tc-border-light)" }}>
+            <div key={ri} data-rate={`${gi}-${ri}`} style={{ padding: "3px 0", borderBottom: "1px solid var(--tc-border-light)" }}>
               <div style={{ display: "grid", gridTemplateColumns: ratenGridTemplate, alignItems: "center", columnGap: 6 }}>
                 <EntwurfInput disabled={readOnly} wert={r.kuerzel} onCommit={v => rateAendern(gi, ri, { kuerzel: v })}
                   title={kuerzelTitle}
@@ -828,19 +871,41 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
           </button>
         </div>
       )}
+      </div>
+      )}
 
       <datalist id={UNTERNEHMER_LISTE_ID}>{alleUnternehmer.map(u => <option key={u} value={u} />)}</datalist>
-      {stammdaten.gewerke.length > 0 && (
-        <div style={{ marginTop: 22 }}>
-          <div ref={kranplanungRef} />
-          <CockpitAbschnitt titel="Kräne & Personal" eingeklappt={!!eingeklappt["kraene"]} onToggle={() => toggleEingeklappt("kraene")}
-            hinweis={<>Je Kran die Verfügbarkeit und darunter das Personal je Unternehmer. Die Summe ist die Höchstzahl der Leute der eingetragenen Unternehmer, die pro Tag unter diesem Kran an kranpflichtigen Arbeiten arbeiten (beim Optimieren höchstens 1–2 mehr, wenn sonst Leute untätig wären). Nicht eingetragene Unternehmer brauchen nur Kranzeit (siehe «Ebenfalls am Kran»). Leute desselben Unternehmers sind Allrounder und besetzen jede seiner Leistungspositionen an Tasks dieses Krans (Kran-Zuweisung in Tab Kalkulation, bei nur einem Kran automatisch). Von/bis leer = ganze Verfügbarkeit des Krans.</>}
-            aktionen={onZuKranoptik && <button type="button" className="tc-btn-secondary" onClick={onZuKranoptik} title="Zu Tab AVOR → Kranoptik: Kranstunden und Personal je Kran im Zeitverlauf" style={{ fontSize: 11, padding: "2px 8px" }}>Zur Kranoptik →</button>}>
+      {stammdaten.gewerke.length > 0 && (<>
+        <div ref={kranplanungRef} />
+        <KlappZeile titel="Kräne & Personal" info={kraene.length ? `${zahl(kraene.length, "Kran", "Kräne")}, ${zahl(personenJeKran, "Person", "Personen")}` : "kein Kran"} offen={!!offen["kraene"]} onToggle={() => toggle("kraene")} style={{ marginBottom: 8 }} />
+        {offen["kraene"] && (
+          <div style={{ marginBottom: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
+              <HinweisKnopf offen={kranHinweis} onToggle={() => setKranHinweis(o => !o)} />
+              {onZuKranoptik && <button type="button" className="tc-btn-secondary" onClick={onZuKranoptik} title="Zu Tab AVOR → Kranoptik: Kranstunden und Personal je Kran im Zeitverlauf" style={{ fontSize: 11, padding: "2px 8px", marginLeft: "auto" }}>Zur Kranoptik →</button>}
+            </div>
+            {kranHinweis && <HinweisText style={{ marginTop: 0, marginBottom: 8 }}>Je Kran die Verfügbarkeit und darunter das Personal je Unternehmer. Die Summe ist die Höchstzahl der Leute der eingetragenen Unternehmer, die pro Tag unter diesem Kran an kranpflichtigen Arbeiten arbeiten (beim Optimieren höchstens 1–2 mehr, wenn sonst Leute untätig wären). Nicht eingetragene Unternehmer brauchen nur Kranzeit (siehe «Ebenfalls am Kran»). Leute desselben Unternehmers sind Allrounder und besetzen jede seiner Leistungspositionen an Tasks dieses Krans (Kran-Zuweisung in Tab Kalkulation, bei nur einem Kran automatisch). Von/bis leer = ganze Verfügbarkeit des Krans.</HinweisText>}
             <KranPersonalEditor sim={sim} updateSim={updateSim} readOnly={readOnly}
               bekannteUnternehmer={unternehmerDerRaten} alleUnternehmer={alleUnternehmer} onZuKranoptik={onZuKranoptik} />
-          </CockpitAbschnitt>
-        </div>
-      )}
+          </div>
+        )}
+        <KlappZeile titel="Personal je Unternehmer" info={anzahlUnternehmer ? zahl(anzahlUnternehmer, "Unternehmer", "Unternehmer") : "keine Grenze"} offen={!!offen["unternehmer"]} onToggle={() => toggle("unternehmer")} style={{ marginBottom: 8 }} />
+        {offen["unternehmer"] && (
+          <div style={{ marginBottom: 18 }}>
+            <UnternehmerPersonalEditor sim={sim} updateSim={updateSim} readOnly={readOnly} bekannteUnternehmer={unternehmerDerRaten} alleUnternehmer={alleUnternehmer} />
+          </div>
+        )}
+        <KlappZeile titel="Lohn und Arbeitszeit" info={`${fmtZahl(stammdaten.umsatzChfProMannstunde ?? 80)} CHF/h, ${fmtZahl(arbeitszeitStunden(effektiveArbeitszeit(stammdaten)))} h/Tag`} offen={!!offen["lohn"]} onToggle={() => toggle("lohn")} style={{ marginBottom: 8 }} />
+        {offen["lohn"] && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontWeight: 600, width: LABEL_BREITE_KOPF }} title="Lohnkosten je Personenstunde — Lohnkosten = Menge × Leistungswert × Lohnansatz (Tab Kosten)">Lohnansatz [CHF/h]:</span>
+              {numInput(stammdaten.umsatzChfProMannstunde ?? 80, v => speichern({ ...stammdaten, umsatzChfProMannstunde: v ?? 80 }), 60)}
+            </div>
+            <ArbeitszeitEingabe wert={effektiveArbeitszeit(stammdaten)} readOnly={!!readOnly} onChange={az => speichern(mitArbeitszeit(stammdaten, az))} />
+          </div>
+        )}
+      </>)}
     </div>
   );
 }
