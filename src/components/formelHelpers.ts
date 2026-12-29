@@ -155,7 +155,7 @@ export function parseFormel(formula: string): Node {
   return ast;
 }
 
-const FUNKTIONEN = new Set(["ROUND", "ABS", "MIN", "MAX", "IF"]);
+const FUNKTIONEN = new Set(["ROUND", "ABS", "MIN", "MAX", "IF", "SUM"]);
 
 function rufeFunktion(name: string, args: number[]): number {
   switch (name.toUpperCase()) {
@@ -163,6 +163,7 @@ function rufeFunktion(name: string, args: number[]): number {
     case "ABS": return Math.abs(args[0]);
     case "MIN": return Math.min(...args);
     case "MAX": return Math.max(...args);
+    case "SUM": return args.reduce((a, b) => a + b, 0);
     case "IF": return args[0] ? args[1] : args[2];
     default: throw new FormelFehler(`Unbekannte Funktion „${name}" — erlaubt: ${[...FUNKTIONEN].join(", ")}`);
   }
@@ -232,7 +233,13 @@ export function auswerten(ast: Node, werte: Record<string, string>): Auswertungs
           default: throw new FormelFehler(`Unbekannter Operator „${n.op}"`);
         }
       }
-      case "call": return rufeFunktion(n.name, n.args.map(ev));
+      // SUM wie in Excel: fehlt einem Bauteil ein Teil der Attribute (z.B. eine Wand ohne Öffnung), zählt er als 0. Fehlen alle, fehlt der Wert
+      case "call": {
+        if (n.name.toUpperCase() !== "SUM" || !n.args.length) return rufeFunktion(n.name, n.args.map(ev));
+        const teile = n.args.map(a => auswerten(a, werte));
+        if (teile.every(x => x.wert === null)) { teile.forEach(x => x.fehlendeAttribute.forEach(f => fehlend.add(f))); return NaN; }
+        return teile.reduce((s, x) => s + (x.wert ?? 0), 0);
+      }
     }
   }
   const wert = ev(ast);

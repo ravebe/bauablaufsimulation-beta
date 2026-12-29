@@ -192,13 +192,13 @@ export function attrItemsAusWerten(werteListe: Iterable<ObjWerte>): AttrItem[] {
   return [...attrs.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-/** Liste bekannter Attribut-Schlüssel aus einer BLINDEN Objekt-Stichprobe des Modells — Fallback für
- *  den Attribut-Picker (Tab Ressourcen), wenn weder eine Viewer-Selektion noch bereits zugeordnete
- *  Bauteile vorhanden sind. Blind, weil die ersten N Runtime-IDs oft Hierarchie-Knoten (Site/Building/
- *  Storey) ohne die gesuchten Mengen-Attribute sind — deshalb nur letzter Ausweg. */
+/** Liste bekannter Attribut-Schlüssel aus einer Stichprobe, die gleichmässig über das ganze Modell verteilt ist — für den Attribut-Picker,
+ *  wenn weder eine Viewer-Selektion noch bereits zugeordnete Bauteile vorhanden sind. Die ersten Runtime-IDs allein genügen nicht: sie sind
+ *  oft Hierarchie-Knoten (Site/Building/Storey) oder alle von derselben Bauteilart. */
 export async function ladeAttributListe(api: ApiInstance, modelId: string): Promise<AttrItem[]> {
   const allIds = await getModellObjekte(api, modelId);
-  const probeIds = allIds.slice(0, Math.min(30, allIds.length));
+  const schritt = Math.max(1, allIds.length / 150);
+  const probeIds = Array.from({ length: Math.min(150, allIds.length) }, (_, i) => allIds[Math.floor(i * schritt)]);
   if (probeIds.length === 0) return [];
   const guids = probeIds.map(rId => `${modelId}:::${rId}`);
   const werte = await ladeObjektAttribute(api, guids);
@@ -270,7 +270,7 @@ export async function getEchteBauteile(api: ApiInstance, simId: string, mid: str
   const key = `${simId}_${mid}`;
   if (echteBauteileCache[key]) return echteBauteileCache[key];
   const allIds = await getModellObjekte(api, mid);
-  if (allIds.length === 0) { echteBauteileCache[key] = []; return []; }
+  if (allIds.length === 0) return []; // nicht merken: das Modell lädt vielleicht noch
   const echte = await nurEchteBauteile(api, mid, allIds, allIds, verknuepft);
   echteBauteileCache[key] = echte;
   return echte;

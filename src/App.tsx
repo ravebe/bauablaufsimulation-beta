@@ -465,6 +465,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
               geladeneModelle={geladeneModelle}
               person={person}
               sichtbar={aktTab === "projekte"}
+              onZuTaskmanager={() => setAktTab("bauteile")}
               onKalender={setKalenderSimId}
               onIfcExport={setIfcExportSimId}
               onVerlauf={setVerlaufSimId}

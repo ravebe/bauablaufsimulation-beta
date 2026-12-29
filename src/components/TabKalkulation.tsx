@@ -413,7 +413,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     let zugeordnet = 0, uneindeutigN = 0, keinTreffer = 0;
     const zuordnungen = new Map<string, string>();
     for (const t of kandidaten) {
-      const { kuerzel, uneindeutig } = await kuerzelVorschlag(api, t.objektGuids);
+      const { kuerzel, uneindeutig } = await kuerzelVorschlag(api, t.objektGuids, sim!);
       if (kuerzel) { zuordnungen.set(t.id, kuerzel); zugeordnet++; }
       else if (uneindeutig.length > 0) uneindeutigN++;
       else keinTreffer++;

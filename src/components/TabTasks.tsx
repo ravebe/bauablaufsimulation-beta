@@ -24,6 +24,7 @@ interface ObjWerte { [key: string]: string; } // "PSet||PropName" → value
 interface Props {
   api: ApiInstance | null;
   projectId?: string | null;
+  /** statt «Noch keine Tasks» */ leerHinweis?: React.ReactNode;
   aktiveSim: SimProjekt;
   aktivTask: Task | null;
   aktivTaskId: string | null;
@@ -54,7 +55,7 @@ function ladeDisplayConfig(simId: string, projectId: string | null): { zeile1: s
   return { zeile1: "Layer||Layer", zeile2: "Reference Object||Common Type" };
 }
 
-export default function TabTasks({ api, projectId = null, aktiveSim, aktivTask, aktivTaskId, selectedIds = [], totalObjekte, offenAnzahl, updateSim, onTaskClick, selGuids, taskSort = "gantt", readOnly = false, detailOnly = false, suchQuery = "", unterListe, detailErsatz }: Props) {
+export default function TabTasks({ api, leerHinweis, projectId = null, aktiveSim, aktivTask, aktivTaskId, selectedIds = [], totalObjekte, offenAnzahl, updateSim, onTaskClick, selGuids, taskSort = "gantt", readOnly = false, detailOnly = false, suchQuery = "", unterListe, detailErsatz }: Props) {
   const [guidWerte, setGuidWerte] = useState<Map<string, ObjWerte>>(new Map());
   const [verfuegbareAttrs, setVerfuegbareAttrs] = useState<string[]>([]);
   const [displayConfig, setDisplayConfig] = useState(() => ladeDisplayConfig(aktiveSim.id, projectId));
@@ -489,7 +490,7 @@ export default function TabTasks({ api, projectId = null, aktiveSim, aktivTask, 
           onScroll={() => setPredPickerTaskId(null)}>
         {aktiveSim.tasks.length === 0 ? (
           <div style={{ padding: 10, fontSize: 11, color: "#8a9baa", textAlign: "center" }}>
-            Noch keine Tasks — „+" oder Gantt importieren
+            {leerHinweis ?? "Noch keine Tasks — „+\" oder Gantt importieren"}
           </div>
         ) : (
           (() => {

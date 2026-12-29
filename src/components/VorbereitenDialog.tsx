@@ -6,7 +6,7 @@ import type { SimProjekt, Begriffe } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import { LEERE_STAMMDATEN, alleKuerzel } from "./stammdatenHelpers";
 import { nameTeile, gruppenQuellen, quellenVorschlag, gruppiere, istSammelgruppe, etappeUnbekannt, unbekannteWerte, simGruppieren, werteSortieren } from "./gruppieren";
-import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, fundamentRegel, bodenplatteRegel, deckeRegel, deckeUeberWaenden, kranaussparungRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, plattenKuerzel } from "./vorbereiten";
+import { vorbereiten, mengenBefunde, kranBefund, leereTasks, fehlendeKuerzel, fragwuerdigePreise, geschossRegel, fundamentRegel, bodenplatteRegel, wandNachBodenplatteRegel, deckeRegel, deckeUeberWaenden, kranaussparungRegel, ueberholteTasks, tasksOhneAufwand, ersatzVorschlag, plattenKuerzel } from "./vorbereiten";
 import type { Grundriss } from "./sammelAufteilen";
 import { aufteilbareGruppen, etappeNachLage, ladeBoxen } from "./sammelAufteilen";
 import { bauablaufReihenfolge, gruppenJeTask } from "./gruppenReihenfolge";
@@ -109,6 +109,7 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, wirkung, setBegriffe, b
   const [kranRegel, setKranRegel] = useState(true);
   const kranRegelNoetig = useMemo(() => !!kranaussparungRegel(sim, sim.tasks), [sim]);
   const [bodenRegel, setBodenRegel] = useState(true);
+  const [wandRegel, setWandRegel] = useState(true);
   const [deckeWahl, setDeckeWahl] = useState<boolean | null>(null); // null = Vorgabe: ein, ausser im Modell liegt die Decke unter den Wänden
   const [altVorgaenger, setAltVorgaenger] = useState(true);
   const [einzeln, setEinzeln] = useState(false); // kurze Liste oder alle Einstellungen
@@ -128,6 +129,7 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, wirkung, setBegriffe, b
   const [boxFehler, setBoxFehler] = useState("");
   const gegliedertSim = useMemo(() => wahl.length ? simGruppieren(sim, gruppen, []) : sim, [sim, wahl, gruppen]);
   const bodenplatteNoetig = useMemo(() => !!bodenplatteRegel(gegliedertSim, gegliedertSim.tasks, ebenenDanach), [gegliedertSim, ebenenDanach]);
+  const wandNoetig = useMemo(() => !!wandNachBodenplatteRegel(gegliedertSim, gegliedertSim.tasks, ebenenDanach), [gegliedertSim, ebenenDanach]);
   const decke = useMemo(() => deckeRegel(gegliedertSim, gegliedertSim.tasks, ebenenDanach), [gegliedertSim, ebenenDanach]);
   const lageNoetig = aufteilbar.length > 0 || !!decke;
   useEffect(() => {
@@ -153,7 +155,7 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, wirkung, setBegriffe, b
   const aufteilen = useMemo(() => boxen && aufteilenListe ? { gruppen: aufteilenListe.split("|"), boxen } : undefined, [boxen, aufteilenListe]);
   const optionen = useMemo(() => ({ aufteilen, gruppen: wahl, sammel: sammel.filter(s => !sammelAus.includes(s)), festeDauer, mengen: befunde.map(b => b.id).filter(id => !mengenAus.includes(id)), kraene, unbenutzteKraene: kraene && unbenutzte,
     loeschen: leer.map(t => t.id).filter(id => !leerBehalten.includes(id)), kuerzelErsatz: ersatz, baubeginn: sim.baubeginn ? undefined : baubeginn || undefined,
-    geschossRegel: regel && regelNoetig, fundamentRegel: fundRegel && fundamentNoetig, bodenplatteRegel: bodenRegel && bodenplatteNoetig, deckeRegel: deckeAn && !!decke, kranaussparungRegel: kranRegel && kranRegelNoetig, altVorgaenger }), [bodenRegel, bodenplatteNoetig, deckeAn, decke, aufteilen, wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, fundRegel, fundamentNoetig, kranRegel, kranRegelNoetig, altVorgaenger]);
+    geschossRegel: regel && regelNoetig, fundamentRegel: fundRegel && fundamentNoetig, bodenplatteRegel: bodenRegel && bodenplatteNoetig, wandRegel: wandRegel && wandNoetig, deckeRegel: deckeAn && !!decke, kranaussparungRegel: kranRegel && kranRegelNoetig, altVorgaenger }), [bodenRegel, bodenplatteNoetig, wandRegel, wandNoetig, deckeAn, decke, aufteilen, wahl, sammel, sammelAus, festeDauer, befunde, mengenAus, kraene, unbenutzte, leer, leerBehalten, ersatz, sim.baubeginn, baubeginn, regel, regelNoetig, fundRegel, fundamentNoetig, kranRegel, kranRegelNoetig, altVorgaenger]);
   const ergebnis = useMemo(() => vorbereiten(sim, optionen), [sim, optionen]);
   const heute = useMemo(() => standHeute(sim), [sim]);
   const [gerechnet, setGerechnet] = useState<{ sim: SimProjekt; w: Wirkung | null } | null>(null);
@@ -179,6 +181,7 @@ function Inhalt({ api, sim, onSchliessen, onUebernehmen, wirkung, setBegriffe, b
   );
   const regelHaken = <>
     {bodenplatteNoetig && <Haken an={bodenRegel} setAn={setBodenRegel}>Bodenplatte erst nach den Fundamenten</Haken>}
+    {wandNoetig && <Haken an={wandRegel} setAn={setWandRegel}>Wände und Stützen erst nach der Bodenplatte ihres Geschosses</Haken>}
     {decke && <Haken an={deckeAn} setAn={setDeckeWahl}>Decke erst nach den Wänden und Stützen ihres Geschosses
       {deckeOben === false && <div style={{ fontSize: 11, color: "#8a5a00" }}>Nicht angehakt: Im Modell liegt die Decke unter den Wänden ihres Geschosses.</div>}
       {deckeOben === undefined && (boxen || boxFehler) && <div style={{ fontSize: 11, color: "#8a5a00" }}>Nicht am Modell geprüft, die Lage dieser Bauteile ist nicht bekannt.</div>}</Haken>}

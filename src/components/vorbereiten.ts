@@ -243,7 +243,7 @@ const schonGeregelt = (sim: SimProjekt, vor: string[], nach: string[], ebene: nu
   const regeln = (sim.ablaufRegeln ?? []).filter(r => r.aktiv && (r.bezug === "ueberall" || (r.bezug === "gleich" && (r.ebene ?? 1) <= ebene)));
   return vor.every(v => nach.every(n => regeln.some(r => werte(r.vor).includes(v) && werte(r.nach).includes(n))));
 };
-const gleicheGruppe = (name: string, vor: string[], nach: string[], ebene: number): AblaufRegel => ({ id: `regel-${crypto.randomUUID()}`, name, aktiv: true,
+export const gleicheGruppe = (name: string, vor: string[], nach: string[], ebene: number): AblaufRegel => ({ id: `regel-${crypto.randomUUID()}`, name, aktiv: true,
   vor: [{ feld: "kuerzel", werte: vor }], nach: [{ feld: "kuerzel", werte: nach }], bezug: "gleich", ebene, wartetage: 0 });
 
 /** Regel «Bodenplatte nach den Fundamenten» derselben Gruppe auf Ebene 1 (z.B. Etappe) — null ohne beides oder wenn schon geregelt */
@@ -252,6 +252,19 @@ export function bodenplatteRegel(sim: SimProjekt, tasks: Task[], ebene: number):
   const platten = kuerzelMit(tasks, stammdaten, b.bodenplatten), fund = kuerzelMit(tasks, stammdaten, b.fundamente).filter(k => !platten.includes(k));
   if (ebene < 1 || !platten.length || !fund.length || schonGeregelt(sim, fund, platten, 1)) return null;
   return gleicheGruppe("Bodenplatte nach Fundamenten", fund, platten, 1);
+}
+
+/** Regel «Wände und Stützen nach der Bodenplatte» derselben Gruppe — für Modelle, in denen die Bodenplatte im selben Geschoss steht wie die
+ *  Wände darauf (z.B. beide im UG) statt in einem eigenen darunter. null, wenn das nirgends vorkommt oder schon geregelt ist */
+export function wandNachBodenplatteRegel(sim: SimProjekt, tasks: Task[], ebene: number): AblaufRegel | null {
+  const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, b = begriffeVon(sim);
+  const boden = kuerzelMit(tasks, stammdaten, b.bodenplatten), weg = new Set([...plattenKuerzel(tasks, stammdaten, b), ...kuerzelMit(tasks, stammdaten, b.fundamente), ...kuerzelMit(tasks, stammdaten, b.nichtTragend)]);
+  const waende = kuerzelMit(tasks, stammdaten, b.waende).filter(k => !weg.has(k));
+  if (ebene < 1 || !boden.length || !waende.length || schonGeregelt(sim, boden, waende, ebene)) return null;
+  const lage = gruppenJeTask(tasks), je = (kuerzel: string[]) => new Set(echteTasks(tasks).filter(t => kuerzel.includes(t.bauteilKuerzel ?? "") && lage.get(t.id)?.get(ebene))
+    .map(t => JSON.stringify([...lage.get(t.id)!].filter(([e]) => e <= ebene).sort((x, y) => x[0] - y[0]))));
+  const mitWand = je(waende);
+  return [...je(boden)].some(g => mitWand.has(g)) ? gleicheGruppe("Wände und Stützen nach Bodenplatte", boden, waende, ebene) : null;
 }
 
 /** Regel «Decke nach Wänden und Stützen» desselben Geschosses (tiefste Ebene) — null ohne beides oder wenn schon geregelt. Setzt wie
@@ -317,6 +330,7 @@ export interface VorbereitenOptionen {
   geschossRegel: boolean;
   fundamentRegel?: boolean;
   bodenplatteRegel?: boolean;
+  wandRegel?: boolean;
   deckeRegel?: boolean;
   kranaussparungRegel?: boolean;
   /** automatische Vorgänger (Auto-Vorgänger, Optimieren) verwerfen und Vorgänger von Hand entfernen, die einer Regel widersprechen */
@@ -358,6 +372,7 @@ export function vorbereiten(sim: SimProjekt, o: VorbereitenOptionen): Vorbereite
     if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []).map(x => ohneFundamente(x, r.vor[0].werte, ebenen, plattenKuerzel(neu.tasks, stammdaten, begriffe))), r] };
   }
   if (o.bodenplatteRegel) { const r = bodenplatteRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
+  if (o.wandRegel) { const r = wandNachBodenplatteRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.deckeRegel) { const r = deckeRegel(neu, neu.tasks, ebenen); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.kranaussparungRegel) { const r = kranaussparungRegel(neu, neu.tasks); if (r) neu = { ...neu, ablaufRegeln: [...(neu.ablaufRegeln ?? []), r] }; }
   if (o.altVorgaenger) neu = { ...neu, tasks: neu.tasks.map(ohneAutomatische) };
