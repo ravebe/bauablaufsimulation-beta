@@ -22,6 +22,7 @@ import { enthaeltBauablauf } from "./ifcImport";
 import { ladeTcDateiEnde, tcExplorer } from "../hooks/tcDateien";
 import { mitTimeout } from "../hooks/mitTimeout";
 import { auswahlAusBaum } from "./modellAuswahlListe";
+import { zeigeNurModelle, ladbareModelle } from "./modelleAnzeigen";
 import type { TcExplorerEintrag } from "../hooks/tcDateien";
 import ModellOrdnerBaum from "./ModellOrdnerBaum";
 
@@ -192,6 +193,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
       const sim = sims.find(s => s.id === id);
       if (sim && sim.modelle.length > 0) {
         pruefeNeueVersionen(sim);
+        if (id === aktivId) { await modelleZeigen(id, sim.modelle); return; }
         const valid = sim.modelle.filter(m =>
           m.id && !m.id.startsWith('model-') && m.id !== 'undefined'
         );
@@ -277,7 +279,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
   }
 
   // Ausgewählte Modelle aus Picker speichern
-  function modellPickerSpeichern() {
+  async function modellPickerSpeichern() {
     if (!modellPicker) return;
     const bisherModelle = new Map((sims.find(s => s.id === modellPicker.simId)?.modelle ?? []).map(m => [m.id, m]));
     // bereits zugewiesene Modelle behalten gepinnte Version, GUID-Map und 4D-Stand — nur Name/Pfad aktualisieren
@@ -293,9 +295,25 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
     setSims(prev => prev.map(s =>
       s.id === modellPicker.simId ? { ...s, modelle: ausgewaehlt } : s
     ));
-    setModellMsg({ simId: modellPicker.simId, typ: "ok", text: `${ausgewaehlt.length} Modelle gespeichert` });
+    const { simId } = modellPicker;
+    setModellMsg({ simId, typ: "ok", text: `${ausgewaehlt.length} Modelle gespeichert` });
     setModellPicker(null);
-    pruefeAufBauablauf(modellPicker.simId, ausgewaehlt.filter(m => !bisher.has(m.id)));
+    // Der Viewer gehört der aktiven Simulation: dort sofort nur noch ihre Modelle zeigen
+    if (simId === aktivId) await modelleZeigen(simId, ausgewaehlt, true);
+    await pruefeAufBauablauf(simId, ausgewaehlt.filter(m => !bisher.has(m.id)));
+  }
+
+  /** Im 3D-Viewer nur die Modelle dieser Simulation zeigen, alle anderen entladen */
+  async function modelleZeigen(simId: string, modelle: SimModell[], zoomen = false) {
+    if (!api || ladbareModelle(modelle).length === 0) return;
+    setModellMsg({ simId, typ: "ok", text: "⟳ Modelle werden geladen…" });
+    try {
+      await zeigeNurModelle(api, modelle, { zoomen });
+      setModellMsg(prev => prev?.text.startsWith("⟳") ? null : prev);
+    } catch (e) {
+      setModellMsg({ simId, typ: "err", text: `Modelle im 3D-Viewer: ${e instanceof Error ? e.message : String(e)}` });
+    }
+    onModellGeladen?.();
   }
 
   /** Neu hinzugefügte IFC-Modelle auf einen hinterlegten Bauablauf prüfen (nur das Dateiende laden —
@@ -304,7 +322,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
     if (!api) return;
     for (const m of neu.filter(x => /\.ifc$/i.test(x.name))) {
       try {
-        setModellMsg({ simId, typ: "ok", text: `⟳ Prüfe ${m.name} auf hinterlegten Bauablauf…` });
+        setModellMsg(prev => prev?.typ === "err" ? prev : { simId, typ: "ok", text: `⟳ Prüfe ${m.name} auf hinterlegten Bauablauf…` });
         if (enthaeltBauablauf(await ladeTcDateiEnde(api, m.id, m.versionId))) { setImportAngebot({ simId, modell: m }); break; }
       } catch { /* Prüfung ist optional — ohne Zugriff einfach kein Angebot */ }
     }
@@ -516,35 +534,8 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                   <button className="tc-btn-primary" style={{ width: "100%", marginBottom: 8 }}
                     onClick={async () => {
                       setAktivId(sim.id);
-                      if (api && sim.modelle.length > 0) {
-                        const valid = sim.modelle.filter(m =>
-                          m.id && !m.id.startsWith('model-') && m.id !== 'undefined'
-                        );
-                        if (valid.length === 0) return;
-                        setModellMsg({ simId: sim.id, typ: "ok", text: "⟳ Modelle werden umgeschaltet…" });
-
-                        const simIds = new Set(valid.map(m => m.id));
-                        try {
-                          const alle = await api.viewer.getModels();
-                          const geladen = alle.filter(m => m.state === 'loaded');
-                          for (const m of geladen) {
-                            const mid = m.id || (m as any).modelId;
-                            if (mid && !simIds.has(mid)) {
-                              try {
-                                await api.viewer.toggleModelVersion({ id: mid, versionId: m.versionId }, false, false);
-                              } catch { /* ignore */ }
-                            }
-                          }
-                        } catch { /* ignore */ }
-
-                        for (const m of valid) {
-                          try {
-                            await api.viewer.toggleModelVersion({ id: m.id, versionId: m.versionId }, true, false);
-                          } catch { /* ignore */ }
-                        }
-                        pruefeNeueVersionen(sim);
-                        setModellMsg(prev => prev?.text.startsWith("⟳") ? null : prev);
-                      }
+                      await modelleZeigen(sim.id, sim.modelle);
+                      if (sim.modelle.length > 0) pruefeNeueVersionen(sim);
                     }}>
                     ✓ Als aktive Simulation setzen
                   </button>

@@ -45,6 +45,7 @@ export interface ApiInstance {
       entities: { modelId: string; objectRuntimeIds?: number[] }[]
     ) => Promise<boolean>;
     reset: () => Promise<void>;
+    toggleModel: (modelId: string | string[], load: boolean, fitToView?: boolean) => Promise<void>;
     toggleModelVersion: (
       modelId: TcModelVersionIdentifier | TcModelVersionIdentifier[],
       load: boolean,
