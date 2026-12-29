@@ -182,7 +182,8 @@ export function etappenJeKran(etappen: string[], anzahl: number): string[][] {
 
 // === Erstellen ===
 
-export interface AblaufWahl { baubeginn: string; kraene: KranWahl[]; /** Baureihenfolge */ etappen: string[]; /** Etappen beginnen versetzt, siehe taktRegeln */ nacheinander: boolean }
+export interface AblaufWahl { baubeginn: string; kraene: KranWahl[]; /** Baureihenfolge */ etappen: string[]; /** Etappen beginnen versetzt, siehe taktRegeln */ nacheinander: boolean;
+  /** Decken gemeinsamer Etappen zuletzt, siehe schlussRegeln */ mitteZuletzt?: boolean }
 export interface AblaufBericht { tasks: number; bauteile: number; ohneArt: number; nachLage: number; geschaetzt: { zweck: Zweck; kuerzel: string }[];
   /** Bauteile, denen eine Menge fehlt (zählen als 0) */ ohneMenge: number; /** erster Arbeitstag */ start: string }
 
@@ -236,7 +237,7 @@ export function ablaufErstellen(sim: SimProjekt, e: Eingeordnet, wahl: AblaufWah
     autoNachfuehren: undefined, optimiertMit: undefined, optimiertStand: undefined, mengenBerechnetSignatur: mengenRelevanteSignatur(stammdaten), mengenModellStand: mengenStandJetzt(sim) };
   const quellen = [e.etappen.length ? "spalte:Etappe" : "", e.geschosse.length ? "spalte:Geschoss" : ""].filter(Boolean);
   if (quellen.length) neu = simGruppieren(neu, gruppiere(tasks, quellen, begriffeVon(neu)));
-  neu = { ...neu, ablaufRegeln: [...zusatzRegeln(e, quellen.length), ...(wahl.nacheinander ? taktRegeln(e, wahl) : [])] };
+  neu = { ...neu, ablaufRegeln: [...zusatzRegeln(e, quellen.length), ...(wahl.nacheinander ? taktRegeln(e, wahl) : []), ...(wahl.mitteZuletzt && e.geschosse.length ? schlussRegeln(e, wahl, quellen.length) : [])] };
   neu = vorbereiten(neu, { gruppen: [], mengen: [], kraene: false, unbenutzteKraene: false, loeschen: [], kuerzelErsatz: {}, geschossRegel: true, fundamentRegel: true, bodenplatteRegel: true, wandRegel: true, deckeRegel: true, kranaussparungRegel: true, altVorgaenger: false }).sim;
   return { sim: neu, bericht: { tasks: tasks.length, bauteile: e.teile.length, ohneArt: e.teile.filter(x => !x.art).length, nachLage: e.nachLage, geschaetzt, ohneMenge, start } };
 }
@@ -259,6 +260,22 @@ function taktRegeln(e: Eingeordnet, wahl: AblaufWahl): AblaufRegel[] {
       vor: [{ feld: "gruppe", ebene: 1, werte: [vor] }, { feld: "kuerzel", werte: [art] }], nach: [{ feld: "gruppe", ebene: 1, werte: [nach] }] });
   }
   return erg;
+}
+
+/** Etappen, an denen mehrere Kräne bauen und die zwischen zwei anderen liegen, mit diesen Nachbarn */
+export function gemeinsameEtappen(etappen: string[], kraene: KranWahl[]): { etappe: string; nachbarn: string[] }[] {
+  return etappen.flatMap((etappe, i) => i > 0 && i < etappen.length - 1 && kraene.filter(k => k.etappen.includes(etappe)).length > 1 ? [{ etappe, nachbarn: [etappen[i - 1], etappen[i + 1]] }] : []);
+}
+
+/** Gemeinsame Etappen schliessen die Lücke: ihre Decke kommt je Geschoss erst, wenn die Decken beider Nachbarn fertig sind. Liegen zwei solche
+ *  nebeneinander, wartet nur die spätere, sonst warteten sie aufeinander */
+function schlussRegeln(e: Eingeordnet, wahl: AblaufWahl, ebene: number): AblaufRegel[] {
+  const alle = gemeinsameEtappen(wahl.etappen, wahl.kraene), hatDecke = (x: string) => e.teile.some(t => t.etappe === x && t.art === "DB");
+  return alle.flatMap(({ etappe, nachbarn }): AblaufRegel[] => {
+    const vor = nachbarn.filter(x => hatDecke(x) && !alle.some(a => a.etappe === x && wahl.etappen.indexOf(x) > wahl.etappen.indexOf(etappe)));
+    return vor.length && hatDecke(etappe) ? [{ id: `regel-${crypto.randomUUID()}`, name: `Decke ${etappe} nach ${vor.join(" und ")} je Geschoss`, aktiv: true, bezug: "quer", ebene, wartetage: 0,
+      vor: [{ feld: "gruppe", ebene: 1, werte: vor }, { feld: "kuerzel", werte: ["DB"] }], nach: [{ feld: "gruppe", ebene: 1, werte: [etappe] }, { feld: "kuerzel", werte: ["DB"] }] }] : [];
+  });
 }
 
 /** Regeln, die vorbereiten() nicht kennt: Magerbeton zuerst; Dämmung je nach Lage unter der Bodenplatte oder an der Decke */

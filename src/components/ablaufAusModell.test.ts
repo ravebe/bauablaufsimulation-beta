@@ -32,7 +32,7 @@ function nurNamen(): Bauteil[] {
     .map(([n, g, z]) => teil({ "Product||Product Name": `${n} 30cm`, "Planung||Bauetappe": e, "Lage||Stockwerk": String(g), "BaseQuantities||NetVolume": "12" }, box(i * 20, Number(z)))));
 }
 const planen = (teile: Bauteil[], kraene: (etappen: string[]) => KranWahl[], nacheinander = true) => {
-  const e = einordnen(teile, modellErkennen(teile).wahl, sim), r = ablaufErstellen(sim, e, { baubeginn: "2027-01-01", etappen: e.etappen, kraene: kraene(e.etappen), nacheinander }), s = r.sim;
+  const e = einordnen(teile, modellErkennen(teile).wahl, sim), r = ablaufErstellen(sim, e, { baubeginn: "2027-01-01", etappen: e.etappen, kraene: kraene(e.etappen), nacheinander, mitteZuletzt: true }), s = r.sim;
   const l = rechneLauf({ tasks: s.tasks, stammdaten: s.stammdaten!, kalender: s.kalender!, kraene: s.kraene!, einheit: "tage", reihenfolge: "gruppen", luecken: true, optionen: { gruppen: bauablaufReihenfolge(s), abBeginn: true, baubeginn: s.baubeginn } });
   const task = (n: string): Task => { const t = l.tasks.find(x => x.name === n); if (!t) throw new Error(`${n} fehlt: ${l.tasks.map(x => x.name).join(", ")}`); return t; };
   return { ...r, e, task, abgebrochen: l.abgebrochen };
@@ -101,6 +101,14 @@ describe("Bauablauf aus Modell", () => {
     expect(p.task("Magerbeton UG Etappe B").kraene).toHaveLength(2);
     expect(p.task("Magerbeton UG Etappe B").start > p.task("Bodenplatte UG Etappe A").end).toBe(true);
     expect(p.task("Magerbeton UG Etappe C").start >= "2027-01-25").toBe(true);
+  });
+  it("die Decke der gemeinsamen Etappe kommt je Geschoss nach beiden Nachbarn", () => {
+    const p = planen(eigenePsets(), zweiKraene);
+    for (const g of ["UG", "EG"]) for (const n of ["A", "C"]) expect(p.task(`Decke ${g} Etappe B`).start > p.task(`Decke ${g} Etappe ${n}`).end, `${g} ${n}`).toBe(true);
+    expect(p.task("Wände UG Etappe B").start < p.task("Decke UG Etappe C").end).toBe(true); // nur die Decke wartet, nicht die ganze Etappe
+    // die Regel wirkt nur innerhalb desselben Geschosses
+    expect(p.task("Decke UG Etappe B").start < p.task("Decke EG Etappe C").end).toBe(true);
+    expect(planen(eigenePsets(), e => [{ wochen: 0, etappen: e }]).sim.ablaufRegeln!.some(r => r.bezug === "quer")).toBe(false);
   });
   it("baut in der richtigen Folge, bei beiden Modellaufbauten", () => {
     for (const [l, folge] of [[eigenePsets(), ["Magerbeton UG", "Fundamente UG", "Bodenplatte UG", "Wände UG", "Decke UG", "Wände EG", "Decke EG"].map(x => `${x} Etappe A`)],

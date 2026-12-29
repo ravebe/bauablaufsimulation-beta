@@ -481,8 +481,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       {aktiveSim.modelle.length > 0 ? <>
         <div>Noch keine Tasks. Die App kann den Bauablauf aus dem Modell erstellen.</div>
         <button className="tc-btn-primary" disabled={!api} onClick={() => setAusModellFuer(aktiveSim.id)}>Bauablauf aus Modell erstellen</button>
-        <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>Oder im Tab Projekt ein Gantt importieren.</div>
-      </> : <div>Noch keine Tasks. Wähle zuerst im Tab Projekt ein Modell aus.</div>}
+        <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>Oder im Tab Projekte ein Gantt importieren.</div>
+      </> : <div>Noch keine Tasks. Wähle zuerst im Tab Projekte ein Modell aus.</div>}
     </div>) : undefined;
 
   const gantt = (

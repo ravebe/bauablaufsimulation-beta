@@ -222,15 +222,15 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
       if (!as.length || !bs) ohneTreffer.set(regel.id, as.length ? "nach" : bs ? "vor" : "beide");
       if (as.length === 0) continue;
       const ebene = regel.ebene ?? 1;
-      // A nach Gruppen vorsortiert: «gleich» = dieselben Gruppen bis zur Ebene, «darunter» = dieselben Gruppen darüber
+      // A nach Gruppen vorsortiert: «gleich» = dieselben Gruppen bis zur Ebene, «quer» = nur diese Ebene, «darunter» = dieselben Gruppen darüber
       const index = new Map<string, Task[]>();
       if (regel.bezug !== "ueberall") for (const a of as) {
-        const k = pfad(a, regel.bezug === "gleich" ? ebene : ebene - 1);
+        const k = regel.bezug === "quer" ? gruppen.get(a.id)?.get(ebene) ?? "" : pfad(a, regel.bezug === "gleich" ? ebene : ebene - 1);
         index.set(k, [...(index.get(k) ?? []), a]);
       }
       const indexAlle = new Map<string, Task[]>(); // dieselben ohne Ebene 1
       const mitGegenstueck = new Set<string>();    // «gleich»: Gruppen, in denen es B gibt
-      if (regel.bezug !== "ueberall" && (sammel.size > 0 || regel.sonstAlle)) {
+      if ((regel.bezug === "gleich" || regel.bezug === "darunter") && (sammel.size > 0 || regel.sonstAlle)) {
         for (const a of as) { const k = pfadAlle(a, regel.bezug === "gleich" ? ebene : ebene - 1); indexAlle.set(k, [...(indexAlle.get(k) ?? []), a]); }
         if (regel.bezug === "gleich") for (const b of echte) if (!bleibtStehen(b) && passt(regel.nach, b)) mitGegenstueck.add(pfad(b, ebene));
       }
@@ -242,6 +242,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         const darf = (a: Task) => !spaet.has(a.id) || spaet.has(b.id);
         let liste: Task[];
         if (regel.bezug === "ueberall") liste = as;
+        else if (regel.bezug === "quer") liste = index.get(gruppen.get(b.id)!.get(ebene)!) ?? [];
         else if (regel.bezug === "gleich") {
           liste = index.get(pfad(b, ebene)) ?? [];
           if (sammel.size > 0) {
@@ -471,7 +472,7 @@ export function regelSatz(r: AblaufRegel, optionen: RegelOptionen, namen: Readon
   };
   const vor = r.nachKran ? { text: "alle Arbeiten mit Kran", mehrere: true } : seite(r.vor), nach = seite(r.nach).text;
   const werte = optionen.ebenen.find(e => e.ebene === (r.ebene ?? 1))?.werte ?? [];
-  const wo = r.nachKran || r.bezug === "ueberall" ? "" : r.bezug === "gleich" ? ` in derselben Gruppe${werte[0] ? ` (z.B. ${werte[0]})` : ""}`
+  const wo = r.nachKran || r.bezug === "ueberall" ? "" : r.bezug === "quer" ? ` je ${werte[0] ? `Gruppe gleichen Namens (z.B. ${werte[0]})` : "Gruppe gleichen Namens"}` : r.bezug === "gleich" ? ` in derselben Gruppe${werte[0] ? ` (z.B. ${werte[0]})` : ""}`
     : ` in der Gruppe darunter${werte.length > 1 ? ` (z.B. ${werte[0]} vor ${werte[1]})` : ""}`;
   return `${nach.charAt(0).toUpperCase()}${nach.slice(1)} erst, wenn ${vor.text}${wo} fertig ${vor.mehrere ? "sind" : "ist"}${r.wartetage ? `, plus ${r.wartetage} Tag${r.wartetage === 1 ? "" : "e"}` : ""}`;
 }
@@ -527,8 +528,8 @@ export function parseRegelnJson(text: string): AblaufRegel[] {
     aktiv: r.aktiv !== false,
     vor: bedingungen(r.vor),
     nach: bedingungen(r.nach),
-    bezug: r.bezug === "gleich" || r.bezug === "darunter" ? r.bezug : "ueberall",
-    ebene: r.bezug === "gleich" || r.bezug === "darunter" ? Number(r.ebene) || 1 : undefined,
+    bezug: r.bezug === "gleich" || r.bezug === "darunter" || r.bezug === "quer" ? r.bezug : "ueberall",
+    ebene: r.bezug === "gleich" || r.bezug === "darunter" || r.bezug === "quer" ? Number(r.ebene) || 1 : undefined,
     wartetage: Number.isFinite(Number(r.wartetage)) ? Math.max(0, Math.round(Number(r.wartetage))) : 0,
     ...(r.bezug === "darunter" && r.sonstAlle ? { sonstAlle: true } : {}),
     ...(r.nachKran ? { nachKran: true, vor: [], bezug: "ueberall" as const, ebene: undefined } : {}),

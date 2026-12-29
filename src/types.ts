@@ -239,7 +239,8 @@ export interface Begriffe {
  *  Auswahl = Bedingungen, die alle zutreffen müssen (leer = alle Tasks); je Bedingung genügt einer der Werte (Name: enthält).
  *  bezug: "ueberall" = ohne Einschränkung; "gleich" = nur innerhalb derselben Gruppe auf Gliederungsebene ebene (und darüber);
  *  "darunter" = A liegt in der Gruppe direkt vor der Gruppe von B auf Ebene ebene (Reihenfolge wie im Dialog «Nach Gruppen», z.B.
- *  UG → EG → OG), auf den Ebenen darüber in derselben Gruppe. */
+ *  UG → EG → OG), auf den Ebenen darüber in derselben Gruppe;
+ *  "quer" = Gruppen gleichen Namens auf Ebene ebene, gleich in welcher Gruppe darüber (z.B. EG aller Etappen). */
 export type RegelFeld = "gruppe" | "kuerzel" | "kategorie" | "unternehmer" | "name";
 /** nicht = «ausser»: trifft zu, wenn KEINER der Werte passt */
 export interface RegelBedingung { feld: RegelFeld; ebene?: number; werte: string[]; nicht?: boolean }
@@ -249,7 +250,7 @@ export interface AblaufRegel {
   aktiv: boolean;
   vor: RegelBedingung[];
   nach: RegelBedingung[];
-  bezug: "ueberall" | "gleich" | "darunter";
+  bezug: "ueberall" | "gleich" | "darunter" | "quer";
   ebene?: number;
   wartetage: number;
   /** nur "darunter": wartet B sonst auf nichts und hat seine Gruppe darüber (z.B. Etappe «Rampe») auf keinem tieferen Geschoss ein A,

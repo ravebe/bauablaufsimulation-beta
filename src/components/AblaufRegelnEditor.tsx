@@ -233,6 +233,7 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkier
                     onChange={e => { const bezug = e.target.value as AblaufRegel["bezug"]; entwurfAendern({ bezug, ebene: bezug === "ueberall" ? undefined : r.ebene ?? unterste }); }}>
                     <option value="ueberall">überall</option>
                     <option value="gleich" disabled={!optionen.ebenen.length}>in derselben Gruppe</option>
+                    <option value="quer" disabled={optionen.ebenen.length < 2}>in jeder Gruppe gleichen Namens (z.B. EG aller Etappen)</option>
                     <option value="darunter" disabled={!optionen.ebenen.length}>Gruppe darunter</option>
                   </select>
                   {r.bezug !== "ueberall" && (
