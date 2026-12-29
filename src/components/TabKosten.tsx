@@ -132,7 +132,7 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
   return (
     <div style={{ padding: 14, fontSize: 12 }}>
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <StatTile label="Ertrag" title={"Summe über alle Tasks und Gewerke: Menge × Einheitspreis (CHF/Einh. aus Tab Ressourcen)."} wert={`${fmtChf(gesamt.ertrag)} CHF`} sub={ertragBasisGesamt !== null ? `Basisplan ${fmtChf(ertragBasisGesamt)} CHF` : "Menge × Einheitspreis"} />
+        <StatTile label="Ertrag" title={"Summe über alle Tasks und Gewerke: Menge × Einheitspreis (CHF/Einh. aus Tab Ressourcen)."} wert={`${fmtChf(gesamt.ertrag)} CHF`} sub={ertragBasisGesamt !== null ? `Gemerkter Plan ${fmtChf(ertragBasisGesamt)} CHF` : "Menge × Einheitspreis"} />
         <StatTile label="Lohnkosten" title={"Summe über alle Tasks und Gewerke: Personenstunden (Menge × Leistungswert) × Umsatz CHF/Mannstunde aus Tab Ressourcen."} wert={`${fmtChf(gesamt.lohnkosten)} CHF`} sub={`Personenstunden × ${fmtChf(lohnansatz)} CHF/h`} />
         <StatTile label="Marge" title={"Ertrag minus Lohnkosten über das ganze Projekt, in Prozent vom Ertrag."} wert={`${fmtChf(marge)} CHF`} sub={`${fmtZahlFix2(margeProzent)} % vom Ertrag`} status={marge >= 0 ? "good" : "critical"} />
         <StatTile label="Plan bis heute" title={"Geplante Marge bis heute gemäss aktuellem Terminplan: kumulierter Ertrag minus kumulierte Lohnkosten. Was wirklich gebaut ist, zeigt der Tab Soll-Ist."} wert={`${fmtChf(ertragHeute - lohnHeute)} CHF`}
@@ -167,10 +167,10 @@ export default function TabKosten({ sim, updateSim, projectId = null, api, share
               { key: "lohn", label: "Lohnkosten (kumuliert)", color: FARBEN.kategorial[1], werte: ertrag.map(e => e.kostenKum) },
               { key: "marge", label: "Marge (kumuliert)", color: FARBEN.kategorial[2], werte: ertrag.map(e => e.ertragKum - e.kostenKum) },
             ]}
-            weitereLinien={ertragBasis.length ? [{ key: "basisplan", label: "Ertrag Basisplan", farbe: BASISPLAN_FARBE, werte: ertragBasis.map(e => e.ertragKum) }] : undefined} />
+            weitereLinien={ertragBasis.length ? [{ key: "basisplan", label: "Ertrag gemerkter Plan", farbe: BASISPLAN_FARBE, werte: ertragBasis.map(e => e.ertragKum) }] : undefined} />
           {vorsprungHeute !== null && Math.abs(vorsprungHeute) >= 0.01 && (
             <div style={{ marginTop: 6, fontSize: 12, color: "var(--tc-text-2)" }}>
-              Bis heute sind laut aktuellem Plan <strong>{fmtChf(Math.abs(vorsprungHeute))} CHF {vorsprungHeute < 0 ? "weniger" : "mehr"} Ertrag</strong> vorgesehen als im Basisplan «{sim.basisplan?.name}».
+              Bis heute sind laut aktuellem Plan <strong>{fmtChf(Math.abs(vorsprungHeute))} CHF {vorsprungHeute < 0 ? "weniger" : "mehr"} Ertrag</strong> vorgesehen als im gemerkten Plan «{sim.basisplan?.name}».
             </div>
           )}
         </CockpitAbschnitt>

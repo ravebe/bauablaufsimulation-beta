@@ -597,7 +597,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, folgeIds, laeuft, selektionF
   const basisTip = (id: string) => {
     const z = basisNachId.get(id), s = z?.soll && parseDateUniversal(z.soll.start), e = z?.soll && parseDateUniversal(z.soll.end);
     if (!z) return "";
-    return s && e ? `\nBasisplan ${fmtDMY(s)} – ${fmtDMY(e)}${z.abw !== null ? ` · Ende ${abwText(z)} Arbeitstage` : ""}` : z.art === "neu" ? "\nNicht im Basisplan (neu)" : "";
+    return s && e ? `\nGemerkter Plan ${fmtDMY(s)} – ${fmtDMY(e)}${z.abw !== null ? ` · Ende ${abwText(z)} Arbeitstage` : ""}` : z.art === "neu" ? "\nNicht im gemerkten Plan (neu)" : "";
   };
   /** Fortschritts-Band: Anteil der gezeichneten Breite, über die Balkenstücke hinweg */
   const fertigStuecke = (stuecke: { x: number; w: number }[], id: string) => {
@@ -622,7 +622,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, folgeIds, laeuft, selektionF
         <div style={{ width: labelW + zusatzW, flexShrink: 0, height: HEAD_H, background: "#f5f7f9", borderBottom: "1px solid #d4dce4", borderRight: "1px solid #d4dce4", display: "flex", alignItems: "center", padding: "0 6px", position: "relative" }}>
           <span style={{ fontSize: 11, fontWeight: 600, color: "#555" }}>Task</span>
           {fortschritt && <span title="Anteil der fertig gemeldeten Bauteile (Tab Baufortschritt)" style={{ marginLeft: "auto", fontSize: 10, color: "#5b6b79", width: FERTIG_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Fertig</span>}
-          {basisplanZeilen && <span title="Abweichung zum Basisplan: Ende später (+) oder früher (−), in Arbeitstagen" style={{ marginLeft: fortschritt ? 0 : "auto", fontSize: 10, color: "#5b6b79", width: ABW_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Abw.</span>}
+          {basisplanZeilen && <span title="Abweichung zum gemerkten Plan: Ende später (+) oder früher (−), in Arbeitstagen" style={{ marginLeft: fortschritt ? 0 : "auto", fontSize: 10, color: "#5b6b79", width: ABW_W, textAlign: "right", paddingRight: 4, boxSizing: "border-box" }}>Abw.</span>}
           <span style={{ marginLeft: basisplanZeilen || fortschritt ? 0 : "auto", fontSize: 10, color: "#8a9baa", width: 46, boxSizing: "border-box", alignSelf: "stretch", display: "flex", alignItems: "center", justifyContent: "flex-end", borderLeft: "1px solid #e4e8ec", marginRight: scrollbarBreite - 2 }}>{showObjektCount ? "Objekte" : "Dauer"}</span>
           <div onMouseDown={startResize} style={{ position: "absolute", top: 0, right: -3, width: 6, height: "100%", cursor: "col-resize", zIndex: 5 }} />
         </div>
@@ -664,7 +664,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, folgeIds, laeuft, selektionF
           <div style={{ height: bodyH }}>
             {sorted.map(({ task: t, origIdx, entfallen: weg }, i) => {
               if (weg) return (
-                <div key={t.id} title={`${t.name}\nIm Basisplan, im aktuellen Plan entfallen`}
+                <div key={t.id} title={`${t.name}\nIm gemerkten Plan, heute entfallen`}
                   style={{ height: ROW_H, display: "flex", alignItems: "center", padding: "0 4px", borderBottom: "1px solid #eef1f4", background: i % 2 === 0 ? "#fafbfc" : "#fff", color: "#5b6b79", fontSize: 12 }}>
                   <span style={{ width: (getOutlineLevel(t) - 1) * 12 + 17, flexShrink: 1, minWidth: 0 }} />
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</span>
@@ -862,7 +862,7 @@ function GanttChart({ zeiteinheit = "tage", tagRef, folgeIds, laeuft, selektionF
             {sorted.map(({ task: t, origIdx, entfallen: weg }, i) => {
               if (weg) return (
                 <g key={t.id}>
-                  <title>{`${t.name}\nIm Basisplan, im aktuellen Plan entfallen`}</title>
+                  <title>{`${t.name}\nIm gemerkten Plan, heute entfallen`}</title>
                   <line x1={0} y1={(i + 1) * ROW_H} x2={chartW} y2={(i + 1) * ROW_H} stroke="#eef1f4" strokeWidth={0.5} />
                   {sollBalken(weg, i * ROW_H)}
                 </g>

@@ -796,7 +796,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                 { key: "tasks", label: "Bauablauf (Tasks, Termine, Struktur)", indent: 0, disabled: false },
                 { key: "kalkulation", label: "Leistungsposition & Kranbereich (Kalkulation-Zuordnung)", indent: 1, disabled: !kopierDialog.tasks },
                 { key: "mengenWerte", label: "Berechnete & manuelle Mengen-Werte je Task", indent: 2, disabled: !kopierDialog.tasks || !kopierDialog.kalkulation },
-                ...(sims.find(s => s.id === kopierDialog.simId)?.basisplan ? [{ key: "basisplan", label: "Basisplan", indent: 1, disabled: !kopierDialog.tasks } as const] : []),
+                ...(sims.find(s => s.id === kopierDialog.simId)?.basisplan ? [{ key: "basisplan", label: "Gemerkter Plan", indent: 1, disabled: !kopierDialog.tasks } as const] : []),
                 ...(sims.find(s => s.id === kopierDialog.simId)?.tasks.some(t => t.ist) ? [{ key: "ist", label: "Baufortschritt (Fertigmeldungen)", indent: 1, disabled: !kopierDialog.tasks } as const] : []),
                 { key: "kraene", label: "Kräne (Stammdaten, Verfügbarkeit & Zuweisung je Task)", indent: 0, disabled: false },
                 { key: "modelle", label: "Zugewiesene Modelle", indent: 0, disabled: false },
