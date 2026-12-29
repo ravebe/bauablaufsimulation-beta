@@ -40,11 +40,15 @@ export function gruppenQuellen(tasks: Task[], trenner = STANDARD_BEGRIFFE.trenne
   }).filter(q => q.anzahl > 1);
 }
 
+/** Zusatz für den höheren Teil eines versetzten Geschosses, z.B. «UG oben» (ablaufAusModell.ts): zwischen UG und EG */
+export const OBEN = " oben";
+
 /** Lage eines Geschosses von unten nach oben — null = kein Geschossname. Die üblichen Kürzel (UG, EG, OG …) gelten immer, Wörter mit
  *  Nummer («Level 2», «3. Stock», «Ebene -1») aus den Begriffen des Projekts */
 export function geschossRang(wert: string, b: AlleBegriffe = STANDARD_BEGRIFFE): number | null {
   const w = wert.toLowerCase().replace(/\s+/g, " ").trim();
   let m: RegExpMatchArray | null;
+  if (w.endsWith(OBEN)) { const r = geschossRang(w.slice(0, -OBEN.length), b); return r === null ? null : r + 0.5; }
   if (/^(fu|fundament\w*|fundation|bodenplatte)$/.test(w)) return -100;
   if ((m = w.match(/^(\d+)?\.? ?(ug|untergeschoss)$/))) return -Number(m[1] ?? 1);
   if (/^(eg|erdgeschoss)$/.test(w)) return 0;
