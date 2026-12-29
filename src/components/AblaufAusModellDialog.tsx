@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import type { MitTragfolge } from "../hooks/useTragfolge";
-import { ablaufErstellen, einordnen, etappenJeKran, ladeBauteile, KG_JE_M3 } from "./ablaufAusModell";
+import { ablaufErstellen, einordnen, gemeinsameEtappen, etappenJeKran, ladeBauteile, KG_JE_M3 } from "./ablaufAusModell";
 import type { AblaufBericht, KranWahl } from "./ablaufAusModell";
 import { modellErkennen } from "./modellErkennung";
 import type { AttributWahl, Bauteil } from "./modellErkennung";
@@ -33,6 +33,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
   const [baubeginn, setBaubeginn] = useState(() => sim.baubeginn ?? toIso(new Date()));
   const [kranWahl, setKranWahl] = useState<KranWahl[] | null>(null); // null = Vorschlag für einen Kran
   const [nacheinander, setNacheinander] = useState(true);
+  const [mitteZuletzt, setMitteZuletzt] = useState(true);
   const [ergebnis, setErgebnis] = useState<{ bericht: AblaufBericht; vorschau: AktualisierVorschau } | null>(null);
   const abbruch = useRef<AbortController | null>(null);
 
@@ -56,6 +57,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
   }, [teile]);
   const jahr = Number(baubeginn.slice(0, 4)), beginnGueltig = /^\d{4}-\d\d-\d\d$/.test(baubeginn) && jahr > 1999 && jahr < 2100;
   const ersterTag = beginnGueltig ? ersterArbeitstagAb(baubeginn, sim.kalender?.feiertage.length ? sim.kalender : { ...sim.kalender, feiertage: [0, 1].flatMap(i => schweizerFeiertage(jahr + i)) }) : "";
+  const gemeinsam = teile?.geschosse.length ? gemeinsameEtappen(etappen, kraene) : [];
   const ohneKran = kraene.length ? etappen.filter(e => !kraene.some(k => k.etappen.includes(e))) : [];
 
   const neuVerteilen = (anzahl: number, folgeNeu = etappen) => setKranWahl(etappenJeKran(folgeNeu, anzahl).map((e, i) => ({ wochen: kraene[i]?.wochen ?? 0, etappen: folgeNeu.length ? e : [] })));
@@ -68,7 +70,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
     const c = abbruch.current = new AbortController();
     setErgebnis(null); setFehler(""); setSchritt(3);
     try {
-      const { sim: neu, bericht } = ablaufErstellen(sim, teile, { baubeginn, kraene, etappen, nacheinander });
+      const { sim: neu, bericht } = ablaufErstellen(sim, teile, { baubeginn, kraene, etappen, nacheinander, mitteZuletzt });
       // «Nach Gruppen»: die gewählte Reihenfolge der Etappen gilt; ob eine andere schneller wäre, schlägt danach «Optimieren» vor
       const vorschau = await aktualisierenRechnen(neu, mitTragfolge, c.signal, "gruppen");
       if (vorschau && !c.signal.aborted) setErgebnis({ bericht, vorschau });
@@ -146,6 +148,8 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
               </div>)}
               {kraene.length > 1 && etappen.some(e => kraene.filter(k => k.etappen.includes(e)).length > 1) && <div style={{ fontSize: 11, color: "var(--tc-text-3)", marginTop: 6 }}>
                 Gemeinsam gebaut: {etappen.filter(e => kraene.filter(k => k.etappen.includes(e)).length > 1).join(", ")}</div>}
+              {gemeinsam.length > 0 && <label style={{ display: "flex", gap: 6, alignItems: "flex-start", marginTop: 6, cursor: "pointer" }}><input type="checkbox" checked={mitteZuletzt} style={{ margin: "2px 0 0" }} onChange={e => setMitteZuletzt(e.target.checked)} />
+                <span>Je Geschoss die Decke von {gemeinsam.map(g => g.etappe).join(", ")} erst, wenn die Decken links und rechts davon fertig sind</span></label>}
               {ohneKran.length > 0 && <div style={{ ...gelb, marginTop: 6 }}>Ohne Kran: {ohneKran.join(", ")}. Hake die Etappe bei einem Kran an.</div>}
             </div>
           </>}
