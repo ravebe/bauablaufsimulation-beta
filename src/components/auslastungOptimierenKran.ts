@@ -1,4 +1,4 @@
-// auslastungOptimierenKran.ts — "Auslastung optimieren" (Tab Taskmanager → Werkzeuge): plant die Tasks so, dass das Personal möglichst
+// auslastungOptimierenKran.ts — "Auslastung optimieren" (Tab Taskmanager → «Optimieren»): plant die Tasks so, dass das Personal möglichst
 // voll arbeitet und das Bauprogramm dadurch möglichst kurz wird — mit und ohne Personal unter dem Kran.
 //  - Wer in einem Zeitschritt (½ Stunde) welche Arbeit bekommt, entscheidet der gemeinsame Rechenkern (ablaufKern.ts): Pools je
 //    Kran und Unternehmer (Tab Ressourcen → Kräne & Personal), Kolonnen je Gewerk + Unternehmer ohne Pool, Mindestbesetzung,

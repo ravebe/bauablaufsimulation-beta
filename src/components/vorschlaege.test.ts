@@ -3,7 +3,7 @@
 import { describe, it, expect } from "vitest";
 import type { Kran, SimProjekt, Task } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
-import { besteReihenfolge, standHeute, mitMehrPersonal, sofortVorschlaege, ueberRichtwert, zeitVorschlaege, MIN_TAGE } from "./vorschlaege";
+import { besteReihenfolge, standHeute, mitMehrPersonal, sofortVorschlaege, ueberRichtwert, zeitVorschlaege, MIN_TAGE, wahlUmschalten } from "./vorschlaege";
 import { optimierungUebernehmen } from "./auslastungOptimieren";
 
 const rate = (unternehmer: string, leistung: number, personen: number, schritt: string) =>
@@ -75,5 +75,18 @@ describe("besteReihenfolge", () => {
     expect(JSON.stringify(s)).toBe(vorher);
     const abbruch = new AbortController(); abbruch.abort();
     expect(await besteReihenfolge(s, s, abbruch.signal)).toBeNull();
+  });
+});
+
+describe("Haken unter «Was soll die App ändern?»", () => {
+  const start = { reihenfolge: true, personal: false, grundlagen: false };
+  it("mehr Personal nimmt die Reihenfolge mit, ohne Reihenfolge auch kein Personal", () => {
+    const mit = wahlUmschalten({ ...start, reihenfolge: false }, "personal", true);
+    expect(mit).toEqual({ reihenfolge: true, personal: true, grundlagen: false });
+    expect(wahlUmschalten(mit, "reihenfolge", true)).toEqual({ reihenfolge: false, personal: false, grundlagen: false });
+  });
+  it("gibt es nur einen der beiden Vorschläge, bleibt der andere Haken unberührt", () => {
+    expect(wahlUmschalten({ ...start, reihenfolge: false }, "personal", false)).toEqual({ reihenfolge: false, personal: true, grundlagen: false });
+    expect(wahlUmschalten(start, "grundlagen", true)).toEqual({ ...start, grundlagen: true });
   });
 });

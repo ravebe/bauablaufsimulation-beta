@@ -1,4 +1,4 @@
-// auslastungOptimieren.ts — "Auslastung optimieren" (Tab Taskmanager → Werkzeuge): Einstieg und gemeinsame Hilfen. Geplant wird immer
+// auslastungOptimieren.ts — "Auslastung optimieren" (Tab Taskmanager → «Optimieren»): Einstieg und gemeinsame Hilfen. Geplant wird immer
 // mit auslastungOptimierenKran.ts und dem gemeinsamen Rechenkern (ablaufKern.ts) — mit Personal unter dem Kran als Pools je Kran
 // und Unternehmer, ohne als Kolonnen je Gewerk + Unternehmer (eine Arbeit gleichzeitig, von Arbeit zu Arbeit). Derselbe Kern
 // rechnet den Tagesablauf in Tab AVOR, so stimmen Gantt und Auswertungen überein.

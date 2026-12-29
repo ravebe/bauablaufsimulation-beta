@@ -182,7 +182,7 @@ export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeG
           <div style={{ marginBottom: 6, padding: "4px 8px", background: "#fff6e0", border: `1px solid ${FARBEN.status.warning}`, color: "#6b4a00", lineHeight: 1.5 }}>
             ⚠ {veraltet.length === 1 ? `«${veraltet[0].t.name}» wurde` : `${veraltet.length} Tasks wurden`} seit «Auslastung optimieren» geändert
             (Termine, Mengen, Tab Ressourcen oder Kräne & Personal) — die Arbeit ist darum gleichmässig auf die Tage im Gantt verteilt und
-            hier neu gerechnet. Für einen passenden Ablauf neu optimieren: Tab Taskmanager → Werkzeuge → «Auslastung optimieren».
+            hier neu gerechnet. Für einen passenden Ablauf neu optimieren: Tab Taskmanager → «Optimieren».
           </div>
         )}
         {/* Zeitleiste: Start, Mittagspause, Ende (und Ende der Überstunden) */}
@@ -310,7 +310,7 @@ function Wartende({ bereit, wartend, kranVoll, titel, std, kraene }: {
       {leer.length > 0 && <div style={tipp}>→ Kranzeit % eintragen (leer = 100 %): {leer.join(", ")}</div>}
       {(grund.has("kran") || grund.has("wechselnd")) && <div style={tipp}>→ Wer zuerst an den Kran darf: Tab Bauablauf → Reihenfolge der Gruppen</div>}
       {grund.has("personal") && <div style={tipp}>→ Mehr Personal: Tab Ressourcen → Kräne & Personal</div>}
-      {(grund.has("frei") || weitere.some(w => w.art === "start")) && <div style={tipp}>→ «Auslastung optimieren» ausführen</div>}
+      {(grund.has("frei") || weitere.some(w => w.art === "start")) && <div style={tipp}>→ Tab Taskmanager → «Optimieren»</div>}
       {weitere.some(w => w.art === "vorgaenger") && <div style={tipp}>→ Vorgänger und Wartetage prüfen</div>}
       {kranVoll.length > 0 && bereit.length === 0 && <div style={tipp}>→ Kran ist der Engpass: weniger Personal unter dem Kran oder zweiter Kran</div>}
     </div>
@@ -345,7 +345,7 @@ function Ueberzug({ plan, std, tasks, stammdaten, kalender, kranUeber }: {
           </div>
         );
       })}
-      {ungeplant.length > 0 && <div style={tipp}>→ «Auslastung optimieren»: verteilt die Arbeit auf mehrere Tage</div>}
+      {ungeplant.length > 0 && <div style={tipp}>→ Tab Taskmanager → «Optimieren»: verteilt die Arbeit auf mehrere Tage</div>}
       {kranUeber.length > 0 && <div style={tipp}>→ Kranzeit % prüfen oder zweiten Kran einplanen</div>}
     </div>
   );

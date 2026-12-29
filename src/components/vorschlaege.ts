@@ -1,5 +1,5 @@
 // vorschlaege.ts — «Vorschläge» über der Task-Liste (VorschlagLeiste.tsx): zeigt von sich aus, was den Bauablauf bremst, statt dass man die
-// Werkzeuge kennen und durchprobieren muss.
+// Funktionen kennen und durchprobieren muss.
 //  - sofortVorschlaege: Grundlagen, die nicht stimmen (Mengen, Kräne, Leistungspositionen) — ohne Rechnen
 //  - zeitVorschlaege: rechnet das Optimieren mit jeder Reihenfolge und mit einer Kolonne mehr je Unternehmer unter dem Kran durch und
 //    nennt, was das Bauende vorzieht. Es ändert nichts; übernommen wird in der Vorschau von «Auslastung optimieren».
@@ -145,3 +145,13 @@ export async function zeitVorschlaege(sim: SimProjekt, basis: SimProjekt, signal
 }
 
 export const ueberRichtwert = (p: PersonalVorschlag) => p.proKran > RICHTWERT_PERSONEN_PRO_KRAN;
+
+/** Haken unter «Was soll die App ändern?» (VorschlagLeiste.tsx) */
+export interface OptimierWahl { reihenfolge: boolean; personal: boolean; grundlagen: boolean }
+/** Der Gewinn mit mehr Personal ist mit der schnelleren Reihenfolge gerechnet: Gibt es beide, gehört zum Personal immer auch die Reihenfolge */
+export function wahlUmschalten(wahl: OptimierWahl, art: keyof OptimierWahl, beide: boolean): OptimierWahl {
+  const neu = { ...wahl, [art]: !wahl[art] };
+  if (beide && art === "personal" && neu.personal) neu.reihenfolge = true;
+  if (beide && art === "reihenfolge" && !neu.reihenfolge) neu.personal = false;
+  return neu;
+}

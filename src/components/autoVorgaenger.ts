@@ -1,4 +1,4 @@
-// autoVorgaenger.ts — Werkzeug «Auto-Vorgänger» (Tab Taskmanager → Werkzeuge): verknüpft Tasks und Gruppen automatisch.
+// autoVorgaenger.ts — «Auto-Vorgänger» (Tab Taskmanager → ⋮ → Vorgänger): verknüpft Tasks und Gruppen automatisch.
 //  - "gantt": streng der Gantt-Reihenfolge nach (Task 2 ← Task 1, Task 3 ← Task 2 …) — alles nacheinander.
 //  - "daten": nach den aktuellen Terminen — jeder Task bekommt den Task als Vorgänger, der als letzter endet, bevor er beginnt;
 //    was gleichzeitig läuft, bleibt parallel. Tasks ohne Termine werden der Gantt-Reihenfolge nach angehängt.

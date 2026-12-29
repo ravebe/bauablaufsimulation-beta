@@ -152,7 +152,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
             die <b>Einstellungen</b>: Arbeitsablauf im Bauteil (zwingend), Reihenfolge der Gruppen und Bauteilarten (wer beim Optimieren zuerst
             Personal bekommt, zugleich unten → oben für «Gruppe darunter» in den Regeln) und die Begriffe im Modell. Wie gerechnet wird
             (Optimieren / Nur Dauern, Reihenfolge, Lücken füllen, Automatisch nachführen), steht im Dialog Auslastung optimieren
-            (Tab Taskmanager → 🔧). «Aktualisieren» rechnet alle Änderungen und zeigt zuerst das neue Bauende: Reihenfolge mit dem Gantt abgleichen (neue Gruppen
+            (Tab Taskmanager → «Optimieren»). «Aktualisieren» rechnet alle Änderungen und zeigt zuerst das neue Bauende: Reihenfolge mit dem Gantt abgleichen (neue Gruppen
             und Bauteilarten hinten angehängt), Ablaufregeln anwenden und mit den Einstellungen des letzten Optimierens neu rechnen. Geändert wird erst mit «Übernehmen» — ein
             Schritt für «Rückgängig». ⋮ = Regeln und Reihenfolge der Gruppen als Datei exportieren/importieren; der Arbeitsablauf wird mit der Ressourcen-Datei übertragen.
           </Hinweis>

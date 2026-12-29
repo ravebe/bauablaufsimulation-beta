@@ -1,4 +1,4 @@
-// gruppieren.ts — Werkzeuge → «Tasks gruppieren»: gliedert ein Gantt nach Werten, die schon an den Tasks stehen (Teile des Task-Namens
+// gruppieren.ts — «Tasks gruppieren»: gliedert ein Gantt nach Werten, die schon an den Tasks stehen (Teile des Task-Namens
 // wie «Bodenplatte_97 _ FU_Et. 1», Gantt-Spalten, Attribute der Task-Erzeugung) — z.B. Etappe → Geschoss. Ohne Gruppen können
 // Ablaufregeln («in derselben Gruppe», «Gruppe darunter») und die Reihenfolge «Nach Gruppen» nicht wirken.
 import type { Task, SimProjekt, GruppenReihenfolge, PrioStufe } from "../types";
