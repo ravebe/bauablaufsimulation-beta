@@ -49,41 +49,47 @@ async function tcAufruf(regionen, pfad, auth, init = {}) {
 
 // Dateien, die der TC-Viewer als Modell laden kann
 const MODELL_ENDUNG = /\.(ifc|ifczip|ifcxml|trb|dwg|dxf|dgn|skp|rvt|nwd|nwc|step|stp|igs|iges|obj|fbx|3ds|dae|stl|ply|glb|gltf|las|laz|e57|tekla)$/i;
-const MAX_ORDNER = 3000, PARALLEL = 8;
+const MAX_ORDNER = 3000, PARALLEL = 24;
+// Zeitbudget: Projekte mit vielen Ordnern sprengten sonst das Limit von Vercel (60 s), und es kam gar keine Struktur an
+const BUDGET_MS = 25000, ORDNER_MS = 10000;
 
-/** Durchsucht den ganzen Explorer ab dem Stammordner (Ebene für Ebene, je PARALLEL Abfragen gleichzeitig,
- *  max. MAX_ORDNER Ordner) und gibt nur die Ordner zurück, in denen (auch weiter unten) Modelle liegen,
- *  plus diese Modelle. */
-async function explorerBaum(regionen, projectId, auth) {
-  const { region, json: projekt } = await tcAufruf(regionen, `projects/${projectId}`, auth);
+/** Durchsucht den ganzen Explorer ab dem Stammordner (obere Ordner zuerst, PARALLEL Abfragen gleichzeitig,
+ *  max. MAX_ORDNER Ordner und budgetMs) und gibt nur die Ordner zurück, in denen (auch weiter unten) Modelle
+ *  liegen, plus diese Modelle. Was bis zum Limit nicht gelesen ist, fehlt: unvollstaendig = true. */
+export async function explorerBaum(regionen, projectId, auth, { budgetMs = BUDGET_MS, aufruf = tcAufruf } = {}) {
+  const ende = Date.now() + budgetMs;
+  const { region, json: projekt } = await aufruf(regionen, `projects/${projectId}`, auth);
   const rootId = projekt?.rootId;
   if (!rootId) throw new Error("Stammordner des Projekts unbekannt");
   const ordner = new Map(); // id → { id, name, parentId }
   const modelle = [];
-  let ebene = [rootId], gelesen = 0, unvollstaendig = false;
-  while (ebene.length > 0) {
-    const naechste = [];
-    for (let i = 0; i < ebene.length; i += PARALLEL) {
-      const teil = ebene.slice(i, i + PARALLEL);
-      const antworten = await Promise.allSettled(teil.map(id => tcAufruf([region], `folders/${id}/items`, auth)));
-      antworten.forEach((a, j) => {
-        if (a.status !== "fulfilled") { unvollstaendig = true; return; }
-        const json = a.value.json;
-        const items = Array.isArray(json) ? json : (json?.items ?? json?.data ?? []);
-        for (const it of items) {
-          if (!it?.id || !it?.name) continue;
-          if (String(it.type).toUpperCase() === "FOLDER") {
-            ordner.set(it.id, { id: it.id, name: it.name, parentId: teil[j] });
-            naechste.push(it.id);
-          } else if (MODELL_ENDUNG.test(it.name)) {
-            modelle.push({ id: it.id, name: it.name, parentId: teil[j], versionId: it.versionId });
-          }
-        }
-      });
-      gelesen += teil.length;
-      if (gelesen >= MAX_ORDNER) { unvollstaendig = true; naechste.length = 0; break; }
+  const offen = [rootId];
+  let gelesen = 0, unvollstaendig = false;
+  const lesen = async (id) => {
+    const rest = Math.max(1, Math.min(ORDNER_MS, ende - Date.now()));
+    const { json } = await aufruf([region], `folders/${id}/items`, auth, { signal: AbortSignal.timeout(rest) });
+    const items = Array.isArray(json) ? json : (json?.items ?? json?.data ?? []);
+    for (const it of items) {
+      if (!it?.id || !it?.name) continue;
+      if (String(it.type).toUpperCase() === "FOLDER") {
+        ordner.set(it.id, { id: it.id, name: it.name, parentId: id });
+        offen.push(it.id);
+      } else if (MODELL_ENDUNG.test(it.name)) {
+        modelle.push({ id: it.id, name: it.name, parentId: id, versionId: it.versionId });
+      }
     }
-    ebene = naechste;
+  };
+  // Immer PARALLEL Abfragen am Laufen halten: ein langsamer Ordner hält die anderen nicht auf
+  const laufend = new Set();
+  while (offen.length > 0 || laufend.size > 0) {
+    if (offen.length > 0 && (gelesen >= MAX_ORDNER || Date.now() >= ende)) { unvollstaendig = true; offen.length = 0; continue; }
+    if (offen.length > 0 && laufend.size < PARALLEL) {
+      gelesen++;
+      const p = lesen(offen.shift()).catch(() => { unvollstaendig = true; }).finally(() => laufend.delete(p));
+      laufend.add(p);
+      continue;
+    }
+    await Promise.race(laufend);
   }
   // nur Ordner behalten, die (direkt oder weiter unten) Modelle enthalten
   const behalten = new Set();
