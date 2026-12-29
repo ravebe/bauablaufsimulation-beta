@@ -16,7 +16,7 @@ import type { AlleBegriffe } from "./begriffe";
 import type { Grundriss } from "./sammelAufteilen";
 import { etappeNachLage, sammelAufteilen } from "./sammelAufteilen";
 
-const echteTasks = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
+export const echteTasks = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
 
 // === Mengen ===
 
@@ -104,7 +104,7 @@ export function mengenKorrigieren(tasks: Task[], befunde: MengenBefund[]): Task[
 
 // === Kräne ===
 
-const brauchtKran = (t: Task, s: Stammdaten) => Object.entries(t.mengen ?? {}).some(([k, m]) => m > 0 && istMengeKranpflichtig(s, k, t.bauteilKuerzel));
+export const brauchtKran = (t: Task, s: Stammdaten) => Object.entries(t.mengen ?? {}).some(([k, m]) => m > 0 && istMengeKranpflichtig(s, k, t.bauteilKuerzel));
 
 /** Tasks mit kranpflichtiger Arbeit ohne Kran und Kräne, denen kein Task zugewiesen ist (bei nur einem Kran gelten alle als seine) */
 export function kranBefund(tasks: Task[], kraene: Kran[], stammdaten: Stammdaten): { ohne: Task[]; unbenutzt: Kran[] } {
