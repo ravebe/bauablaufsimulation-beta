@@ -3,7 +3,7 @@ import type { SimProjekt, Task } from "../types";
 import { basisplanErstellen } from "./basisplan";
 import { gleicheGanttAb } from "./ganttAbgleich";
 import { wendeUmstellungAn } from "./modellVersionHelpers";
-import { anzahlGemeldet, bauteileMelden, bauteilStatus, effektiverStart, findeInListe, fortschritt, ganttFortschritt, imVerzug, istEnde, istMitnehmen, istUebersicht, kommentare, kommentieren, nachStart, prozent, status, taskMelden } from "./istStand";
+import { anzahlGemeldet, bauteileMelden, bauteilStatus, effektiverStart, findeInListe, fortschritt, ganttFortschritt, imVerzug, istEnde, istMitnehmen, istUebersicht, kommentare, kommentieren, nachStart, prozent, status, taskMelden, wannDran, wasStehtAn } from "./istStand";
 
 const bauteileFertigSetzen = (s: SimProjekt, ids: string[], guids: string[], datum: string) => bauteileMelden(s, ids, guids, "fertig", datum);
 const taskFertigSetzen = (s: SimProjekt, id: string, datum: string) => taskMelden(s, id, "fertig", datum);
@@ -178,5 +178,27 @@ describe("in Arbeit und Kommentar", () => {
     expect(Object.keys(von(r, "a").ist!)).toEqual(["kommentar"]);
     expect(wendeUmstellungAn(s.tasks, new Map([["m:::1", "m:::9"]]))[1].ist).toMatchObject({ arbeit: { "m:::9": "2027-03-02" } });
     expect(kommentare(von(kommentieren(start(), ["m"], [], k), "m"))[0].text).toBe("Schalung fehlt");
+  });
+});
+
+describe("Was steht an", () => {
+  const s = sim([gruppe("g"), task("spaet", "2027-03-01", "2027-03-05", ["m:::1"]), task("alt", "2027-02-20", "2027-03-02", ["m:::2"]), task("heute", "2027-03-08", "2027-03-10", ["m:::3"]),
+    task("bald", "2027-03-15", "2027-03-16", ["m:::4"]), task("fern", "2027-03-16", "2027-03-17", ["m:::5", "m:::6"]), task("ohne", "", "", ["m:::7"])]);
+  const tag = "2027-03-08", ids = (x: SimProjekt, fest?: Map<string, "heute" | "bald" | "ueberfaellig">) =>
+    Object.fromEntries(Object.entries(wasStehtAn(istUebersicht(x.tasks, tag).zeilen, tag, fest)).map(([d, z]) => [d, z.map(y => y.task.id)]));
+  it("ordnet nach dem heutigen Plan, Überfälliges nach Ende", () => {
+    expect(ids(s)).toEqual({ ueberfaellig: ["alt", "spaet"], heute: ["heute"], bald: ["bald"], fertig: [], spaeter: ["fern", "ohne"] });
+  });
+  it("Begonnenes ist heute dran, Fertiges nicht mehr; eben Gemeldetes bleibt an seinem Platz", () => {
+    let x = taskFertigSetzen(taskMelden(s, "bald", "arbeit", tag), "alt", tag);
+    x = bauteileFertigSetzen(x, ["fern"], ["m:::5"], tag);
+    expect(ids(x)).toEqual({ ueberfaellig: ["spaet"], heute: ["heute", "bald", "fern"], bald: [], fertig: ["alt"], spaeter: ["ohne"] });
+    expect(ids(x, new Map([["alt", "ueberfaellig"], ["bald", "bald"]])).ueberfaellig).toEqual(["alt", "spaet"]);
+    expect(wannDran(von(x, "alt"), "2027-03-07")).toBe("ueberfaellig"); // Meldung nach dem Stichtag zählt noch nicht
+  });
+  it("umgeplante Tasks sind erst am neuen Termin dran, auch wenn der gemerkte Plan früher war", () => {
+    const x = { ...s, basisplan: basisplanErstellen(s, "V"), tasks: s.tasks.map(t => (t.id === "alt" ? { ...t, start: "2027-03-12", end: "2027-03-15" } : t)) };
+    expect(wannDran(von(x, "alt"), tag)).toBe("bald");
+    expect(imVerzug(von(x, "alt"), tag, x.basisplan)).toBe(true);
   });
 });
