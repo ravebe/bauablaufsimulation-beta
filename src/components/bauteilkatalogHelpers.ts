@@ -1,7 +1,11 @@
 // bauteilkatalogHelpers.ts — Zuordnung IFC-Objektname → Bauteil-Kürzel (AVOR-Bauteilkatalog),
 // ermöglicht einen automatischen Kürzel-Vorschlag je Task aus dessen verknüpften Bauteilen.
 import type { ApiInstance } from "../hooks/useApi";
-import { batchGetProperties } from "../hooks/useApi";
+import { ladeObjektAttribute, ladeObjektKlassen } from "./modelHelpers";
+import { artVonBauteil } from "./modellErkennung";
+import { begriffeVon } from "./begriffe";
+import { alleKuerzel, LEERE_STAMMDATEN } from "./stammdatenHelpers";
+import type { SimProjekt } from "../types";
 
 export interface KatalogEintrag { objektname: string; kuerzel: string; }
 
@@ -59,34 +63,23 @@ export function kuerzelFuerObjektname(name: string | undefined | null): string |
 
 export interface KuerzelVorschlag { kuerzel: string | null; uneindeutig: string[]; }
 
+/** Gibt es ein Kürzel in Tab Ressourcen nicht, gilt das nächstverwandte */
+const VERWANDT: Record<string, string[]> = { MB: ["BPL"], FU: ["BPL"], ES: ["EM"], LS: ["EM"], UZ: ["DB"], BR: ["WB"], SB: ["WB"] };
+
 /**
- * Ermittelt ein Kürzel aus den mit einem Task verknüpften Bauteilen (objektGuids, Format
- * "modelId:::runtimeId"). Genau ein übereinstimmendes Kürzel unter allen Treffern → kuerzel gesetzt.
- * Mehrere unterschiedliche Kürzel → kuerzel=null, uneindeutig listet die gefundenen Kürzel.
+ * Ermittelt ein Kürzel aus den mit einem Task verknüpften Bauteilen (objektGuids, Format "modelId:::runtimeId"): zuerst der genaue
+ * Objektname aus dem Katalog, sonst Bauteilart aus Attributen, Name, Typ oder IFC-Klasse (modellErkennung.ts). Genau ein Kürzel unter
+ * allen Treffern → kuerzel gesetzt. Mehrere unterschiedliche → kuerzel=null, uneindeutig listet sie.
  */
-export async function kuerzelVorschlag(api: ApiInstance, objektGuids: string[]): Promise<KuerzelVorschlag> {
-  const idsProModell = new Map<string, number[]>();
-  for (const guid of objektGuids) {
-    const sep = guid.indexOf(":::");
-    if (sep < 0) continue;
-    const modelId = guid.slice(0, sep);
-    const runtimeId = Number(guid.slice(sep + 3));
-    if (isNaN(runtimeId)) continue;
-    const liste = idsProModell.get(modelId) ?? [];
-    liste.push(runtimeId);
-    idsProModell.set(modelId, liste);
+export async function kuerzelVorschlag(api: ApiInstance, objektGuids: string[], sim?: Pick<SimProjekt, "stammdaten" | "begriffe">): Promise<KuerzelVorschlag> {
+  const klassen = new Map<string, string | null>(), jeModell = new Map<string, number[]>();
+  for (const g of objektGuids) { const [m, id] = g.split(":::"); if (id && !isNaN(Number(id))) jeModell.set(m, [...(jeModell.get(m) ?? []), Number(id)]); }
+  for (const [m, ids] of jeModell) for (const [id, k] of await ladeObjektKlassen(api, m, ids)) klassen.set(`${m}:::${id}`, k);
+  const vorhanden = new Set(alleKuerzel(sim?.stammdaten ?? LEERE_STAMMDATEN)), begriffe = begriffeVon(sim);
+  const gefunden = new Set<string>();
+  for (const [guid, werte] of await ladeObjektAttribute(api, objektGuids)) {
+    const k = kuerzelFuerObjektname(werte["Product||Product Name"]) ?? artVonBauteil({ guid, werte, klasse: klassen.get(guid) }, begriffe);
+    if (k) gefunden.add(vorhanden.size && !vorhanden.has(k) ? VERWANDT[k]?.find(v => vorhanden.has(v)) ?? k : k);
   }
-
-  const gefundeneKuerzel = new Set<string>();
-  for (const [modelId, ids] of idsProModell) {
-    const objekte = await batchGetProperties(api, modelId, ids);
-    for (const obj of objekte) {
-      const kuerzel = kuerzelFuerObjektname(obj.product?.name);
-      if (kuerzel) gefundeneKuerzel.add(kuerzel);
-    }
-  }
-
-  if (gefundeneKuerzel.size === 1) return { kuerzel: [...gefundeneKuerzel][0], uneindeutig: [] };
-  if (gefundeneKuerzel.size > 1) return { kuerzel: null, uneindeutig: [...gefundeneKuerzel] };
-  return { kuerzel: null, uneindeutig: [] };
+  return gefunden.size === 1 ? { kuerzel: [...gefunden][0], uneindeutig: [] } : { kuerzel: null, uneindeutig: [...gefunden] };
 }

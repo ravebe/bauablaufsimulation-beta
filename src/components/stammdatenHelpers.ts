@@ -589,14 +589,16 @@ export function standardStammdaten(): Stammdaten {
         { kuerzel: "DBS", bezeichnung: "Deckenschalung Sicht", leistungswertHProEinheit: null, anzahlPersonen: 6, chfProEinheit: null },
         { kuerzel: "UZ", bezeichnung: "Unterzugsschalung", leistungswertHProEinheit: 0.76, anzahlPersonen: 3, chfProEinheit: 71.1 },
         { kuerzel: "BPL", bezeichnung: "Bodenplatte", leistungswertHProEinheit: 0.797, anzahlPersonen: 4, chfProEinheit: 78.92 },
+        { kuerzel: "FU", bezeichnung: "Fundamentschalung", leistungswertHProEinheit: 0.797, anzahlPersonen: 4, chfProEinheit: 78.92 },
       ] },
-      { key: "bewehrung", label: "Bewehrung", einheit: "t", raten: [
-        { kuerzel: "BPL", bezeichnung: "Bodenplattenbewehrung", leistungswertHProEinheit: 3.5, anzahlPersonen: 5, chfProEinheit: 1.25 },
-        { kuerzel: "WB", bezeichnung: "Wandbewehrung", leistungswertHProEinheit: 4, anzahlPersonen: 4, chfProEinheit: 1.25 },
-        { kuerzel: "SB", bezeichnung: "Stützenbewehrung", leistungswertHProEinheit: 6, anzahlPersonen: 4, chfProEinheit: 1.25 },
-        { kuerzel: "BR", bezeichnung: "Brüstungsbewehrung", leistungswertHProEinheit: 5, anzahlPersonen: 4, chfProEinheit: 1.4 },
-        { kuerzel: "UZ", bezeichnung: "Unterzugsbewehrung", leistungswertHProEinheit: 5, anzahlPersonen: 4, chfProEinheit: 1.4 },
-        { kuerzel: "DB", bezeichnung: "Deckenbewehrung", leistungswertHProEinheit: 3.5, anzahlPersonen: 3, chfProEinheit: 1.25 },
+      { key: "bewehrung", label: "Bewehrung", einheit: "kg", raten: [
+        { kuerzel: "BPL", bezeichnung: "Bodenplattenbewehrung", leistungswertHProEinheit: 0.0035, anzahlPersonen: 5, chfProEinheit: 1.25 },
+        { kuerzel: "WB", bezeichnung: "Wandbewehrung", leistungswertHProEinheit: 0.004, anzahlPersonen: 4, chfProEinheit: 1.25 },
+        { kuerzel: "SB", bezeichnung: "Stützenbewehrung", leistungswertHProEinheit: 0.006, anzahlPersonen: 4, chfProEinheit: 1.25 },
+        { kuerzel: "BR", bezeichnung: "Brüstungsbewehrung", leistungswertHProEinheit: 0.005, anzahlPersonen: 4, chfProEinheit: 1.4 },
+        { kuerzel: "UZ", bezeichnung: "Unterzugsbewehrung", leistungswertHProEinheit: 0.005, anzahlPersonen: 4, chfProEinheit: 1.4 },
+        { kuerzel: "DB", bezeichnung: "Deckenbewehrung", leistungswertHProEinheit: 0.0035, anzahlPersonen: 3, chfProEinheit: 1.25 },
+        { kuerzel: "FU", bezeichnung: "Fundamentbewehrung", leistungswertHProEinheit: 0.0035, anzahlPersonen: 4, chfProEinheit: 1.25 },
       ] },
       { key: "beton", label: "Beton", einheit: "m³", raten: [
         { kuerzel: "BPL", bezeichnung: "Bodenplattenbeton", leistungswertHProEinheit: 0.2, anzahlPersonen: 4, chfProEinheit: 175.95 },
@@ -605,9 +607,13 @@ export function standardStammdaten(): Stammdaten {
         { kuerzel: "BR", bezeichnung: "Brüstungsbeton", leistungswertHProEinheit: 1.11, anzahlPersonen: 3, chfProEinheit: 264.58 },
         { kuerzel: "UZ", bezeichnung: "Unterzugsbeton", leistungswertHProEinheit: 0.715, anzahlPersonen: 3, chfProEinheit: 228.17 },
         { kuerzel: "DB", bezeichnung: "Deckenbeton", leistungswertHProEinheit: 0.281, anzahlPersonen: 4, chfProEinheit: 188.56 },
+        { kuerzel: "FU", bezeichnung: "Fundamentbeton", leistungswertHProEinheit: 0.6, anzahlPersonen: 4, chfProEinheit: 175.95 },
+        { kuerzel: "MB", bezeichnung: "Magerbeton", leistungswertHProEinheit: 0.5, anzahlPersonen: 4, chfProEinheit: 175.95 },
       ] },
       { key: "elemente_versetzen", label: "Elemente versetzen", einheit: "Stk./m²", kranpflichtig: true, raten: [
         { kuerzel: "EM", bezeichnung: "Elemente versetzen", leistungswertHProEinheit: 1.875, anzahlPersonen: 2, chfProEinheit: 2 },
+        { kuerzel: "ES", bezeichnung: "Elementstützen versetzen", leistungswertHProEinheit: 1.875, anzahlPersonen: 2, chfProEinheit: 2 },
+        { kuerzel: "LS", bezeichnung: "Lichtschächte versetzen", leistungswertHProEinheit: 4, anzahlPersonen: 2, chfProEinheit: 2 },
       ] },
       { key: "daemmung_horizontal", label: "Dämmung horizontal", einheit: "m²", raten: [
         { kuerzel: "DÄMH", bezeichnung: "Dämmungen horizontal XPS", leistungswertHProEinheit: 0.103, anzahlPersonen: 5, chfProEinheit: 50.55 },

@@ -46,6 +46,7 @@ import type { AutoVorgaengerModus } from "./autoVorgaenger";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
 import VorbereitenDialog from "./VorbereitenDialog";
+import AblaufAusModellDialog from "./AblaufAusModellDialog";
 import VorschlagLeiste from "./VorschlagLeiste";
 import { besteReihenfolge, zeitVorschlaege } from "./vorschlaege";
 import type { PersonalVorschlag } from "./vorschlaege";
@@ -127,6 +128,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   const [autoNachfuehren, setAutoNachfuehren] = useState(false);
   // «Bauablauf erstellen» (VorbereitenDialog.tsx); danach auf Wunsch direkt optimieren, sobald der neue Stand gilt
   const [vorbereitenOffen, setVorbereitenOffen] = useState<false | "beste" | "personal">(false); // "personal": auch mehr Personal war angehakt, danach neu rechnen und so vorschlagen
+  const [ausModellFuer, setAusModellFuer] = useState<string | null>(null); // «Bauablauf aus Modell erstellen»: Simulation, für die das Fenster offen ist
   const [personalEntfallen, setPersonalEntfallen] = useState(false); // mehr Personal war angehakt, bringt nach den Korrekturen aber nichts mehr
   const [optimierenDanach, setOptimierenDanach] = useState<false | "beste" | "personal">(false);
   // «Erst nach …» (ErstNachDialog.tsx): die beim Öffnen im Modell markierten Bauteile
@@ -474,6 +476,15 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     updateSim({ ...aktiveSim, tasks: neueTasks });
   }
 
+  const leerHinweis = !readOnly && aktiveSim ? (
+    <div style={{ display: "grid", justifyItems: "center", gap: 8, padding: "10px 8px", fontSize: 12, color: "var(--tc-text-2)" }}>
+      {aktiveSim.modelle.length > 0 ? <>
+        <div>Noch keine Tasks. Die App kann den Bauablauf aus dem Modell erstellen.</div>
+        <button className="tc-btn-primary" disabled={!api} onClick={() => setAusModellFuer(aktiveSim.id)}>Bauablauf aus Modell erstellen</button>
+        <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>Oder im Tab Projekt ein Gantt importieren.</div>
+      </> : <div>Noch keine Tasks. Wähle zuerst im Tab Projekt ein Modell aus.</div>}
+    </div>) : undefined;
+
   const gantt = (
     <GanttChart
       freieTageAusblenden={freieTageAus}
@@ -643,6 +654,11 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
           wirkung={async (neu, signal) => pruefeZeitplanBereitschaft(neu.tasks, neu.stammdaten ?? LEERE_STAMMDATEN).bereit ? besteReihenfolge(neu, (await mitTragfolge(neu)).basis, signal) : null}
           onSchliessen={() => setVorbereitenOffen(false)}
           onUebernehmen={(neu, optimieren) => { updateSim(neu.ablaufRegeln ? { ...neu, ablaufRegeln: regelnStempeln(aktiveSim.ablaufRegeln ?? [], neu.ablaufRegeln) } : neu); setVorbereitenOffen(false); setOptimierenOffen(false); setOptimierenDanach(optimieren && vorbereitenOffen); }} />
+      )}
+
+      {ausModellFuer === aktiveSim.id && api && !readOnly && (
+        <AblaufAusModellDialog key={`aus-modell-${aktiveSim.id}`} api={api} sim={aktiveSim} mitTragfolge={mitTragfolge} onSchliessen={() => setAusModellFuer(null)}
+          onUebernehmen={neu => { updateSim({ ...neu, ablaufRegeln: regelnStempeln([], neu.ablaufRegeln ?? []) }); setAusModellFuer(null); }} />
       )}
 
       {istWarnung && (
@@ -1032,7 +1048,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
           }} style={{ height: 6, cursor: "ns-resize", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <div style={{ width: 40, height: 3, background: "#d4dce4", borderRadius: 2 }} />
           </div>
-          <TabTasks
+          <TabTasks leerHinweis={leerHinweis}
             detailErsatz={unbenutztDetail}
             api={api}
             projectId={projectId}
@@ -1051,7 +1067,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
           />
         </>
       ) : (
-        <TabTasks
+        <TabTasks leerHinweis={leerHinweis}
           detailErsatz={unbenutztDetail}
           api={api}
           projectId={projectId}

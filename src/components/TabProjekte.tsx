@@ -35,6 +35,7 @@ interface Props {
   onKalender?: (simId: string) => void;
   onIfcExport?: (simId: string) => void;
   onVerlauf?: (simId: string) => void;
+  /** zum Tab Taskmanager, dort «Bauablauf aus Modell erstellen» */ onZuTaskmanager?: () => void;
   sims: SimProjekt[];
   setSims: React.Dispatch<React.SetStateAction<SimProjekt[]>>;
   aktivId: string | null;
@@ -49,7 +50,7 @@ interface Props {
   sichtbar?: boolean;
 }
 
-export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAktivId, onAktiveAuffrischen, person, sichtbar = true, onKalender, onIfcExport, onVerlauf, onModellGeladen }: Props) {
+export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAktivId, onAktiveAuffrischen, person, sichtbar = true, onKalender, onIfcExport, onVerlauf, onZuTaskmanager, onModellGeladen }: Props) {
   const [aufgeklappt, setAufgeklappt] = useState<string | null>(aktivId);
   // Sim-ID, deren Verknüpfungs-Aktion (Auto-Verknüpfung / Attribut-Tasks) nach Klick auf den Umschalter
   // eingeblendet ist — Klick ausserhalb oder Tab-Wechsel blendet sie wieder aus (Komponente bleibt gemountet,
@@ -597,6 +598,9 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
                   onInfoKlick={() => setGanttDetails(g => g === sim.id ? null : sim.id)}
                 />
 
+                {istAktiv && onZuTaskmanager && sim.modelle.length > 0 && sim.tasks.length === 0 && (
+                  <button className="tc-btn-primary" style={{ width: "100%", marginTop: 6 }} title="Ohne Gantt: Tasks, Mengen, Kräne und Regeln aus dem Modell, im Tab Taskmanager" onClick={onZuTaskmanager}>Kein Gantt? Aus Modell erstellen</button>
+                )}
                 {sim.modelle.length > 0 && (() => {
                   const offen = verknuepfOffen === sim.id;
                   return (

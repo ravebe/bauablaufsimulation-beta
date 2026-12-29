@@ -56,11 +56,12 @@ export function geschossRang(wert: string, b: AlleBegriffe = STANDARD_BEGRIFFE):
   return null;
 }
 
-/** Etappe 1, 2, … 10 — null = keine nummerierte Etappe */
-const etappenNr = (w: string, b: AlleBegriffe): number | null => {
+/** Etappe 1, 2, … 10 oder A, B, … — null = keine geordnete Etappe. blank: auch «A» oder «3» ohne das Wort davor (das Attribut heisst dann Etappe) */
+export const etappenNr = (w: string, b: AlleBegriffe = STANDARD_BEGRIFFE, blank = false): number | null => {
   if (enthaeltBegriff(w, b.kranfundament)) return 0; // der Kran steht vor allem andern
-  const muster = alsMuster(b.etappen), m = muster ? w.match(new RegExp(`^(?:${muster})[. ]*(\\d+)`, "i")) : null;
-  return m ? Number(m[1]) : null;
+  if (etappeUnbekannt(w, b)) return null;
+  const muster = alsMuster(b.etappen), m = (muster ? w.match(new RegExp(`^(?:${muster})(?:[. ]*(\\d+)|[. ]+([A-Z])(?![\\p{L}\\d]))`, "iu")) : null) ?? (blank ? w.trim().match(/^(?:(\d{1,3})|([A-Z]))(?![\p{L}\d])/iu) : null);
+  return !m ? null : m[1] ? Number(m[1]) : m[2].toUpperCase().charCodeAt(0) - 64;
 };
 
 /** Etappenname ohne das Wort davor: «Et. X» → «X» */
@@ -82,7 +83,8 @@ export const istSammelgruppe = (w: string, b: AlleBegriffe = STANDARD_BEGRIFFE):
   return /^\d+ ?[-–] ?\d+$/.test(rest) || b.alleEtappen.some(a => !!a.trim() && new RegExp(`^${alsMuster([a])}[\\p{L}]*$`, "iu").test(rest));
 };
 
-const gruppenRang = (w: string, b: AlleBegriffe) => geschossRang(w, b) ?? etappenNr(w, b);
+// Gruppen, die nur «A» oder «3» heissen, stehen in ihrer natürlichen Folge
+const gruppenRang = (w: string, b: AlleBegriffe) => geschossRang(w, b) ?? etappenNr(w, b, /^(\d{1,3}|[A-Z])$/i.test(w.trim()));
 
 /** Reihenfolge der Gruppen einer Ebene: Geschosse von unten nach oben, Etappen nach Nummer, übrige danach wie im Gantt. Eine von Hand
  *  festgelegte Reihenfolge (Begriffe → reihenfolge) geht vor; Werte, die darin fehlen, kommen an ihre übliche Stelle */
@@ -100,15 +102,16 @@ export const unbekannteWerte = (werte: string[], b: AlleBegriffe = STANDARD_BEGR
 /** Vorschlag [Ebene 1, Ebene 2]: Quelle, deren Werte mehrheitlich Etappen bzw. Geschosse sind ("" = nicht gefunden) */
 export function quellenVorschlag(tasks: Task[], b: AlleBegriffe = STANDARD_BEGRIFFE): [string, string] {
   const liste = blaetter(tasks);
-  const beste = (passt: (w: string) => boolean) => {
+  const beste = (passt: (w: string, quelle: string) => boolean) => {
     let id = "", max = 0;
     for (const q of gruppenQuellen(tasks, b.trenner)) {
-      const treffer = liste.filter(t => passt(quellenWert(t, q.id, b.trenner))).length;
+      const treffer = liste.filter(t => passt(quellenWert(t, q.id, b.trenner), q.id)).length;
       if (treffer > max && treffer * 2 > q.anzahl) { id = q.id; max = treffer; }
     }
     return id;
   };
-  const etappe = beste(w => etappenNr(w, b) !== null), geschoss = beste(w => geschossRang(w, b) !== null);
+  // Heisst die Spalte oder das Attribut nach einer Etappe, genügt «A» oder «3» als Wert
+  const etappe = beste((w, q) => etappenNr(w, b, !q.startsWith("name:") && enthaeltBegriff(q, b.etappen.filter(x => x.length > 3))) !== null), geschoss = beste(w => geschossRang(w, b) !== null);
   return etappe ? [etappe, geschoss] : [geschoss, ""];
 }
 

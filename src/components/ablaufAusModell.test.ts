@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import type { SimProjekt, Task } from "../types";
+import type { Bauteil } from "./modellErkennung";
+import { artAusText, artVonBauteil, modellErkennen } from "./modellErkennung";
+import { ablaufErstellen, einordnen, etappenJeKran, formelFuer } from "./ablaufAusModell";
+import type { KranWahl } from "./ablaufAusModell";
+import { rechneLauf } from "./optimierLauf";
+import { bauablaufReihenfolge } from "./gruppenReihenfolge";
+import { berechneMenge } from "./formelHelpers";
+import { etappenNr } from "./gruppieren";
+import { kuerzelVorschlag } from "./bauteilkatalogHelpers";
+
+const sim = { id: "s", name: "Test", tasks: [], modelle: [{ id: "m", name: "m" }] } as unknown as SimProjekt;
+const box = (x: number, z: number, h = 1) => ({ x1: x, y1: 0, x2: x + 5, y2: 5, z1: z, z2: z + h });
+let nr = 0;
+const teil = (werte: Record<string, string>, b?: Bauteil["box"], klasse?: string): Bauteil => ({ guid: `m:::${++nr}`, werte, klasse, box: b });
+
+/** Aufbau A: eigene Psets mit «A», «B», «C» und Bauteiltyp */
+function eigenePsets(): Bauteil[] {
+  const l: Bauteil[] = [];
+  ["A", "B", "C"].forEach((e, i) => {
+    const t = (typ: string, g: string, z: number, mehr: Record<string, string> = {}) => l.push(teil({ "Ablauf||Etappe": e, "Ablauf||Geschoss": g, "Ausmass||Bauteiltyp": typ, "Ausmass||Volumen netto": "20", "Ablauf||Nr": String(l.length), ...mehr }, box(i * 20, z)));
+    t("Magerbeton", "UG", -1.2); t("Einzelfundament", "UG", -1); t("Bodenplatte", "UG", 0);
+    t("Ortbetonwand", "UG", 1, { "Ausmass||Schalungsfläche Wände": "160", "Ausmass||Schalungsfläche Leibungen": "4" });
+    t("Ortbetondecke", "UG", 3); t("Ortbetonwand", "EG", 4, { "Ausmass||Schalungsfläche Wände": "160" }); t("Ortbetondecke", "EG", 6);
+  });
+  return l;
+}
+/** Aufbau B: «Et. 1», Geschoss mit Nummer, Art nur im Namen */
+function nurNamen(): Bauteil[] {
+  return ["Et. 1", "Et. 2"].flatMap((e, i) => [["Fundament", "01 UG", -1], ["Bodenplatte", "01 UG", 0], ["Wand", "01 UG", 1], ["Decke", "01 UG", 3], ["Wand", "02 EG", 4], ["Decke", "02 EG", 6]]
+    .map(([n, g, z]) => teil({ "Product||Product Name": `${n} 30cm`, "Planung||Bauetappe": e, "Lage||Stockwerk": String(g), "BaseQuantities||NetVolume": "12" }, box(i * 20, Number(z)))));
+}
+const planen = (teile: Bauteil[], kraene: (etappen: string[]) => KranWahl[], nacheinander = true) => {
+  const e = einordnen(teile, modellErkennen(teile).wahl, sim), r = ablaufErstellen(sim, e, { baubeginn: "2027-01-01", etappen: e.etappen, kraene: kraene(e.etappen), nacheinander }), s = r.sim;
+  const l = rechneLauf({ tasks: s.tasks, stammdaten: s.stammdaten!, kalender: s.kalender!, kraene: s.kraene!, einheit: "tage", reihenfolge: "gruppen", luecken: true, optionen: { gruppen: bauablaufReihenfolge(s), abBeginn: true, baubeginn: s.baubeginn } });
+  const task = (n: string): Task => { const t = l.tasks.find(x => x.name === n); if (!t) throw new Error(`${n} fehlt: ${l.tasks.map(x => x.name).join(", ")}`); return t; };
+  return { ...r, e, task, abgebrochen: l.abgebrochen };
+};
+
+describe("Modell erkennen", () => {
+  it("findet Etappe, Geschoss und Art in eigenen Psets", () => {
+    expect(modellErkennen(eigenePsets()).wahl).toEqual({ etappe: "Ablauf||Etappe", geschoss: "Ablauf||Geschoss", art: "Ausmass||Bauteiltyp" });
+  });
+  it("findet sie auch bei anderem Aufbau", () => {
+    expect(modellErkennen(nurNamen()).wahl).toEqual({ etappe: "Planung||Bauetappe", geschoss: "Lage||Stockwerk", art: "Product||Product Name" });
+  });
+  it("liest die Bauteilart aus Text und IFC-Klasse", () => {
+    expect(["Ortbetonwand", "Dämmung unter Bodenplatte", "Frostriegel", "Lichtschacht", "Fertigteil-Stütze", "Xyz"].map(t => artAusText(t))).toEqual(["WB", "DÄMH", "FU", "LS", "ES", null]);
+    expect(artVonBauteil(teil({}, undefined, "IfcColumn"))).toBe("SB");
+    expect(artVonBauteil(teil({ "Mengen||Bauteiltyp": "Stütze", "Mengen||Herstellung": "Fertigteil" }))).toBe("ES");
+  });
+  it("Etappen mit Buchstaben und Nummern", () => {
+    expect([etappenNr("Etappe A"), etappenNr("Etappe B"), etappenNr("Et. 3")].every(x => x !== null)).toBe(true);
+    expect(etappenNr("Etappen")).toBeNull();
+    expect(etappenNr("A")).toBeNull();
+    expect(etappenNr("A", undefined, true)).not.toBeNull();
+  });
+});
+
+describe("einordnen", () => {
+  it("«A/B» kommt zur ersten Etappe, Fehlendes nach der Lage", () => {
+    const l = eigenePsets(), beide = teil({ "Ablauf||Etappe": "A/B", "Ausmass||Bauteiltyp": "Ortbetonwand", "Ablauf||Geschoss": "UG" }, box(18, 1)), ohne = teil({ "Ausmass||Bauteiltyp": "Ortbetonwand" }, box(41, 4));
+    const e = einordnen([...l, beide, ohne], modellErkennen(l).wahl, sim), von = (t: Bauteil) => e.teile.find(x => x.t === t)!;
+    expect(e.etappen).toEqual(["Etappe A", "Etappe B", "Etappe C"]);
+    expect(von(beide).etappe).toBe("Etappe A");
+    expect([von(ohne).etappe, von(ohne).geschoss, e.nachLage]).toEqual(["Etappe C", "EG", 2]);
+  });
+  it("ohne Geschoss-Attribut zählen die Höhen der Decken", () => {
+    expect(einordnen(eigenePsets(), { etappe: "Ablauf||Etappe", geschoss: "", art: "Ausmass||Bauteiltyp" }, sim).geschosse).toEqual(["Ebene 1", "Ebene 2"]);
+  });
+});
+
+describe("etappenJeKran", () => {
+  it("die Etappe auf der Grenze bauen beide Kräne", () => {
+    expect(etappenJeKran(["A", "B", "C"], 2)).toEqual([["A", "B"], ["B", "C"]]);
+    expect(etappenJeKran(["A", "B"], 2)).toEqual([["A"], ["B"]]);
+    expect(etappenJeKran(["A", "B"], 1)).toEqual([["A", "B"]]);
+  });
+});
+
+describe("Mengen", () => {
+  it("addiert Schalungsflächen desselben Psets, fehlende zählen nicht", () => {
+    const f = formelFuer("schalung", "WB", eigenePsets().filter(t => t.werte["Ausmass||Bauteiltyp"] === "Ortbetonwand"))!;
+    expect(f).toEqual({ formel: "SUM({Ausmass||Schalungsfläche Leibungen}, {Ausmass||Schalungsfläche Wände})", geschaetzt: false });
+    expect(berechneMenge(f.formel, [{ guid: "1", werte: { "Ausmass||Schalungsfläche Wände": "160" } }]).wert).toBe(160);
+    expect(berechneMenge(f.formel, [{ guid: "1", werte: {} }]).objekte[0].quelle).toBe("fehler");
+  });
+  it("schätzt die Bewehrung aus dem Volumen", () => {
+    expect(formelFuer("bewehrung", "WB", eigenePsets())).toEqual({ formel: "{Ausmass||Volumen netto}*100", geschaetzt: true });
+  });
+});
+
+describe("Bauablauf aus Modell", () => {
+  const zweiKraene = (e: string[]) => etappenJeKran(e, 2).map((etappen, i) => ({ wochen: i * 3, etappen }));
+  it("zwei Kräne, der zweite 3 Wochen später, Start mit Etappe A", () => {
+    const p = planen(eigenePsets(), zweiKraene);
+    expect([p.abgebrochen, p.bericht.start, p.bericht.tasks, p.bericht.ohneArt, p.bericht.ohneMenge]).toEqual([false, "2027-01-04", 21, 0, 0]);
+    expect(p.sim.kraene!.map(k => k.verfuegbarVon)).toEqual([undefined, "2027-01-25"]);
+    expect(p.task("Magerbeton UG Etappe A").start).toBe("2027-01-04");
+    expect(p.task("Magerbeton UG Etappe B").kraene).toHaveLength(2);
+    expect(p.task("Magerbeton UG Etappe B").start > p.task("Bodenplatte UG Etappe A").end).toBe(true);
+    expect(p.task("Magerbeton UG Etappe C").start >= "2027-01-25").toBe(true);
+  });
+  it("baut in der richtigen Folge, bei beiden Modellaufbauten", () => {
+    for (const [l, folge] of [[eigenePsets(), ["Magerbeton UG", "Fundamente UG", "Bodenplatte UG", "Wände UG", "Decke UG", "Wände EG", "Decke EG"].map(x => `${x} Etappe A`)],
+      [nurNamen(), ["Fundamente 01 UG", "Bodenplatte 01 UG", "Wände 01 UG", "Decke 01 UG", "Wände 02 EG", "Decke 02 EG"].map(x => `${x} Et. 1`)]] as const) {
+      const p = planen(l, e => [{ wochen: 0, etappen: e }]);
+      for (let i = 1; i < folge.length; i++) expect(p.task(folge[i]).start > p.task(folge[i - 1]).end, `${folge[i]} nach ${folge[i - 1]}`).toBe(true);
+    }
+  });
+  it("rechnet auch ohne Kran, ohne Etappen und mit unbekannten Bauteilen", () => {
+    const l = [teil({ "Product||Product Name": "Wand" }, box(0, 0)), teil({ "Product||Product Name": "Zz" }, box(0, 0))], p = planen(l, () => []);
+    expect([p.abgebrochen, p.bericht.tasks, p.bericht.ohneArt, p.sim.kraene!.length]).toEqual([false, 2, 1, 0]);
+  });
+});
+
+it("kuerzelVorschlag erkennt die Bauteilart ohne passenden Katalog", async () => {
+  const api = { viewer: { getObjectProperties: async (_m: string, ids: number[]) => ids.map(id => ({ id, class: "IfcWall", properties: [{ name: "Mengen", properties: [{ name: "Bauteiltyp", value: "Ortbetonwand" }] }] })) } };
+  expect(JSON.stringify(await kuerzelVorschlag(api as never, ["m:::1"], sim))).toContain("WB");
+});
