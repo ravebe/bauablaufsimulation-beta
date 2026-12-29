@@ -409,6 +409,7 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
     };
     setSims(prev => [kopie, ...prev]);
     setAktivId(kopie.id);
+    void modelleZeigen(kopie.id, kopie.modelle);
     setAufgeklappt(kopie.id);
     setKopierDialog(null);
   }
@@ -418,7 +419,10 @@ export default function TabProjekte({ api, laedt, sims, setSims, aktivId, setAkt
     setSims(prev => prev.filter(s => s.id !== simId));
     if (aktivId === simId) {
       const rest = sims.filter(s => s.id !== simId);
-      if (rest.length > 0) setAktivId(rest[0].id);
+      if (rest.length > 0) {
+        setAktivId(rest[0].id);
+        void modelleZeigen(rest[0].id, rest[0].modelle);
+      }
     }
   }
 
