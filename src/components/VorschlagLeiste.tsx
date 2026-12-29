@@ -25,7 +25,7 @@ interface Props {
   onReihenfolge: (r: OptimierReihenfolge) => void;
   onPersonal: (p: PersonalVorschlag) => void;
   onVorbereiten: () => void;
-  onTask: (id: string) => void;
+  /** Task wählen und die Bauteile im Modell markieren */ onTask: (id: string, guids: string[]) => void;
 }
 interface Stand { sim: SimProjekt; modellStand?: number; zeit: ZeitVorschlaege; tragfolge: Tragfolge | null; versuch: number }
 
@@ -97,18 +97,18 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
   if (grundlagen.length) eintraege.push({ id: `grundlagen|${grundlagen.map(g => g.text).join("|")}`, titel: "Grundlagen", wirkung: "prüfen",
     text: <>{grundlagen.map(g => <div key={g.id}>{g.text}.</div>)}Termine und Kosten hängen davon ab.</>, knopf: knopf("Beheben …", onVorbereiten) });
   // Je Task die Decke, die am spätesten fertig wird
-  const zuFrueh = new Map<string, { task: Task; decke: Task }>();
+  const zuFrueh = new Map<string, { task: Task; decke: Task; guids: string[] }>();
   for (const p of aktuell?.tragfolge?.zuFrueh ?? []) {
     const task = sim.tasks.find(t => t.id === p.task), decke = sim.tasks.find(t => t.id === p.decke);
-    if (task && decke && (zuFrueh.get(p.task)?.decke.end ?? "") < decke.end) zuFrueh.set(p.task, { task, decke });
+    if (task && decke && (zuFrueh.get(p.task)?.decke.end ?? "") < decke.end) zuFrueh.set(p.task, { task, decke, guids: p.guids ?? task.objektGuids });
   }
   const ohneDecke = [...zuFrueh.values()].sort((a, b) => a.task.start.localeCompare(b.task.start));
   if (ohneDecke.length) eintraege.push({ id: `ohneDecke|${ohneDecke.map(v => v.task.id).sort().join("|")}`, titel: "Beginnt vor der Decke darunter", wirkung: "prüfen",
-    text: <>Diese Wände oder Stützen beginnen, bevor die Decke oder Bodenplatte fertig ist, auf der sie im Modell stehen. «Auslastung optimieren» lässt sie warten.
-      {ohneDecke.slice(0, 5).map(({ task: t, decke }) => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
+    text: <>Diese Wände oder Stützen beginnen, bevor die Decke oder Bodenplatte fertig ist, auf der sie im Modell stehen. «Auslastung optimieren» lässt sie warten. «Zeigen» markiert sie und ihre Decke im Modell.
+      {ohneDecke.slice(0, 5).map(({ task: t, decke, guids }) => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
         <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name}</span>
-          <span style={{ color: "var(--tc-text-3)" }}>ab {datum(t.start)}, «{decke.name}» erst am {datum(decke.end)} fertig</span></span>
-        {knopf("Zeigen", () => onTask(t.id))}</div>)}
+          <span style={{ color: "var(--tc-text-3)" }}>{guids.length} von {t.objektGuids.length} Bauteilen, ab {datum(t.start)}. «{decke.name}» ist erst am {datum(decke.end)} fertig.</span></span>
+        {knopf("Zeigen", () => onTask(t.id, [...guids, ...decke.objektGuids]))}</div>)}
       {ohneDecke.length > 5 && <div style={{ marginTop: 3 }}>… und {ohneDecke.length - 5} weitere</div>}</>, knopf: null });
   const verstreut = (aktuell?.tragfolge?.verstreut ?? []).flatMap(v => { const task = sim.tasks.find(t => t.id === v.id); return task ? [{ task, ausserhalb: v.ausserhalb }] : []; });
   if (verstreut.length) eintraege.push({ id: `verstreut|${verstreut.map(v => v.task.id).sort().join("|")}`, titel: "Task über mehrere Geschosse", wirkung: "prüfen",
@@ -116,7 +116,7 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, pause, mitTr
       {verstreut.slice(0, 5).map(({ task: t, ausserhalb }) => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
         <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name}</span>
           <span style={{ color: "var(--tc-text-3)" }}>{ausserhalb} von {t.objektGuids.length} Bauteilen</span></span>
-        {knopf("Zeigen", () => onTask(t.id))}</div>)}
+        {knopf("Zeigen", () => onTask(t.id, t.objektGuids))}</div>)}
       {verstreut.length > 5 && <div style={{ marginTop: 3 }}>… und {verstreut.length - 5} weitere</div>}</>, knopf: null });
 
   if (aktuell && aktuell.versuch >= LAGE_VERSUCHE && (!aktuell.tragfolge || lageLueckenhaft(aktuell.tragfolge))) { const l = aktuell.tragfolge?.ohneLage;

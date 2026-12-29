@@ -1,4 +1,4 @@
-// ErstNachDialog.tsx — Tab Bauteile → im Modell markierte Bauteile → «Erst nach …»: ein Satz, «erst nach» (Decke) und freiwillig «aber vor»
+// ErstNachDialog.tsx — Tab Taskmanager → im Modell markierte Bauteile → «Erst nach …»: ein Satz, «erst nach» (Decke) und freiwillig «aber vor»
 // (Wand). Beides ist eine Bauteilart, dann findet die App je Task den zugehörigen, oder wird im Modell angeklickt. Konflikte und das neue
 // Bauende stehen da, bevor etwas geändert wird. Rechenteil in erstNach.ts.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +21,7 @@ interface Props {
   api: ApiInstance | null; sim: SimProjekt;
   /** markierte Bauteile beim Öffnen ("modelId:::runtimeId") */ markiert: ReadonlySet<string>;
   /** «Auslastung optimieren» ist möglich */ optimierbar: boolean;
+  /** Bestehende Reihenfolge ändern (Tab Bauablauf): Bauteile der Tasks, die vorher und nachher kommen */ bisher?: Record<Seite, ReadonlySet<string>>;
   onSchliessen: () => void; onUebernehmen: (sim: SimProjekt, optimieren: boolean) => void;
 }
 
@@ -35,14 +36,14 @@ const SEITEN: Seite[] = ["nach", "vor"];
 const LEER: ReadonlySet<string> = new Set();
 const TAKT_MS = 200; // jeder Klick ersetzt die Auswahl im Viewer: Bei längerem Takt ging von zwei raschen Klicks der erste verloren
 
-export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar, onSchliessen, onUebernehmen }: Props) {
+export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar, bisher, onSchliessen, onUebernehmen }: Props) {
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, begriffe = useMemo(() => begriffeVon(sim), [sim]);
   const [markiert, setMarkiert] = useState(anfang); // im Dialog erweiterbar, z.B. um Bauteile anderer Geschosse
   const eigene = useMemo(() => auswahlTeile(sim.tasks, markiert), [sim.tasks, markiert]);
   const { arten, vorschlag } = useMemo(() => zielArten(sim.tasks, eigene, stammdaten, begriffe), [sim.tasks, eigene, stammdaten, begriffe]);
-  const [art, setArt] = useState<Record<Seite, string>>({ nach: vorschlag, vor: KEINS });
-  const [picks, setPicks] = useState<Record<Seite, ReadonlySet<string>>>({ nach: LEER, vor: LEER }); // im Modell gewählt
-  const [pickt, setPickt] = useState<Seite | "eigene" | null>(null); // Klicks im Modell gelten für dieses Feld
+  const [art, setArt] = useState<Record<Seite, string>>(bisher ? { nach: bisher.nach.size ? MODELL : KEINS, vor: bisher.vor.size ? MODELL : KEINS } : { nach: vorschlag, vor: KEINS });
+  const [picks, setPicks] = useState<Record<Seite, ReadonlySet<string>>>(bisher ?? { nach: LEER, vor: LEER }); // im Modell gewählt
+  const [pickt, setPickt] = useState<Seite | "eigene" | null>(anfang.size ? null : "eigene"); // Klicks im Modell gelten für dieses Feld
   const [wahl, setWahl] = useState<Record<string, string>>({}); // "nach|Task" → KEINS oder von Hand gewählter Task
   const [bleibt, setBleibt] = useState<ReadonlySet<string>>(LEER); // Tasks, die ganz verschoben werden, obwohl nur ein Teil markiert ist
   const [neueNamen, setNeueNamen] = useState<Record<string, string>>({}); // Task → Name für den neuen Task
@@ -202,7 +203,7 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
       <div role="dialog" aria-modal={!pickt} aria-label="Bauteile einordnen" style={{ pointerEvents: "auto", background: "#fff", borderRadius: 8, overflow: "hidden", width: "min(460px, 100%)", maxHeight: "100%", display: "flex", flexDirection: "column", boxShadow: "0 8px 30px rgba(0,0,0,.25)", fontFamily: "var(--tc-font)", fontSize: 12, color: "var(--tc-text-2)" }}
         onClick={e => e.stopPropagation()}>
         <div style={{ overflowY: "auto", padding: "12px 16px 8px", minHeight: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: "var(--tc-text)" }}>{n(bauteile, "Bauteil", "Bauteile")} einordnen</div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: "var(--tc-text)" }}>{bauteile ? n(bauteile, "Bauteil", "Bauteile") : "Bauteile"} einordnen</div>
           {feld("nach", "Erst nach", "egal")}
           {feld("vor", "Aber vor (freiwillig)", "egal")}
           <div style={{ marginTop: 10 }}>{teile.map(z => (

@@ -38,7 +38,7 @@ export default function PlausiHinweis({ sim, updateSim, preise = false }: {
                 {manuell > 0 && ` Davon ${manuell === 1 ? "1 Wert" : `${manuell} Werte`} von Hand gesetzt.`}
               </div>
               {updateSim && <button className="tc-btn-primary" style={{ flex: "none" }} onClick={korrigieren}
-                title="Übernimmt die richtigen Mengen. Einzeln auswählen: Tab Bauteile → Werkzeuge → «Bauablauf erstellen».">Mengen korrigieren</button>}
+                title="Übernimmt die richtigen Mengen. Einzeln auswählen: Tab Taskmanager → Werkzeuge → «Bauablauf erstellen».">Mengen korrigieren</button>}
             </div>
           )}
           {ohnePreis.length > 0 && <div><b>Einheitspreis prüfen</b> (Tab Ressourcen): {ohnePreis.map(p => `${p.bezeichnung || p.kuerzel} ${p.preis === null ? "leer" : `${p.preis} CHF`}`).join(", ")}.</div>}

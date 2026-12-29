@@ -1,4 +1,4 @@
-// exportEintraege.ts — Export-Einträge (alle Gantt-Formate + IFC 4D) für die ⋮-Menüs in Tab Bauteile und
+// exportEintraege.ts — Export-Einträge (alle Gantt-Formate + IFC 4D) für die ⋮-Menüs in Tab Taskmanager und
 // Tab Abspielen (PunkteMenu). Das ⋮ der Simulationskarte (SimKebabMenu.tsx) nutzt dieselben Formate.
 import type { SimProjekt } from "../types";
 import { EXPORT_FORMATE } from "./ganttExportFormate";

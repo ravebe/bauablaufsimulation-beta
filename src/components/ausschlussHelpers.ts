@@ -54,7 +54,7 @@ export function unverknuepfteGuids(alle: string[], sim: SimProjekt): string[] {
   return alle.filter(g => !belegt.has(g));
 }
 
-/** Inhalt der zwei Zeilen in Tab Bauteile; offen = null, solange die Bauteile noch gezählt werden */
+/** Inhalt der zwei Zeilen in Tab Taskmanager; offen = null, solange die Bauteile noch gezählt werden */
 export function unbenutzteListen(sim: SimProjekt, alleGuids: string[] | null): { offen: string[] | null; entfernt: string[] } {
   return { offen: alleGuids ? unverknuepfteGuids(alleGuids, sim) : null, entfernt: (sim.ausgeschlossen ?? []).map(a => a.guid) };
 }

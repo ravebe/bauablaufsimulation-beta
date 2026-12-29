@@ -17,6 +17,8 @@ import TabAbspielen from "./components/TabAbspielen";
 import TabKalkulation from "./components/TabKalkulation";
 import TabRessourcen from "./components/TabRessourcen";
 import TabAvor from "./components/TabAvor";
+import TabBauablauf from "./components/TabBauablauf";
+import { useTragfolge } from "./hooks/useTragfolge";
 import TabKosten from "./components/TabKosten";
 import TabBasisplan from "./components/TabBasisplan";
 import TabBaufortschritt from "./components/TabBaufortschritt";
@@ -33,11 +35,11 @@ import { setzeArbeitszeit } from "./components/zeitHelpers";
 import { effektiveArbeitszeit } from "./components/stammdatenHelpers";
 import "./App.css";
 
-export type Tab = "projekte" | "bauteile" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "basisplan" | "baufortschritt" | "sollist";
+export type Tab = "projekte" | "bauteile" | "bauablauf" | "abspielen" | "kalkulation" | "ressourcen" | "avor" | "kosten" | "basisplan" | "baufortschritt" | "sollist";
 export type TabGruppe = "haupt" | "erweitert" | "sollist";
 /** Seiten der Tab-Leiste von links nach rechts — die Pfeile am Rand blättern um eine Seite */
 const TAB_SEITEN: { gruppe: TabGruppe; tabs: Tab[]; titel: string }[] = [
-  { gruppe: "haupt", tabs: ["projekte", "bauteile", "abspielen"], titel: "Projekte / Bauteile / Abspielen anzeigen" },
+  { gruppe: "haupt", tabs: ["projekte", "bauteile", "bauablauf", "abspielen"], titel: "Projekte / Taskmanager / Bauablauf / Abspielen anzeigen" },
   { gruppe: "erweitert", tabs: ["ressourcen", "kalkulation", "avor", "kosten"], titel: "Ressourcen / Kalkulation / AVOR / Kosten anzeigen" },
   { gruppe: "sollist", tabs: ["basisplan", "baufortschritt", "sollist"], titel: "Basisplan / Baufortschritt / Soll-Ist anzeigen" },
 ];
@@ -65,9 +67,9 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   // «Zur Kranoptik» (Tab Ressourcen → Kräne & Personal): zu Tab AVOR, dort die Kranoptik aufklappen und hinscrollen
   const [kranoptikSignal, setKranoptikSignal] = useState(0);
   const zuKranoptik = () => { setTabGruppe("erweitert"); setAktTab("avor"); setKranoptikSignal(n => n + 1); };
-  // «bearbeiten →» (Dialog Auslastung optimieren → Nach Gruppen): zu Tab Ressourcen → Bauablauf → 2. Reihenfolge
+  // «bearbeiten →» (Dialog Auslastung optimieren → Nach Gruppen): zu Tab Bauablauf → 2. Reihenfolge
   const [bauablaufSignal, setBauablaufSignal] = useState(0);
-  const zuBauablauf = () => { setTabGruppe("erweitert"); setAktTab("ressourcen"); setBauablaufSignal(n => n + 1); };
+  const zuBauablauf = () => { setTabGruppe("haupt"); setAktTab("bauablauf"); setBauablaufSignal(n => n + 1); };
   useEffect(() => {
     const seite = TAB_SEITEN.find(s => s.tabs.includes(aktTab));
     if (seite) letzterTab.current[seite.gruppe] = aktTab;
@@ -119,12 +121,13 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   // Zugriffskontrolle — Regeln zentral in zugriff.ts
   const readOnly = !darfBearbeiten(aktiveSim, userId);
   const andererBearbeiter = usePresence(api, aktiveSim, userId, userName);
-  // Aus der Simulation entfernte Bauteile im Modell ausgeblendet halten (Tab Bauteile → "Aus Simulation entfernt")
+  // Aus der Simulation entfernte Bauteile im Modell ausgeblendet halten (Tab Taskmanager → "Aus Simulation entfernt")
   // Klick auf den Titel / die aktive Simulationskarte → nochmals ausblenden (Modell beim Start nicht fertig geladen)
   const [ausblendenAuffrischen, setAusblendenAuffrischen] = useState(0);
   // Viewer zeigt nach einem Modellwechsel eine andere Version: ausgeschlossene Bauteile neu ausblenden, Bauteile neu zählen
   const [modellStand, setModellStand] = useState(0);
   const modellGeladen = () => { setModellStand(n => n + 1); setAusblendenAuffrischen(n => n + 1); };
+  const mitTragfolge = useTragfolge(api, modellStand);
   const darstellungAuffrischen = () => setAusblendenAuffrischen(n => n + 1);
   useAusgeschlosseneAusblenden(api, aktiveSim, geladeneModelle, ausblendenAuffrischen);
   // Nur Sims anzeigen die nicht "none" sind
@@ -142,7 +145,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   const sortDropdownRef = useClickOutside<HTMLDivElement>(sortDropdown, () => setSortDropdown(false));
   const optionsDropdownRef = useClickOutside<HTMLDivElement>(optionsDropdown, () => setOptionsDropdown(false));
   const [zugriffsManagerOffen, setZugriffsManagerOffen] = useState(false);
-  // Dialoge je Simulation (aus dem ⋮ der Simulationskarte bzw. Tab Bauteile/Abspielen für die aktive)
+  // Dialoge je Simulation (aus dem ⋮ der Simulationskarte bzw. Tab Taskmanager/Abspielen für die aktive)
   const [kalenderSimId, setKalenderSimId] = useState<string | null>(null);
   const [ifcExportSimId, setIfcExportSimId] = useState<string | null>(null);
   const kalenderSim = kalenderSimId ? sims.find(s => s.id === kalenderSimId) ?? null : null;
@@ -266,7 +269,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
             </button>
             {optionsDropdown && (
               <div className="tc-header-dropdown" style={{ right: 0, left: "auto", minWidth: 210 }} onClick={e => e.stopPropagation()}>
-                {/* Export, Kalender, Frühere Versionen: im ⋮ der Simulationskarte (Tab Projekt); Export auch im ⋮ von Tab Bauteile/Abspielen */}
+                {/* Export, Kalender, Frühere Versionen: im ⋮ der Simulationskarte (Tab Projekt); Export auch im ⋮ von Tab Taskmanager/Abspielen */}
                 <div className="tc-header-dropdown-item"
                   onClick={() => { setZugriffsManagerOffen(true); setOptionsDropdown(false); }}>
                   <div>
@@ -366,7 +369,17 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
               <path d="M8 1.5L14.5 5v6L8 14.5 1.5 11V5L8 1.5z"/>
               <path d="M8 14.5V8M1.5 5L8 8M14.5 5L8 8"/>
             </svg>
-            <span>Bauteile</span>
+            <span>Taskmanager</span>
+          </button>
+          <button
+            className={`tc-tab ${aktTab === "bauablauf" ? "active" : ""}`}
+            onClick={() => setAktTab("bauablauf")}
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" width="16" height="16">
+              <rect x="1.5" y="2" width="5" height="4" rx="0.5"/><rect x="9.5" y="10" width="5" height="4" rx="0.5"/>
+              <path d="M4 6v6h5M7.2 10.2L9 12l-1.8 1.8"/>
+            </svg>
+            <span>Bauablauf</span>
           </button>
           <button
             className={`tc-tab ${aktTab === "abspielen" ? "active" : ""}`}
@@ -473,7 +486,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
           </FehlerGrenze>
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "bauteile" ? "block" : "none" }}>
-          <FehlerGrenze bereich="Tab Bauteile">
+          <FehlerGrenze bereich="Tab Taskmanager">
             <TabBauteile
               api={api}
               modellStand={modellStand}
@@ -490,8 +503,15 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
               ganttHier={ganttTab === "bauteile"}
               onIfcExport={aktiveIfcExport}
               onZuBauablauf={zuBauablauf}
+              mitTragfolge={mitTragfolge}
             />
           </FehlerGrenze>
+        </div>
+        <div className="tc-tab-pane" style={{ display: aktTab === "bauablauf" ? "block" : "none" }}>
+          {geoeffnet("bauablauf") && <FehlerGrenze bereich="Tab Bauablauf">
+            <TabBauablauf key={aktiveSim?.id} sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} api={api} projectId={projectId} mitTragfolge={mitTragfolge}
+              sichtbar={aktTab === "bauablauf"} bauablaufSignal={bauablaufSignal} />
+          </FehlerGrenze>}
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "abspielen" ? "block" : "none" }}>
           <FehlerGrenze bereich="Tab Abspielen">
@@ -517,7 +537,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
         <div className="tc-tab-pane" style={{ display: aktTab === "ressourcen" ? "block" : "none" }}>
           {geoeffnet("ressourcen") && <FehlerGrenze bereich="Tab Ressourcen">
             <TabRessourcen sim={aktiveSim} updateSim={updateSim} readOnly={readOnly} api={api} selektion={selektion} aktivesModellId={aktivesModellId} projectId={projectId}
-              kranplanungSignal={kranplanungSignal} bauablaufSignal={bauablaufSignal} onZuKranoptik={zuKranoptik} />
+              kranplanungSignal={kranplanungSignal} onZuKranoptik={zuKranoptik} />
           </FehlerGrenze>}
         </div>
         <div className="tc-tab-pane" style={{ display: aktTab === "avor" ? "block" : "none" }}>

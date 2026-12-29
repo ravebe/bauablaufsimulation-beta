@@ -1,4 +1,4 @@
-// zeitplanUebernahmeHelpers.ts — "Berechnete Dauer übernehmen" (Tab Bauteile): überträgt die in Tab
+// zeitplanUebernahmeHelpers.ts — "Berechnete Dauer übernehmen" (Tab Taskmanager): überträgt die in Tab
 // Kalkulation ermittelte Dauer jedes Tasks in den tatsächlichen Bauablauf (Start/Ende), entlang der
 // bestehenden Vorgänger-Kette. Nur möglich, wenn die Mengenermittlung fehlerfrei ist — siehe
 // pruefeZeitplanBereitschaft(). Ein fehlender Vorgänger ist dabei kein Ausschlusskriterium mehr:
@@ -111,7 +111,7 @@ export function zeitplanHatAenderungen(tasks: Task[], stammdaten: Stammdaten, ka
 }
 
 /** Tasks, deren Start/Ende sich mit berechneZeitplanUebernahme() ändern würden (eigene Dauer abweichend oder über die
- *  Vorgänger-Kette verschoben) — Grundlage des Hinweises "n Tasks weichen ab" in Tab Bauteile und Tab Kalkulation. */
+ *  Vorgänger-Kette verschoben) — Grundlage des Hinweises "n Tasks weichen ab" in Tab Taskmanager und Tab Kalkulation. */
 export function zeitplanAbweichendeTasks(tasks: Task[], stammdaten: Stammdaten, kalender: Kalender, einheit: Zeiteinheit = "tage", fest?: ReadonlySet<string>): Task[] {
   const neu = berechneZeitplanUebernahme(tasks, stammdaten, kalender, einheit, fest);
   return tasks.filter((t, i) => neu[i].start !== t.start || neu[i].end !== t.end || neu[i].startZeit !== t.startZeit || neu[i].endZeit !== t.endZeit);

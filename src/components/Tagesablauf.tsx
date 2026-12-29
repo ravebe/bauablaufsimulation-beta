@@ -182,7 +182,7 @@ export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeG
           <div style={{ marginBottom: 6, padding: "4px 8px", background: "#fff6e0", border: `1px solid ${FARBEN.status.warning}`, color: "#6b4a00", lineHeight: 1.5 }}>
             ⚠ {veraltet.length === 1 ? `«${veraltet[0].t.name}» wurde` : `${veraltet.length} Tasks wurden`} seit «Auslastung optimieren» geändert
             (Termine, Mengen, Tab Ressourcen oder Kräne & Personal) — die Arbeit ist darum gleichmässig auf die Tage im Gantt verteilt und
-            hier neu gerechnet. Für einen passenden Ablauf neu optimieren: Tab Bauteile → Werkzeuge → «Auslastung optimieren».
+            hier neu gerechnet. Für einen passenden Ablauf neu optimieren: Tab Taskmanager → Werkzeuge → «Auslastung optimieren».
           </div>
         )}
         {/* Zeitleiste: Start, Mittagspause, Ende (und Ende der Überstunden) */}
@@ -308,7 +308,7 @@ function Wartende({ bereit, wartend, kranVoll, titel, std, kraene }: {
       {weitere.map(w => <div key={w.t.id}>• {w.t.name}: {w.art === "start" ? `Start laut Gantt ${datumText(w.t.start)}` : w.text}</div>)}
       {bereit.length === 0 && weitere.length === 0 && kranVoll.length === 0 && <div>• Keine weitere Arbeit bereit.</div>}
       {leer.length > 0 && <div style={tipp}>→ Kranzeit % eintragen (leer = 100 %): {leer.join(", ")}</div>}
-      {(grund.has("kran") || grund.has("wechselnd")) && <div style={tipp}>→ Wer zuerst an den Kran darf: Tab Ressourcen → Bauablauf → 2.</div>}
+      {(grund.has("kran") || grund.has("wechselnd")) && <div style={tipp}>→ Wer zuerst an den Kran darf: Tab Bauablauf → 2.</div>}
       {grund.has("personal") && <div style={tipp}>→ Mehr Personal: Tab Ressourcen → Kräne & Personal</div>}
       {(grund.has("frei") || weitere.some(w => w.art === "start")) && <div style={tipp}>→ «Auslastung optimieren» ausführen</div>}
       {weitere.some(w => w.art === "vorgaenger") && <div style={tipp}>→ Vorgänger und Wartetage prüfen</div>}

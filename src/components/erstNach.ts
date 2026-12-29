@@ -248,14 +248,42 @@ export function erstNach(sim: SimProjekt, teile: Auftrag[], anteile: Anteile = n
       const neu = vorgaengerDazu(tasks, id, ziel);
       if (neu) tasks = neu; else konflikte.push({ task: task.id, frueher: ziel, spaeter: task.id });
     }
-    if (ziele.length) tasks = tasks.map(t => t.id === id ? { ...t, erstNach: [...new Set([...(t.erstNach ?? []), ...ziele])] } : t);
+    tasks = tasks.map(t => t.id === id ? { ...t, erstNachAm: new Date().toISOString(), ...(ziele.length ? { erstNach: [...new Set([...(t.erstNach ?? []), ...ziele])] } : {}) } : t);
     einreihen(id);
     for (const spaeter of vor) {
       const neu = vorgaengerDazu(tasks, spaeter, id);
       if (!neu) { konflikte.push({ task: task.id, frueher: ziele.find(z => z === spaeter || zirkelPfad(ohneOpt(tasks), spaeter, z)) ?? task.id, spaeter }); continue; }
-      tasks = neu;
+      tasks = neu.map(t => t.id === id ? { ...t, aberVor: [...new Set([...(t.aberVor ?? []), spaeter])] } : t);
       einreihen(spaeter);
     }
   }
   return { sim: tasks === sim.tasks ? sim : { ...sim, tasks }, konflikte };
+}
+
+/** Eine mit «Erst nach …» gesetzte Reihenfolge, wie sie noch gilt: task kommt nach «nach» und vor «vor» */
+export interface EinzelRegel { task: Task; nach: Task[]; vor: Task[] }
+
+/** Alle Reihenfolgen aus «Erst nach …» für den Tab Bauablauf. Wurde der Vorgänger inzwischen im Gantt entfernt, gilt sie nicht mehr. */
+export function einzelRegeln(tasks: Task[]): EinzelRegel[] {
+  const je = new Map(tasks.map(t => [t.id, t]));
+  return tasks.flatMap(task => {
+    if (!task.erstNach?.length && !task.aberVor?.length) return [];
+    const da = new Set(vorgaengerListe(task).map(v => v.id));
+    const nach = (task.erstNach ?? []).filter(id => da.has(id)).flatMap(id => je.get(id) ?? []);
+    const vor = (task.aberVor ?? []).flatMap(id => je.get(id) ?? []).filter(t => vorgaengerListe(t).some(v => v.id === task.id));
+    return nach.length || vor.length ? [{ task, nach, vor }] : [];
+  });
+}
+
+/** «Erst nach …» eines Tasks aufheben: seine Vorgänger daraus und ihn als Vorgänger der späteren entfernen. Der Task mit seinen Bauteilen
+ *  bleibt, die Termine auch, bis neu optimiert wird. Regeln und Tragfolge dürfen danach wieder verknüpfen. */
+export function erstNachLoesen(sim: SimProjekt, id: string): SimProjekt {
+  const task = sim.tasks.find(t => t.id === id);
+  if (!task) return sim;
+  const nach = new Set(task.erstNach ?? []), vor = new Set(task.aberVor ?? []);
+  const vonHand = (t: Task, v: string) => !t.regelVorgaenger?.includes(v) && !t.autoVorgaenger?.includes(v) && !t.optimierung?.vorgaenger?.includes(v);
+  return { ...sim, tasks: sim.tasks.map(t => {
+    if (t.id === id) return { ...mitVorgaengern(t, vorgaengerListe(t).filter(v => !nach.has(v.id) || !vonHand(t, v.id))), erstNach: undefined, aberVor: undefined, erstNachAm: undefined };
+    return vor.has(t.id) && vonHand(t, id) ? mitVorgaengern(t, vorgaengerListe(t).filter(v => v.id !== id)) : t;
+  }) };
 }

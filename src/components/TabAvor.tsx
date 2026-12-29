@@ -12,6 +12,7 @@ import type { TagWert } from "./avorHelpers";
 import { kranstundenProKranUndBucket, zeitraeumeUeberKapazitaet, kranPersonalMaxImBereich, RICHTWERT_PERSONEN_PRO_KRAN, eingeplantesPersonalJeTag, hatKranPersonal, durchschnittlicheAuslastung, kranLuecken, arbeitstageInBereich } from "./kranHelpers";
 import { KranLueckenHinweis } from "./KranPersonalEditor";
 import Tagesablauf from "./Tagesablauf";
+import { letzteEinstellungen } from "./bauablaufAktualisieren";
 import { optimiereImHintergrund } from "./optimierLauf";
 import { begriffeVon } from "./begriffe";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
@@ -99,13 +100,14 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
   const kraene = sim?.kraene ?? [];
   const unternehmer = sim?.unternehmerPersonal ?? [];
   const kranById = new Map(kraene.map(k => [k.id, k]));
+  const gemerkt = sim ? letzteEinstellungen(sim) : undefined;
   // Ø Auslastung des Gantts und nach "Auslastung optimieren" mit denselben Einstellungen wie im Dialog (Reihenfolge und Lücken füllen
   // des automatischen Nachführens, sonst «Nach Gruppen» mit gespeicherter Gruppen-Reihenfolge und Lücken füllen; aktuelle
-  // Zeiteinheit) — nur Vorschau, übernommen wird in Tab Bauteile
+  // Zeiteinheit) — nur Vorschau, übernommen wird in Tab Taskmanager
   const ganttAuslastung = useMemo(() => {
     const gantt = durchschnittlicheAuslastung(tasks, kraene, stammdaten, kalender, unternehmer);
     return gantt == null ? null : { gantt };
-  }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, sim?.autoNachfuehren, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.unternehmerPersonal, sim?.begriffe]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, gemerkt, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.unternehmerPersonal, sim?.begriffe]); // eslint-disable-line react-hooks/exhaustive-deps
   // «→ optimiert» kommt aus dem Hintergrund nach (optimierLauf.ts); gilt nur für genau den Stand, für den es gerechnet wurde
   const [optimierteAuslastung, setOptimierteAuslastung] = useState<{ zu: object; wert: number | null } | null>(null);
   useEffect(() => {
@@ -113,9 +115,9 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
     const abbruch = new AbortController();
     void (async () => {
       const e = await optimiereImHintergrund({ tasks, stammdaten, kalender, einheit: sim?.zeiteinheit ?? "tage", simEinheit: sim?.zeiteinheit, kraene,
-        reihenfolge: sim?.autoNachfuehren?.reihenfolge ?? "gruppen", luecken: sim?.autoNachfuehren?.luecken ?? true,
+        reihenfolge: gemerkt?.reihenfolge ?? "gruppen", luecken: gemerkt?.luecken ?? true,
         // nur Vorschau für die Kennzahl: kurzes Zeitlimit, bei Abbruch ohne «→ optimiert»
-        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: sim?.autoNachfuehren?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament, zeitLimitMs: 2000 } }, abbruch.signal);
+        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: gemerkt?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament, zeitLimitMs: 2000 } }, abbruch.signal);
       if (!e || abbruch.signal.aborted) return;
       setOptimierteAuslastung({ zu: ganttAuslastung, wert: e.abgebrochen ? null : durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, unternehmer) });
     })();
@@ -418,7 +420,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
         <StatTile label={`${raster === "monat" ? "Monate" : "Wochen"} über Kran-Kapazität`}
           title={`Anzahl ${raster === "monat" ? "Monate" : "Wochen"}, in denen bei mindestens einem Kran der Kranstunden-Bedarf über der verfügbaren Kranzeit liegt. Nach dem Optimieren kommt das nur aus Überstunden: Reste bis 5 % werden am selben Tag fertig (Umschalter Monat/Woche in der Kranoptik)`} wert={String(anzahlUeberKapazitaet)} status={anzahlUeberKapazitaet > 0 ? "warning" : "good"} />
         <StatTile label="Ø Auslastung Personal"
-          title={"Gantt: Ø Auslastung des aktuellen Bauablaufs — Arbeit aller Tage ÷ (eingeplantes Personal × Std./Tag), eingeplant wie die Linie Eingeplant (Personal unter dem Kran + Personen ohne Kran).\nOptimiert: dieselbe Rechnung nach «Auslastung optimieren» mit den Einstellungen des Dialogs (Standard: Nach Gruppen, Lücken füllen, aktuelle Zeiteinheit) — nur gezeigt, wenn sie höher wäre.\n\nDie Optimierung ist hier nur eine Vorschau — übernehmen in Tab Bauteile → Werkzeuge → «Auslastung optimieren»."}
+          title={"Gantt: Ø Auslastung des aktuellen Bauablaufs — Arbeit aller Tage ÷ (eingeplantes Personal × Std./Tag), eingeplant wie die Linie Eingeplant (Personal unter dem Kran + Personen ohne Kran).\nOptimiert: dieselbe Rechnung nach «Auslastung optimieren» mit den Einstellungen des Dialogs (Standard: Nach Gruppen, Lücken füllen, aktuelle Zeiteinheit) — nur gezeigt, wenn sie höher wäre.\n\nDie Optimierung ist hier nur eine Vorschau — übernehmen in Tab Taskmanager → Werkzeuge → «Auslastung optimieren»."}
           wert={auslastungKennzahl ? (
             <>{fmtZahl(auslastungKennzahl.gantt * 100)} %
               <span style={{ fontSize: 11, fontWeight: 400, color: FARBEN.textSekundaer, marginLeft: 6 }}>Gantt</span>

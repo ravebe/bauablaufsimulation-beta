@@ -1,31 +1,38 @@
-// AblaufRegelnEditor.tsx — Tab Ressourcen → Bauablauf → 3. Ablaufregeln: «erst A fertig, dann B» je Simulation (SimProjekt.ablaufRegeln);
-// Export/Import im Kopf des Bauablaufs (TabRessourcen.tsx). Daraus setzt ablaufRegeln.ts nach jeder Änderung automatische Vorgänger (blau).
+// AblaufRegelnEditor.tsx — Tab Bauablauf → 3. Ablaufregeln: «erst A fertig, dann B» je Simulation (SimProjekt.ablaufRegeln). Jede Regel steht
+// als Satz da; ein Klick klappt sie auf, markiert ihre Bauteile im Modell und zeigt die Wirkung auf das Bauende. Die Auswahlfelder kommen erst
+// mit «Bearbeiten». Export/Import im Kopf des Tabs (TabBauablauf.tsx). Daraus setzt ablaufRegeln.ts nach jeder Änderung automatische Vorgänger (blau).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_VORGAENGER } from "../types";
 import type { AblaufRegel, RegelBedingung, RegelFeld, SimProjekt } from "../types";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
-import { regelnAnwenden, regelWirkt, regelOptionen, auswahlText, vorText, bezugText, REGEL_FELD_LABEL } from "./ablaufRegeln";
+import { regelnAnwenden, regelnStempeln, regelWirkt, regelOptionen, regelSatz, regelTasks, geaendertText, REGEL_FELD_LABEL } from "./ablaufRegeln";
 import type { RegelOptionen } from "./ablaufRegeln";
 import type { FestWiderspruch } from "./auslastungOptimierenKran";
 import { begriffeVon, enthaeltBegriff } from "./begriffe";
+import { artNamen } from "./erstNach";
+import { letzteEinstellungen } from "./bauablaufAktualisieren";
+import type { regelWirkung } from "./bauablaufAktualisieren";
+import { REIHENFOLGE_LABEL } from "./vorschlaege";
 
 const feldStil: React.CSSProperties = { fontSize: 11, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff" };
 const knopf: React.CSSProperties = { border: "1px solid var(--tc-border)", background: "#fff", cursor: "pointer", fontSize: 10, padding: "0 5px", lineHeight: "18px", color: "var(--tc-text-2)" };
 const neueId = () => `regel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 interface Props { sim: SimProjekt; updateSim: (s: SimProjekt) => void; readOnly: boolean
-  /** zählt bei jedem «↻ Aktualisieren» (TabRessourcen) hoch — weggeklickte Hinweise erscheinen dann wieder */
+  /** diese Bauteile im Modell markieren, leer = keine */ onMarkieren: (guids: string[]) => void;
+  /** Bauende mit und ohne die Regel (bauablaufAktualisieren.ts) */ wirkungRechnen: typeof regelWirkung;
+  /** zählt bei jedem «↻ Aktualisieren» (TabBauablauf) hoch — weggeklickte Hinweise erscheinen dann wieder */
   aktualisiertSignal?: number
   /** «fest» aufgehoben (beim «Aktualisieren»), weil ein Vorgänger aus dieser Regel wegen «fest» erst danach darf — die Meldung
    *  steht unter der Regel; ✕ = onFestAusblenden (bis zum nächsten «Aktualisieren») */
   festKonflikte?: (FestWiderspruch & { regelId?: string })[]
   onFestAusblenden?: () => void
-  /** zählt hoch → Regel «Geschoss nach Decke darunter» als Entwurf anlegen (Hinweis nach «Aktualisieren» in TabRessourcen) */
+  /** zählt hoch → Regel «Geschoss nach Decke darunter» als Entwurf anlegen (Hinweis nach «Aktualisieren» in TabBauablauf) */
   vorlageSignal?: number }
 
-export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisiertSignal = 0, festKonflikte = [], onFestAusblenden, vorlageSignal = 0 }: Props) {
+export default function AblaufRegelnEditor({ sim, updateSim, readOnly, onMarkieren, wirkungRechnen, aktualisiertSignal = 0, festKonflikte = [], onFestAusblenden, vorlageSignal = 0 }: Props) {
   const regeln = useMemo(() => sim.ablaufRegeln ?? [], [sim.ablaufRegeln]);
   const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN;
   const reihenfolge = useMemo(() => bauablaufReihenfolge({ gruppenReihenfolge: sim.gruppenReihenfolge, tasks: sim.tasks, stammdaten: sim.stammdaten }), [sim.gruppenReihenfolge, sim.tasks, sim.stammdaten]);
@@ -33,23 +40,27 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
   // Wirkung: wie viele Vorgänger jede Regel setzt, Zirkelbezüge, zu viele Vorgänger
   const wirkung = useMemo(() => regelnAnwenden(sim.tasks, regeln, stammdaten, reihenfolge, sim.kalender ?? LEERER_KALENDER),
     [sim.tasks, regeln, stammdaten, reihenfolge, sim.kalender]);
-  // Bearbeiten als Entwurf: die aufgeklappte Regel wird erst mit «Speichern» übernommen (setzt dann die Vorgänger, danach erst die
+  const namen = useMemo(() => artNamen(sim.tasks, stammdaten, begriffeVon(sim)), [sim, stammdaten]);
+  // Bearbeiten als Entwurf: die Regel wird erst mit «Speichern» übernommen (setzt dann die Vorgänger, danach erst die
   // gelben Meldungen) — «Abbrechen» verwirft. Eine neue Regel ist bis zum Speichern nur Entwurf. «aktiv» (Haken) gilt sofort.
   const [entwurf, setEntwurf] = useState<AblaufRegel | null>(null);
   const [entwurfNeu, setEntwurfNeu] = useState(false);
-  const offen = entwurf?.id ?? null;
+  const [offen, setOffen] = useState<string | null>(null); // aufgeklappte Regel; entwurf ist nur gesetzt, wenn sie bearbeitet wird
   const ohneAktiv = (r: AblaufRegel | undefined) => JSON.stringify(r ? { ...r, aktiv: true } : null);
   const ungespeichert = !!entwurf && (entwurfNeu || ohneAktiv(entwurf) !== ohneAktiv(regeln.find(r => r.id === entwurf.id)));
   /** Regel aufklappen (null = zuklappen) — ungespeicherte Änderungen nur nach Rückfrage verwerfen */
   const oeffnen = (id: string | null): boolean => {
-    if (id === offen) return true;
+    if (id === offen && id !== null) return true;
     if (ungespeichert && !confirm(`Ungespeicherte Änderungen an «${entwurf!.name || "Regel"}» verwerfen?`)) return false;
-    const r = id ? regeln.find(x => x.id === id) : undefined;
-    setEntwurf(r ? { ...r } : null); setEntwurfNeu(false);
+    setEntwurf(null); setEntwurfNeu(false); setOffen(id);
+    const r = id ? regeln.find(x => x.id === id) : undefined, t = r && regelTasks(r, sim.tasks, stammdaten);
+    if (t || offen) onMarkieren(t ? guids([...t.vor, ...t.nach]) : []);
     return true;
   };
+  /** Neue Regel als Entwurf zuunterst */
+  const neuerEntwurf = (r: Omit<AblaufRegel, "id">) => { const id = neueId(); setEntwurf({ ...r, id }); setEntwurfNeu(true); setOffen(id); return id; };
   const entwurfAendern = (patch: Partial<AblaufRegel>) => setEntwurf(e => e && { ...e, ...patch });
-  useEffect(() => { setEntwurf(null); setEntwurfNeu(false); }, [sim.id]); // andere Simulation → Entwurf gehört nicht dazu
+  useEffect(() => { setEntwurf(null); setEntwurfNeu(false); setOffen(null); }, [sim.id]); // andere Simulation → Entwurf gehört nicht dazu
   // «Zeigen ›» im gelben Balken: nicht gesetzte Verknüpfung Nr. … — ihre Regel aufklappen, hinscrollen, hervorheben
   const [zeigeNr, setZeigeNr] = useState<number | null>(null);
   const [zeigeSignal, setZeigeSignal] = useState(0);
@@ -71,17 +82,18 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
   }, [zeigeSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!stellen.length) setZeigeNr(null); }, [stellen.length]);
 
-  const speichern = (neu: AblaufRegel[]) => updateSim({ ...sim, ablaufRegeln: neu.length ? neu : undefined });
+  const speichern = (neu: AblaufRegel[]) => updateSim({ ...sim, ablaufRegeln: neu.length ? regelnStempeln(regeln, neu) : undefined });
   const aendern = (id: string, patch: Partial<AblaufRegel>) => speichern(regeln.map(r => r.id === id ? { ...r, ...patch } : r));
   const hinzufuegen = (r: Omit<AblaufRegel, "id">) => {
-    if (!oeffnen(null)) return;
-    setEntwurf({ ...r, id: neueId() }); setEntwurfNeu(true);
+    if (oeffnen(null)) neuerEntwurf(r);
   };
   const entwurfSpeichern = () => {
     if (!entwurf) return;
     const alt = regeln.find(r => r.id === entwurf.id);
     speichern(alt ? regeln.map(r => r.id === entwurf.id ? { ...entwurf, aktiv: r.aktiv } : r) : [...regeln, entwurf]);
-    setEntwurfNeu(false); // bleibt offen — gelbe Meldungen zu dieser Regel erscheinen gleich darin
+    setEntwurf(null); setEntwurfNeu(false); // bleibt aufgeklappt — Satz, Wirkung und gelbe Meldungen erscheinen gleich darin
+    const t = regelTasks(entwurf, sim.tasks, stammdaten);
+    onMarkieren(guids([...t.vor, ...t.nach]));
   };
   const unterste = optionen.ebenen.length ? optionen.ebenen[optionen.ebenen.length - 1].ebene : 1;
   // Vorlage «Geschoss nach Decke darunter»: alles in einer Gruppe (z.B. EG) erst nach der Decke der Gruppe darunter (UG) — Bauteilart
@@ -95,8 +107,7 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
     if (!vorlageSignal) return;
     const vorlage = geschossVorlage();
     if (!oeffnen(null)) return;
-    const id = neueId();
-    setEntwurf({ ...vorlage, id }); setEntwurfNeu(true);
+    const id = neuerEntwurf(vorlage);
     const t = setTimeout(() => regelRefs.current.get(id)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
     return () => clearTimeout(t);
   }, [vorlageSignal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,7 +119,8 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
       {liste.map((gespeichert, i) => {
         const istOffen = offen === gespeichert.id;
         const istNeu = istOffen && entwurfNeu;
-        const r = istOffen ? entwurf! : gespeichert; // offen: Anzeige des Entwurfs
+        const bearbeitet = istOffen && entwurf?.id === gespeichert.id;
+        const r = bearbeitet ? entwurf! : gespeichert; // Anzeige des Entwurfs
         const n = wirkung.anzahl.get(r.id) ?? 0;
         const fest = festKonflikte.filter(w => w.regelId === r.id);
         const hervorheben = stelle?.regel === r.id;
@@ -120,12 +132,9 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
             <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" }}>
               <input type="checkbox" checked={gespeichert.aktiv} disabled={readOnly || istNeu} title="Regel anwenden (gilt sofort)" style={{ margin: 0 }}
                 onChange={e => aendern(r.id, { aktiv: e.target.checked })} />
-              <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={() => oeffnen(istOffen ? null : r.id)}>
-                <div style={{ fontWeight: 600, color: "var(--tc-text)" }}>{istOffen ? "▾" : "▸"} {r.name || `Regel ${i + 1}`}</div>
-                <div style={{ color: "var(--tc-text-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  Erst {vorText(r, optionen)} fertig, dann {auswahlText(r.nach, optionen)}{r.nachKran ? "" : ` — ${bezugText(r)}`}{r.wartetage ? `, +${r.wartetage} Wartetage` : ""}
-                </div>
-              </div>
+              <button type="button" aria-expanded={istOffen} style={{ flex: 1, minWidth: 0, cursor: "pointer", border: "none", background: "none", padding: 0, textAlign: "left", font: "inherit", fontWeight: 600, color: "var(--tc-text)" }}
+                onClick={() => oeffnen(istOffen ? null : r.id)}>{istOffen ? "▾" : "▸"} {r.name || `Regel ${i + 1}`}
+                  {gespeichert.geaendert && <span title="Letzte Änderung" style={{ fontWeight: 400, color: "var(--tc-text-3)", whiteSpace: "nowrap" }}> ({geaendertText(gespeichert.geaendert)})</span>}</button>
               {istOffen && ungespeichert
                 ? <span style={{ color: "#d9622b", whiteSpace: "nowrap", fontWeight: 600 }} title="Änderungen gelten erst nach «Speichern»">{istNeu ? "neu — " : ""}nicht gespeichert</span>
                 : <span title="So viele Vorgänger setzt diese Regel im Moment (ohne unnötige)"
@@ -136,13 +145,14 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                 <button type="button" style={knopf} disabled={i === regeln.length - 1} title="Nach unten"
                   onClick={() => { const neu = [...regeln]; [neu[i + 1], neu[i]] = [neu[i], neu[i + 1]]; speichern(neu); }}>▼</button>
                 <button type="button" style={knopf} title="Regel löschen — ihre Vorgänger werden entfernt"
-                  onClick={() => { if (confirm(`Regel «${r.name || `Regel ${i + 1}`}» löschen?`)) { if (istOffen) setEntwurf(null); speichern(regeln.filter(x => x.id !== r.id)); } }}>✕</button>
+                  onClick={() => { if (confirm(`Regel «${r.name || `Regel ${i + 1}`}» löschen?`)) { if (istOffen) { setEntwurf(null); setOffen(null); onMarkieren([]); } speichern(regeln.filter(x => x.id !== r.id)); } }}>✕</button>
               </>}
             </div>
+            <div style={{ padding: "0 8px 7px 28px", color: "var(--tc-text-2)", lineHeight: 1.4, cursor: "pointer" }} onClick={() => oeffnen(istOffen ? null : r.id)}>{regelSatz(r, optionen, namen)}.</div>
             {gespeichert.aktiv && !(istOffen && ungespeichert) && (wirkung.ohneGruppe.get(r.id) ?? 0) > 0 && (
               <div style={{ margin: "0 8px 6px 28px", padding: "4px 6px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00" }}>
                 Gilt für {wirkung.ohneGruppe.get(r.id)} Task{wirkung.ohneGruppe.get(r.id) === 1 ? "" : "s"} nicht: Sie stecken in keiner Gruppe auf Ebene {r.ebene ?? 1}.
-                Gliedern: Tab Bauteile → Werkzeuge → «Bauablauf erstellen».
+                Gliedern: Tab Taskmanager → Werkzeuge → «Bauablauf erstellen».
               </div>
             )}
             {gespeichert.aktiv && !(istOffen && ungespeichert) && wirkung.ohneTreffer.has(r.id) && regelWirkt(gespeichert) && (
@@ -190,11 +200,23 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                         <button type="button" className="tc-btn-secondary" style={{ fontSize: 11, padding: "3px 10px", flexShrink: 0 }}
                           title="Bezug auf «Gruppe darunter» (gleiche Ebene) umstellen und speichern"
                           onClick={() => { const neu = { ...gespeichert, bezug: "darunter" as const, ebene: gespeichert.ebene ?? unterste };
-                            speichern(regeln.map(x => x.id === neu.id ? neu : x)); setEntwurf({ ...neu }); }}>Auf «Gruppe darunter» umstellen</button>
+                            speichern(regeln.map(x => x.id === neu.id ? neu : x)); if (bearbeitet) setEntwurf({ ...neu }); }}>Auf «Gruppe darunter» umstellen</button>
                       </div>
                     )}
                   </div>
                 )}
+                {!bearbeitet && (() => {
+                  const t = regelTasks(r, sim.tasks, stammdaten);
+                  const seite = (titel: string, tasks: typeof t.vor) => { const g = guids(tasks); return (
+                    <button type="button" className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 8px" }} disabled={!g.length} title="Nur diese Bauteile im Modell markieren"
+                      onClick={() => onMarkieren(g)}>{titel}: {tasks.length} Task{tasks.length === 1 ? "" : "s"}, {g.length} Bauteil{g.length === 1 ? "" : "e"}</button>); };
+                  return <>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>{seite("Zuerst", t.vor)}{seite("Danach", t.nach)}</div>
+                    {regelWirkt({ ...gespeichert, aktiv: true }) && <Wirkung sim={sim} regel={gespeichert} rechnen={wirkungRechnen} />}
+                    {!readOnly && <div><button type="button" className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 10px" }} onClick={() => setEntwurf({ ...gespeichert })}>Bearbeiten</button></div>}
+                  </>;
+                })()}
+                {bearbeitet && <>
                 <Zeile label="Name">
                   <input value={r.name} disabled={readOnly} style={{ ...feldStil, width: 220 }} onChange={e => entwurfAendern({ name: e.target.value })} />
                 </Zeile>
@@ -228,11 +250,12 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
                     <button type="button" className="tc-btn-primary" style={{ fontSize: 11, padding: "0 12px", height: 24 }} disabled={!ungespeichert}
                       title="Regel übernehmen — setzt ihre Vorgänger; danach erscheinen allfällige Meldungen (gelb)" onClick={entwurfSpeichern}>Speichern</button>
                     <button type="button" className="tc-btn-secondary" style={{ fontSize: 11, padding: "0 10px", height: 24 }}
-                      title={ungespeichert ? "Änderungen verwerfen und zuklappen" : "Zuklappen"}
-                      onClick={() => { setEntwurf(null); setEntwurfNeu(false); }}>{ungespeichert ? "Abbrechen" : "Schliessen"}</button>
+                      title={ungespeichert ? "Änderungen verwerfen" : "Auswahlfelder schliessen"}
+                      onClick={() => { setEntwurf(null); if (istNeu) setOffen(null); setEntwurfNeu(false); }}>{ungespeichert ? "Abbrechen" : "Schliessen"}</button>
                     {ungespeichert && <span style={{ color: "#d9622b" }}>Änderungen gelten erst nach «Speichern».</span>}
                   </div>
                 )}
+                </>}
               </div>
             )}
           </div>
@@ -276,6 +299,28 @@ export default function AblaufRegelnEditor({ sim, updateSim, readOnly, aktualisi
       )}
     </div>
   );
+}
+
+const guids = (tasks: { objektGuids: string[] }[]) => [...new Set(tasks.flatMap(t => t.objektGuids))];
+
+/** Wirkung der aufgeklappten Regel auf das Bauende, im Hintergrund gerechnet */
+function Wirkung({ sim, regel, rechnen }: { sim: SimProjekt; regel: AblaufRegel; rechnen: typeof regelWirkung }) {
+  const [stand, setStand] = useState<{ sim: SimProjekt; erg: Awaited<ReturnType<typeof regelWirkung>> } | null>(null);
+  useEffect(() => {
+    const abbruch = new AbortController();
+    rechnen(sim, regel, abbruch.signal).then(erg => { if (!abbruch.signal.aborted) setStand({ sim, erg }); })
+      .catch(e => { console.warn("[Ablaufregel] Wirkung nicht berechenbar", e); if (!abbruch.signal.aborted) setStand({ sim, erg: "zeit" }); });
+    return () => abbruch.abort();
+  }, [sim, regel, rechnen]);
+  const erg = stand?.sim === sim ? stand.erg : null;
+  const datum = (iso: string) => iso.slice(0, 10).split("-").reverse().join("."), tage = (n: number) => `${n} Tag${n === 1 ? "" : "e"}`;
+  const text = !erg ? "Wirkung auf das Bauende wird gerechnet …" : erg === "mengen" ? "Wirkung auf das Bauende: erst berechenbar, wenn die Mengen im Tab Kalkulation stimmen."
+    : erg === "zeit" ? "Wirkung auf das Bauende: nicht berechenbar." : null;
+  if (text || !erg || typeof erg === "string") return <div role="status" style={{ color: "var(--tc-text-3)" }}>{text}</div>;
+  const an = regel.aktiv ? "Mit dieser Regel" : "Eingeschaltet";
+  return <div role="status" title={`Beide Male neu optimiert mit «${REIHENFOLGE_LABEL[letzteEinstellungen(sim)?.reihenfolge ?? "kritischerPfad"]}»`} style={{ color: "var(--tc-text)" }}>
+    {erg.tage === 0 ? `${regel.aktiv ? "Diese Regel ändert" : "Eingeschaltet ändert sie"} das Bauende nicht.`
+      : <>{an} {regel.aktiv ? "endet" : "endete"} der Bau <b>{tage(Math.abs(erg.tage))} {erg.tage > 0 ? "später" : "früher"}</b>: {datum(erg.mit)} statt {datum(erg.ohne)}.</>}</div>;
 }
 
 const ebeneLabel = (e: RegelOptionen["ebenen"][number]) =>

@@ -6,7 +6,7 @@ import type { SimProjekt, Task , VorgaengerLink, GruppenReihenfolge } from "../t
 import { istGruppe, getKinder, getOutlineLevel, kaskadiereNachfolger, richteKettenNeuAus, vorgaengerZiele, setzeVorgaenger,
   taskVerschieben as verschiebeTaskBlock, nsKey, vorgaengerListe, mitVorgaengern } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
-import { getEchteBauteile, clearEchteBauteileCache } from "./modelHelpers";
+import { getEchteBauteile, clearEchteBauteileCache, guidsZuBatch, markiereImModell } from "./modelHelpers";
 import { useClickOutside } from "../hooks/useClickOutside";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
@@ -16,9 +16,9 @@ import ReihenfolgeWahl from "./ReihenfolgeWahl";
 import { kraeneVorschlagen, kranText, kranVorFundament } from "./kranVorschlag";
 import type { KranVariante } from "./kranVorschlag";
 import { optimiereImHintergrund } from "./optimierLauf";
-import { ladeBoxen } from "./sammelAufteilen";
-import type { Grundriss } from "./sammelAufteilen";
-import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen, verstreuteTasks } from "./tragfolge";
+import { lageLueckenhaft, tragfolgeBremsen } from "./tragfolge";
+import type { MitTragfolge } from "../hooks/useTragfolge";
+import { letzteEinstellungen } from "./bauablaufAktualisieren";
 import type { Tragfolge } from "./tragfolge";
 import { begriffeVon } from "./begriffe";
 import { terminSignatur, optimierungUebernehmen } from "./auslastungOptimieren";
@@ -41,7 +41,7 @@ import { useSelektionFokus } from "./listenScroll";
 import Schwebend from "./Schwebend";
 import Hinweis from "./Hinweis";
 import { autoVorgaengerSetzen } from "./autoVorgaenger";
-import { regelWirkt, ohneVerbindungDarunter, nachzuegler } from "./ablaufRegeln";
+import { regelWirkt, regelnStempeln, ohneVerbindungDarunter } from "./ablaufRegeln";
 import type { AutoVorgaengerModus } from "./autoVorgaenger";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { stufenTitel } from "./gruppenReihenfolge";
@@ -75,11 +75,12 @@ interface Props {
   ganttHier?: boolean;
   /** IFC-4D-Export der aktiven Simulation (Dialog in App.tsx) */
   onIfcExport?: () => void;
-  /** zu Tab Ressourcen → Bauablauf → 2. Reihenfolge der Gruppen und Bauteilarten (dort wird sie bearbeitet) */
+  /** zu Tab Bauablauf → 2. Reihenfolge der Gruppen und Bauteilarten (dort wird sie bearbeitet) */
   onZuBauablauf?: () => void;
+  /** Vorgänger aus der Lage im Modell (hooks/useTragfolge.ts) */ mitTragfolge: MitTragfolge;
 }
 
-export default function TabBauteile({ onTaskSort, api, modellStand, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf, ganttHier = true }: Props) {
+export default function TabBauteile({ onTaskSort, api, modellStand, projectId = null, aktiveSim, updateSim, aktivesModellId, taskSort, readOnly, sharedNadelTag, sichtbar, onIfcExport, onZuBauablauf, mitTragfolge, ganttHier = true }: Props) {
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const { zeilen: basisplanZeilen, menue: basisplanMenue } = useBasisplanAnzeige(aktiveSim, projectId);
   const fortschritt = useFortschritt(aktiveSim);
@@ -122,9 +123,6 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; tragen: boolean } | null>(null);
   const vorschauAbbruch = useRef<AbortController | null>(null);
   useEffect(() => () => vorschauAbbruch.current?.abort(), []);
-  // Lage der Bauteile und Tragfolge (tragfolge.ts) bleiben gemerkt, solange Modell bzw. Simulation gleich sind — die Vorschau rechnet oft neu
-  const lageMerk = useRef<{ stand: unknown; boxen: Map<string, Grundriss> } | null>(null);
-  const tragMerk = useRef<{ stand: unknown; sim: SimProjekt; basis: SimProjekt; tragfolge: Tragfolge | null } | null>(null);
   // «Kräne vorschlagen» (kranVorschlag.ts): läuft (Zahl gerechneter Varianten) oder fertig; eine neue Vorschau verwirft beides
   const [kranSuche, setKranSuche] = useState<{ laeuft: number; abbruch: AbortController } | { varianten: KranVariante[] } | null>(null);
   // «Automatisch nachführen» im Dialog (SimProjekt.autoNachfuehren, siehe nachfuehren.ts) — gilt beim Übernehmen
@@ -360,7 +358,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // Gerechnet wird in der aktuellen Zeiteinheit und in jeder feineren (Halbtage, Uhrzeit): darin dürfen Arbeiten innerhalb eines
   // Tages wechseln und Nachfolger noch am selben Tag beginnen. Ist das Bauende damit früher, schlägt die Vorschau die Umstellung vor.
   // luecken: Tasks ohne Vorgänger dürfen früher beginnen, wenn Personal unter dem Kran sonst untätig wäre (nur mit Kranpersonal)
-  // gruppen: Reihenfolge «Nach Gruppen» (gruppenReihenfolge.ts) — aus Tab Ressourcen → Bauablauf, mit dem aktuellen Gantt abgeglichen
+  // gruppen: Reihenfolge «Nach Gruppen» (gruppenReihenfolge.ts) — aus Tab Bauablauf, mit dem aktuellen Gantt abgeglichen
   // abBeginn: Tasks ohne Vorgänger ab Projektbeginn statt frühestens am bisherigen Start (Standard ein; fehlt = wie bisher im Dialog)
   async function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean, tragen = vorschauRechnet?.tragen ?? auslastungVorschau?.tragen ?? true) {
     if (!aktiveSim || !zeitplanStatus?.bereit) { setZeitplanHinweisOffen(o => !o); return; }
@@ -392,28 +390,6 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     } finally {
       if (vorschauAbbruch.current === abbruch) setVorschauRechnet(null);
     }
-  }
-  /** Simulation mit den Vorgängern aus der Tragfolge: Stützen und Wände vor der Decke darüber und nach der darunter. Ist die Lage nicht lesbar (Modell nicht
-   *  geladen, keine Verbindung), wird ohne sie optimiert und die Vorschau sagt es. */
-  async function mitTragfolge(sim: SimProjekt) {
-    const gemerkt = tragMerk.current?.sim === sim && tragMerk.current.stand === modellStand ? tragMerk.current : null;
-    if (gemerkt && !lageLueckenhaft(gemerkt.tragfolge)) return gemerkt;
-    let tragfolge: Tragfolge | null = null;
-    try {
-      if (!lageMerk.current || lageMerk.current.stand !== modellStand) lageMerk.current = { stand: modellStand, boxen: new Map() };
-      const boxen = lageMerk.current.boxen, vorher = boxen.size;
-      const alle = [...new Set(sim.tasks.flatMap(t => t.objektGuids))], fehlt = alle.filter(g => !boxen.has(g));
-      if (api && fehlt.length) for (const [g, r] of await ladeBoxen(api, fehlt)) boxen.set(g, r);
-      if (gemerkt && boxen.size === vorher) return gemerkt; // nichts dazugekommen (Modell lädt noch oder fehlt)
-      if (boxen.size) {
-        const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, begriffe = begriffeVon(sim), spaet = nachzuegler(sim.tasks, sim.ablaufRegeln ?? [], stammdaten);
-        tragfolge = { ...tragfolgeErgaenzen(sim.tasks, stammdaten, boxen, begriffe, spaet), verstreut: verstreuteTasks(sim.tasks, stammdaten, boxen, begriffe, spaet),
-          ohneLage: { fehlt: alle.filter(g => !boxen.has(g)).length, von: alle.length } };
-      }
-    } catch (e) { console.warn("[Optimieren] Lage der Bauteile nicht lesbar", e); }
-    const erg = { stand: modellStand, sim, basis: tragfolge?.verknuepfungen ? { ...sim, tasks: tragfolge.tasks } : sim, tragfolge };
-    if (tragfolge) tragMerk.current = erg; // sonst beim nächsten Mal nochmals versuchen
-    return erg;
   }
   /** Einstieg in "Auslastung optimieren": sind schon Bauteile fertig gemeldet, zuerst warnen (das Optimieren kennt den Ist-Stand nicht) */
   function optimierenStarten(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true) {
@@ -462,11 +438,11 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     // nur Termine, Vorgänger, Optimierungs-Stand und Ablauf je Tag in den aktuellen Stand übernehmen — Bauteile (auch aus der
     // Simulation entfernte), Mengen usw. bleiben, wie sie jetzt sind, selbst wenn sich seit dem Öffnen der Vorschau etwas geändert hat
     tasks = optimierungUebernehmen(aktiveSim.tasks, tasks);
-    const auto = optimiert && autoNachfuehren ? { reihenfolge: auslastungVorschau.reihenfolge, luecken: auslastungVorschau.luecken,
-      ...(auslastungVorschau.abBeginn ? {} : { abBeginn: false }) } : undefined;
+    const gewaehlt = { reihenfolge: auslastungVorschau.reihenfolge, luecken: auslastungVorschau.luecken, ...(auslastungVorschau.abBeginn ? {} : { abBeginn: false }) };
+    const auto = optimiert && autoNachfuehren ? gewaehlt : undefined;
     const v = auslastungVorschau.variante;
     updateSim({ ...aktiveSim, ...(v ? { kraene: v.kraene, unternehmerPersonal: v.unternehmer } : {}), tasks, zeiteinheit: einheit === "tage" ? undefined : einheit, optimiertStand: optimiert ? terminSignatur(tasks) : undefined,
-      autoNachfuehren: auto });
+      autoNachfuehren: auto, ...(optimiert ? { optimiertMit: gewaehlt } : {}) });
     vorschauSchliessen();
   }
 
@@ -643,7 +619,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <div>
                       <button
                         style={{ display: "block", width: "100%", padding: "8px 14px", background: "none", border: "none", borderTop: "0.5px solid #eef1f4", textAlign: "left", cursor: "pointer" }}
-                        onClick={() => { optimierenStarten(aktiveSim.autoNachfuehren?.reihenfolge, aktiveSim.autoNachfuehren?.luecken ?? true); if (zeitplanStatus.bereit) setWerkzeugOffen(false); }}>
+                        onClick={() => { { const e = letzteEinstellungen(aktiveSim); optimierenStarten(e?.reihenfolge, e?.luecken ?? true); }; if (zeitplanStatus.bereit) setWerkzeugOffen(false); }}>
                         {(() => {
                           const titel = <div style={{ fontSize: 11, fontWeight: 500, color: zeitplanStatus.bereit ? "var(--tc-text)" : "#9aa5b0" }}>Auslastung optimieren</div>;
                           return zeitplanStatus.bereit ? (
@@ -714,7 +690,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         <VorschlagLeiste key={`vorschlaege-${aktiveSim.id}`} sim={aktiveSim} modellStand={modellStand} bereit={!!zeitplanStatus?.bereit}
           pause={sichtbar === false || !!auslastungVorschau || !!vorschauRechnet || !!istWarnung || vorbereitenOffen || !!erstNachGuids}
           mitTragfolge={mitTragfolge} onReihenfolge={r => optimierenStarten(r, aktiveSim.autoNachfuehren?.luecken ?? true)} onPersonal={p => personalVorschlagOeffnen(p)}
-          onVorbereiten={() => setVorbereitenOffen(true)} onTask={id => { setUnbenutzt(null); setSelectedIds([id]); }} />
+          onVorbereiten={() => setVorbereitenOffen(true)} onTask={(id, guids) => { setUnbenutzt(null); setSelectedIds([id]); if (api && guids.length) void markiereImModell(api, guidsZuBatch(guids)).catch(() => { /* Viewer nicht bereit: der Task ist trotzdem gewählt */ }); }} />
       )}
 
       {!readOnly && markierteBauteile > 0 && (
@@ -744,7 +720,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
               </div>
               <div style={{ padding: "0 16px 12px", fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5 }}>
                 {entfernen
-                  ? <>Bei <strong>{anzahl}</strong> Task{anzahl === 1 ? "" : "s"} werden alle Vorgänger entfernt — von Hand gesetzte, Auto-Vorgänger und vom Optimieren ergänzte. Die Termine bleiben, wie sie sind.{aktiveSim.ablaufRegeln?.some(regelWirkt) && <> Vorgänger aus den Ablaufregeln (Tab Ressourcen) werden gleich wieder gesetzt — dafür die Regeln ausschalten.</>}</>
+                  ? <>Bei <strong>{anzahl}</strong> Task{anzahl === 1 ? "" : "s"} werden alle Vorgänger entfernt — von Hand gesetzte, Auto-Vorgänger und vom Optimieren ergänzte. Die Termine bleiben, wie sie sind.{aktiveSim.ablaufRegeln?.some(regelWirkt) && <> Vorgänger aus den Ablaufregeln (Tab Bauablauf) werden gleich wieder gesetzt — dafür die Regeln ausschalten.</>}</>
                   : <>Jeder Nachfolger beginnt am Tag nach dem Ende seines Vorgängers plus Wartetage; die Dauer in Arbeitstagen bleibt. Betrifft <strong>{anzahl}</strong> Task{anzahl === 1 ? "" : "s"} mit Vorgängern und deren Nachfolger.</>}
               </div>
               <div style={{ borderTop: "1px solid var(--tc-border-light)", padding: "10px 16px 12px", background: "#f5f9ff" }}>
@@ -767,7 +743,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         <VorbereitenDialog key={aktiveSim.id} api={api} sim={aktiveSim}
           wirkung={async (neu, signal) => pruefeZeitplanBereitschaft(neu.tasks, neu.stammdaten ?? LEERE_STAMMDATEN).bereit ? besteReihenfolge(neu, (await mitTragfolge(neu)).basis, signal) : null}
           onSchliessen={() => setVorbereitenOffen(false)}
-          onUebernehmen={(neu, optimieren) => { updateSim(neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
+          onUebernehmen={(neu, optimieren) => { updateSim(neu.ablaufRegeln ? { ...neu, ablaufRegeln: regelnStempeln(aktiveSim.ablaufRegeln ?? [], neu.ablaufRegeln) } : neu); setVorbereitenOffen(false); setOptimierenDanach(optimieren); }} />
       )}
 
       {istWarnung && (
@@ -902,7 +878,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                 <ReihenfolgeWahl sim={auslastungVorschau.basis ?? aktiveSim} gruppen={auslastungVorschau.gruppen} luecken={luecken} abBeginn={abBeginn} reihenfolge={reihenfolge} stil={wahl}
                   onWahl={r => auslastungVorschauOeffnen(r, luecken)} />
                 {reihenfolge === "gruppen" && (
-                  // bearbeitet wird die Reihenfolge an einem Ort: Tab Ressourcen → Bauablauf → 2. (gilt auch für «Gruppe darunter» der Ablaufregeln)
+                  // bearbeitet wird die Reihenfolge an einem Ort: Tab Bauablauf → 2. (gilt auch für «Gruppe darunter» der Ablaufregeln)
                   <div style={{ marginTop: 6, padding: "6px 10px", background: "#fff", border: "1px solid var(--tc-border-light)", fontSize: 11, display: "flex", alignItems: "flex-start", gap: 8 }}>
                     <div style={{ flex: 1, minWidth: 0, lineHeight: 1.6 }}>
                       {auslastungVorschau.gruppen.stufen.filter(s => s.aktiv).length === 0
@@ -915,7 +891,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     </div>
                     {onZuBauablauf && (
                       <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 8px", flexShrink: 0 }}
-                        title="Reihenfolge der Gruppen und Bauteilarten in Tab Ressourcen → Bauablauf bearbeiten (gilt auch für «Gruppe darunter» der Ablaufregeln)"
+                        title="Reihenfolge der Gruppen und Bauteilarten in Tab Bauablauf bearbeiten (gilt auch für «Gruppe darunter» der Ablaufregeln)"
                         onClick={() => { vorschauSchliessen(); onZuBauablauf(); }}>bearbeiten →</button>
                     )}
                   </div>
@@ -981,7 +957,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                       <Hinweis inZeile>
                         Rechnet diese Optimierung mit anderen Krandaten durch: Personal unter den Kränen (nie weniger als die Min. Personen
                         einer Arbeit, höchstens {RICHTWERT_PERSONEN_PRO_KRAN} je Kran oder so viele wie heute), Beginn eines Krans, sobald alle
-                        Kranfundamente seit {begriffeVon(aktiveSim).kranfundamentTage} Tagen fertig sind (Tasks mit {begriffeVon(aktiveSim).kranfundament.map(b => `«${b}»`).join(" oder ") || "Begriff aus Tab Ressourcen → Bauablauf → 4."} im Namen), und Ende der Kräne mit dem Bauende.
+                        Kranfundamente seit {begriffeVon(aktiveSim).kranfundamentTage} Tagen fertig sind (Tasks mit {begriffeVon(aktiveSim).kranfundament.map(b => `«${b}»`).join(" oder ") || "Begriff aus Tab Bauablauf → 4."} im Namen), und Ende der Kräne mit dem Bauende.
                         Es ändert sich nichts, bis du eine Variante wählst und übernimmst.
                       </Hinweis>
                     </div>
@@ -1088,7 +1064,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     <div style={{ marginBottom: 8, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", fontSize: 11, color: "#8a5a00" }}>
                       <b>{ohne.length} Task{ohne.length === 1 ? "" : "s"} im {ohne[0].wert}</b> beginn{ohne.length === 1 ? "t" : "en"} vor dem Ende von {ohne[0].darunter} derselben Gruppe, ohne Vorgänger dorthin
                       (Personal füllt Lücken): {ohne.slice(0, 4).map(o => `«${name(o.taskId)}»`).join(", ")}{ohne.length > 4 ? " …" : ""}.
-                      {" "}Regel «Gruppe darunter» anlegen: Tab Ressourcen → Bauablauf → 3. Ablaufregeln (dort nach «↻ Aktualisieren» mit Button).
+                      {" "}Regel «Gruppe darunter» anlegen: Tab Bauablauf → 3. Ablaufregeln (dort nach «↻ Aktualisieren» mit Button).
                     </div>
                   );
                 })()}
