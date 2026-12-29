@@ -1,4 +1,4 @@
-// UnbenutzteBauteile.tsx — zu unterst in Tab Bauteile, wie Tasks: "Noch nicht verknüpft" (in keinem Task)
+// UnbenutzteBauteile.tsx — zu unterst in Tab Taskmanager, wie Tasks: "Noch nicht verknüpft" (in keinem Task)
 // und "Aus Simulation entfernt" (ausgeblendet, nicht gerechnet). Bauteile lassen sich hier aus der Simulation
 // entfernen und wieder aufnehmen — Logik in ausschlussHelpers.ts, Ausblenden in useAusgeschlosseneAusblenden.
 import { useEffect, useMemo, useState } from "react";

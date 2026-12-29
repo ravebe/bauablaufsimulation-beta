@@ -19,7 +19,7 @@ import { useKennzahlen } from "../hooks/useKennzahlen";
 import Kennzahlen from "./Kennzahlen";
 
 interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim: SimProjekt | null; aktivesModellId: string | null; taskSort?: "gantt" | "datum" | "aktiv" | "name" | "nummer"; sharedNadelTag?: React.MutableRefObject<number>; onIfcExport?: () => void;
-  /** Projekt-App: dieser Tab zeichnet den Gantt unter dem 3D-Viewer (sonst Tab Bauteile) */
+  /** Projekt-App: dieser Tab zeichnet den Gantt unter dem 3D-Viewer (sonst Tab Taskmanager) */
   ganttHier?: boolean;
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
   updateSim?: (s: SimProjekt) => void;
@@ -151,7 +151,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     return () => clearInterval(uhr);
   }, [api, laeuft]);
 
-  // Vom Abspielen markierte Bauteile beim Verlassen des Tabs wieder abwählen: sonst bietet Tab Bauteile an, sie alle einem Task
+  // Vom Abspielen markierte Bauteile beim Verlassen des Tabs wieder abwählen: sonst bietet Tab Taskmanager an, sie alle einem Task
   // hinzuzufügen. Was seither von Hand im 3D markiert wurde, bleibt.
   const selbstMarkiert = useRef<{ guids: string[]; um: number } | null>(null);
   const markierungAufheben = useRef(() => {});
@@ -178,7 +178,7 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     return [...byModel.entries()].map(([modelId, rIds]) => ({ modelId, objectRuntimeIds: [...rIds] }));
   }
 
-  // Aus der Simulation entfernte Bauteile (Tab Bauteile → "Aus Simulation entfernt") nach JEDEM Einblenden
+  // Aus der Simulation entfernte Bauteile (Tab Taskmanager → "Aus Simulation entfernt") nach JEDEM Einblenden
   // gleich wieder ausblenden: blendet der Viewer z.B. eine Baugruppe ein, kommen sonst auch deren (entfernte)
   // Teile mit — so bleiben sie während der Wiedergabe so gut wie möglich weg.
   const ausgeschlossen = (aktiveSim?.ausgeschlossen ?? []).map(a => a.guid);

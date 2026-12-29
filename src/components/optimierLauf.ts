@@ -7,7 +7,7 @@ import type { Stammdaten } from "./stammdatenHelpers";
 import type { Kalender } from "./kalenderHelpers";
 import type { Zeiteinheit } from "./zeitHelpers";
 import { optimiereAuslastung } from "./auslastungOptimieren";
-import type { OptimierReihenfolge, OptimierOptionen } from "./auslastungOptimierenKran";
+import type { FestWiderspruch, OptimierReihenfolge, OptimierOptionen } from "./auslastungOptimierenKran";
 
 export interface OptimierLauf {
   tasks: Task[]; stammdaten: Stammdaten; kalender: Kalender; kraene: Kran[];
@@ -16,14 +16,14 @@ export interface OptimierLauf {
   reihenfolge: OptimierReihenfolge; luecken: boolean;
   optionen: Omit<OptimierOptionen, "bericht" | "status">;
 }
-export interface LaufErgebnis { tasks: Task[]; gelockert: string[]; abgebrochen: boolean }
+export interface LaufErgebnis { tasks: Task[]; gelockert: string[]; /** Ursachen dazu */ widersprueche: FestWiderspruch[]; abgebrochen: boolean }
 /** Antwort des Workers: je Task der neue Stand, null = unverändert */
-export type WorkerAntwort = { tasks: (Task | null)[]; gelockert: string[]; abgebrochen: boolean } | { fehler: string };
+export type WorkerAntwort = { tasks: (Task | null)[]; gelockert: string[]; widersprueche: FestWiderspruch[]; abgebrochen: boolean } | { fehler: string };
 
 export function rechneLauf(l: OptimierLauf): LaufErgebnis {
-  const bericht = { gelockert: [] as string[] }, status: { abgebrochen?: boolean } = {};
+  const bericht = { gelockert: [] as string[], widersprueche: [] as FestWiderspruch[] }, status: { abgebrochen?: boolean } = {};
   const tasks = optimiereAuslastung(l.tasks, l.stammdaten, l.kalender, l.einheit, l.kraene, l.reihenfolge, l.luecken, { ...l.optionen, bericht, status });
-  return { tasks, gelockert: bericht.gelockert, abgebrochen: !!status.abgebrochen };
+  return { tasks, gelockert: bericht.gelockert, widersprueche: bericht.widersprueche, abgebrochen: !!status.abgebrochen };
 }
 
 interface Auftrag { lauf: OptimierLauf; signal?: AbortSignal; fertig: (e: LaufErgebnis | null) => void; fehler: (e: unknown) => void }
@@ -70,7 +70,7 @@ function imWorker(a: Auftrag, w: Worker): void {
     const r = e.data;
     if ("fehler" in r) a.fehler(new Error(r.fehler));
     // unveränderte Tasks behalten ihre Identität
-    else a.fertig({ tasks: r.tasks.map((t, i) => t ?? a.lauf.tasks[i]), gelockert: r.gelockert, abgebrochen: r.abgebrochen });
+    else a.fertig({ tasks: r.tasks.map((t, i) => t ?? a.lauf.tasks[i]), gelockert: r.gelockert, widersprueche: r.widersprueche, abgebrochen: r.abgebrochen });
     weiter();
   };
   w.onerror = e => { e.preventDefault(); aufgeben(); };

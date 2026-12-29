@@ -7,18 +7,6 @@ import type { Gewerk, GewerkeKatalog, Rate, Stammdaten, AusschlussFilter } from 
 import { LEERE_STAMMDATEN, effektiveArbeitszeit, mitArbeitszeit, GEWERKE_KATALOGE, mengenRelevanteSignatur, alleKuerzel, stammdatenAlsJson, parseStammdatenJson, stammdatenAlsCsv, parseStammdatenCsv, ausschlussFilterListe, aktiveFilterIds, einheitUmrechnungsfaktor, istRateKranpflichtig, ebkpSetzen } from "./stammdatenHelpers";
 import { StatTile, CockpitAbschnitt, useEingeklappt } from "./cockpitCharts";
 import KranPersonalEditor from "./KranPersonalEditor";
-import ArbeitsablaufEditor from "./ArbeitsablaufEditor";
-import AblaufRegelnEditor from "./AblaufRegelnEditor";
-import GruppenReihenfolgeEditor from "./GruppenReihenfolgeEditor";
-import Hinweis from "./Hinweis";
-import { bauablaufReihenfolge } from "./gruppenReihenfolge";
-import { regelnAlsJson, parseBauablaufJson, simRegelnAnwenden, regelnAnwenden, ohneVerbindungDarunter } from "./ablaufRegeln";
-import type { OhneDarunter } from "./ablaufRegeln";
-import { optimiereAuslastung, optimierungUebernehmen, terminSignatur } from "./auslastungOptimieren";
-import type { FestWiderspruch } from "./auslastungOptimierenKran";
-import { ZEITLIMIT_MS } from "./auslastungOptimierenKran";
-import { pruefeZeitplanBereitschaft } from "./zeitplanUebernahmeHelpers";
-import { LEERER_KALENDER } from "./kalenderHelpers";
 import EntwurfInput from "./EntwurfInput";
 import { fmtZahl } from "./zahlFormat";
 import type { Arbeitszeit } from "./zeitHelpers";
@@ -27,9 +15,7 @@ import type { ApiInstance } from "../hooks/useApi";
 import { ladeAttributListe, ladeObjektAttribute, attrItemsAusWerten, keyZuAttrItem, type AttrItem } from "./modelHelpers";
 import { parseFormel, FormelFehler } from "./formelHelpers";
 import { preisFraglich } from "./vorbereiten";
-import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
-import { unbekannteWerte } from "./gruppieren";
-import BegriffeEditor from "./BegriffeEditor";
+import { begriffeVon } from "./begriffe";
 import { berechneAlleMengen, mengenStandJetzt } from "./mengenBerechnung";
 import type { MeldungStufe } from "./mengenBerechnung";
 import Schwebend from "./Schwebend";
@@ -43,7 +29,6 @@ interface Props {
   selektion?: number[]; aktivesModellId?: string | null; projectId?: string | null;
   /** Sprung aus Tab AVOR («Zur Kranplanung»): bei jeder Erhöhung «Kräne & Personal» aufklappen und dorthin scrollen */
   kranplanungSignal?: number;
-  bauablaufSignal?: number; // Sprung zu Bauablauf → 2. Reihenfolge (aus dem Dialog Auslastung optimieren)
   /** Knopf «Zur Kranoptik» (Kräne & Personal) → Tab AVOR */
   onZuKranoptik?: () => void;
 }
@@ -69,7 +54,7 @@ const TOTAL_BREITE = 110; // Mengen-Summe je Kürzel, rot bei fehlenden/fehlerha
 const ENTFERNEN_BREITE = 26; // ×-Button, ganz am Zeilenende
 const LS_RATEN_COLW = "4d-ressourcen-raten-colw";
 
-export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion = [], aktivesModellId = null, projectId = null, kranplanungSignal = 0, bauablaufSignal = 0, onZuKranoptik }: Props) {
+export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion = [], aktivesModellId = null, projectId = null, kranplanungSignal = 0, onZuKranoptik }: Props) {
   const [ladeErgebnis, setLadeErgebnis] = useState<string | null>(null);
   const [importFehler, setImportFehler] = useState<string | null>(null);
   const [importStand, setImportStand] = useState<ImportStand | null>(null); // Fenster mit Ladebalken beim Ressourcen-Import
@@ -101,29 +86,6 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
   const { eingeklappt, toggle: toggleEingeklappt } = useEingeklappt(projectId, "ressourcen");
   // Sprung aus Tab AVOR («Zur Kranplanung»): Kräne & Personal aufklappen und hinscrollen (nach dem Umschalten des Tabs)
   const kranplanungRef = useRef<HTMLDivElement>(null);
-  // Sprung aus dem Dialog Auslastung optimieren («bearbeiten»): Bauablauf → 2. Reihenfolge aufklappen und hinscrollen
-  const bauablaufRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!bauablaufSignal) return;
-    if (eingeklappt["gruppen"]) toggleEingeklappt("gruppen");
-    const id = setTimeout(() => bauablaufRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
-    return () => clearTimeout(id);
-  }, [bauablaufSignal]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [bauablaufFehler, setBauablaufFehler] = useState<string | null>(null);
-  const [bauablaufInfo, setBauablaufInfo] = useState<string | null>(null); // Ergebnis von «Aktualisieren»
-  const [aktualisiertSignal, setAktualisiertSignal] = useState(0); // «Aktualisieren» geklickt → weggeklickte Hinweise der Ablaufregeln wieder zeigen
-  // «fest» aufgehoben (beim Aktualisieren): Tasks und je Ursache Vorgänger, Stufe und ggf. die Ablaufregel — Ursachen aus einer Regel
-  // stehen unter dieser Regel (AblaufRegelnEditor), die übrigen oben mit «Zeigen ›» zur Stufe 2; ✕ blendet aus bis zum nächsten «Aktualisieren»
-  const [festKonflikt, setFestKonflikt] = useState<{ namen: string[]; widersprueche: (FestWiderspruch & { regelId?: string })[] } | null>(null);
-  const [festNr, setFestNr] = useState<number | null>(null);
-  const festAusblenden = () => { setFestKonflikt(null); setFestNr(null); setStufeFokus(false); };
-  // Prüfung nach «Aktualisieren»: Tasks der untersten Gruppenebene (z.B. EG), die ohne Verbindung zur Gruppe darunter vor deren
-  // Ende beginnen (ohneVerbindungDarunter) — Button legt die Regel «Gruppe darunter» als Entwurf an (AblaufRegelnEditor)
-  const [ohneDarunter, setOhneDarunter] = useState<OhneDarunter[] | null>(null);
-  const [vorlageSignal, setVorlageSignal] = useState(0);
-  const gruppenAbschnittRef = useRef<HTMLDivElement>(null);
-  const [stufeFokus, setStufeFokus] = useState(false);
-  const bauablaufImportRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!kranplanungSignal) return;
     if (eingeklappt["kraene"]) toggleEingeklappt("kraene");
@@ -230,75 +192,6 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
     } finally {
       if (importInputRef.current) importInputRef.current.value = "";
       if (importCsvInputRef.current) importCsvInputRef.current.value = "";
-    }
-  }
-
-  // «Aktualisieren»: Änderungen aus anderen Orten (Gantt, Kalkulation, Ressourcen) und dem Bauablauf sofort übernehmen — Reihenfolge
-  // mit dem Gantt abgleichen und speichern, Ablaufregeln anwenden (vor dem Optimieren, damit ihre Vorgänger gelten) und mit den
-  // Einstellungen des Dialogs Auslastung optimieren (des automatischen Nachführens, sonst «Nach Gruppen» mit Lücken füllen) neu
-  // optimieren. Ein Schritt für «Rückgängig».
-  function bauablaufAktualisieren() {
-    setBauablaufFehler(null); setBauablaufInfo(null); setAktualisiertSignal(n => n + 1);
-    setFestKonflikt(null); setFestNr(null); setStufeFokus(false); setOhneDarunter(null);
-    const gruppenReihenfolge = bauablaufReihenfolge(sim!);
-    const mitRegeln = simRegelnAnwenden({ ...sim!, gruppenReihenfolge });
-    const status = pruefeZeitplanBereitschaft(mitRegeln.tasks, stammdaten);
-    if (!status.bereit) {
-      updateSim(mitRegeln);
-      setBauablaufFehler(status.keineTasks ? "Reihenfolge und Regeln übernommen — keine Tasks zum Optimieren."
-        : `Reihenfolge und Regeln übernommen, aber nicht neu optimiert: ${status.fehlerTasks.length} Task(s) mit Fehler in der Mengenermittlung (Tab Kalkulation): ${status.fehlerTasks.slice(0, 5).map(t => t.name).join(", ")}${status.fehlerTasks.length > 5 ? " …" : ""}`);
-      return;
-    }
-    const reihenfolge = sim!.autoNachfuehren?.reihenfolge ?? "gruppen";
-    const kal = sim!.kalender ?? LEERER_KALENDER;
-    const bericht = { gelockert: [] as string[], widersprueche: [] as FestWiderspruch[] };
-    const optStatus: { abgebrochen?: boolean } = {};
-    const ergebnis = optimiereAuslastung(mitRegeln.tasks, stammdaten, kal, sim!.zeiteinheit ?? "tage", sim!.kraene ?? [], reihenfolge,
-      sim!.autoNachfuehren?.luecken ?? true, { gruppen: gruppenReihenfolge, abBeginn: sim!.autoNachfuehren?.abBeginn !== false, baubeginn: sim!.baubeginn, unternehmer: sim!.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament, bericht, status: optStatus });
-    if (optStatus.abgebrochen) {
-      updateSim(mitRegeln);
-      setBauablaufFehler(`Reihenfolge und Regeln übernommen, aber nicht neu optimiert: die Optimierung hat zu lange gedauert (über ${ZEITLIMIT_MS / 1000} s) — Kräne & Personal und Leistungspositionen prüfen.`);
-      return;
-    }
-    const tasks = optimierungUebernehmen(mitRegeln.tasks, ergebnis);
-    const verschoben = tasks.filter((t, i) => t.start !== sim!.tasks[i]?.start || t.end !== sim!.tasks[i]?.end || t.startZeit !== sim!.tasks[i]?.startZeit || t.endZeit !== sim!.tasks[i]?.endZeit).length;
-    const ende = (ts: typeof tasks) => ts.reduce((m, t) => (!t.isGroup && t.end && t.end > m ? t.end : m), "");
-    const datum = (iso: string) => iso ? iso.split("-").reverse().join(".") : "–";
-    updateSim({ ...mitRegeln, tasks, optimiertStand: terminSignatur(tasks) });
-    const ohne = ohneVerbindungDarunter(tasks, gruppenReihenfolge);
-    setOhneDarunter(ohne.length ? ohne : null);
-    setBauablaufInfo(verschoben === 0 ? "Aktualisiert — keine Termine geändert."
-      : `Aktualisiert — ${verschoben} Task${verschoben === 1 ? "" : "s"} neu terminiert, Bauende ${datum(ende(sim!.tasks))} → ${datum(ende(tasks))}.`);
-    if (bericht.gelockert.length > 0) {
-      // welche Ablaufregel hat den blockierenden Vorgänger gesetzt? (nur nötig, wenn es ein Regel-Vorgänger ist)
-      const byId = new Map(mitRegeln.tasks.map(t => [t.id, t]));
-      const ausRegel = bericht.widersprueche.some(w => byId.get(w.taskId)?.regelVorgaenger?.includes(w.vorgaengerId));
-      const herkunft = ausRegel ? regelnAnwenden(mitRegeln.tasks, sim!.ablaufRegeln ?? [], stammdaten, gruppenReihenfolge, kal).herkunft : new Map<string, string>();
-      // Widersprüche mit Stufe (direkte Ursache) zuerst
-      const widersprueche = bericht.widersprueche.map(w => ({ ...w, regelId: herkunft.get(`${w.taskId}|${w.vorgaengerId}`) }))
-        .sort((a, b) => Number(!a.stufe) - Number(!b.stufe));
-      setFestKonflikt({ namen: bericht.gelockert, widersprueche });
-    }
-  }
-
-  // Bauablauf (Reihenfolge der Gruppen und Bauteilarten + Ablaufregeln) als Datei, siehe ablaufRegeln.ts
-  function bauablaufExportieren() {
-    const url = URL.createObjectURL(new Blob([regelnAlsJson(sim!.ablaufRegeln ?? [], bauablaufReihenfolge(sim!))], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = `${sim!.name}_Bauablauf.json`; a.click();
-    URL.revokeObjectURL(url);
-  }
-  async function bauablaufImportieren(file: File) {
-    setBauablaufFehler(null);
-    try {
-      const { regeln, gruppenReihenfolge } = parseBauablaufJson(await file.text());
-      if (((sim!.ablaufRegeln?.length ?? 0) > 0 || (gruppenReihenfolge && sim!.gruppenReihenfolge)) &&
-        !confirm(`Bestehender Bauablauf (${gruppenReihenfolge ? "Reihenfolge der Gruppen und " : ""}${sim!.ablaufRegeln?.length ?? 0} Ablaufregeln) wird durch den Import ersetzt. Fortfahren?`)) return;
-      updateSim({ ...sim!, ablaufRegeln: regeln.length ? regeln : undefined, ...(gruppenReihenfolge ? { gruppenReihenfolge } : {}) });
-    } catch (e) {
-      setBauablaufFehler(e instanceof Error ? e.message : "Import fehlgeschlagen");
-    } finally {
-      if (bauablaufImportRef.current) bauablaufImportRef.current.value = "";
     }
   }
 
@@ -948,177 +841,6 @@ export default function TabRessourcen({ sim, updateSim, readOnly, api, selektion
           </CockpitAbschnitt>
         </div>
       )}
-      {/* Bauablauf: alles zur Reihenfolge an einem Ort — 1. innerhalb eines Bauteils, 2. Reihenfolge der Gruppen und Bauteilarten
-          (weich: Vorrang beim Optimieren; zugleich unten → oben für «Gruppe darunter»), 3. Ablaufregeln (zwingend, ergeben Vorgänger) */}
-      <div style={{ marginTop: 22, paddingTop: 12, borderTop: "1px solid var(--tc-border)" }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 10 }}>
-          <Hinweis style={{ flex: 1, minWidth: 0 }} kopf={<span style={{ fontSize: 13, fontWeight: 700, color: "var(--tc-text)" }}>Bauablauf</span>}>
-            Alles zur Reihenfolge an einem Ort, in drei Stufen: <b>1.</b> innerhalb eines Bauteils (zwingend), <b>2.</b> Reihenfolge der
-            Gruppen und Bauteilarten (Vorrang beim Optimieren — wer zuerst Personal bekommt — und zugleich unten → oben für «Gruppe
-            darunter» in den Regeln), <b>3.</b> Ablaufregeln (zwingend zwischen Tasks, ergeben Vorgänger). Wie gerechnet wird
-            (Optimieren / Nur Dauern, Reihenfolge, Lücken füllen, Automatisch nachführen), steht im Dialog Auslastung optimieren
-            (Tab Bauteile → 🔧). «Aktualisieren» übernimmt alle Änderungen sofort: Reihenfolge mit dem Gantt abgleichen (neue Gruppen
-            und Bauteilarten hinten angehängt), Ablaufregeln anwenden und mit den Einstellungen des Dialogs neu optimieren — ein Schritt
-            für «Rückgängig». ⋮ = Stufe 2 und 3 als Datei exportieren/importieren; der Arbeitsablauf wird mit der Ressourcen-Datei übertragen.
-          </Hinweis>
-          {!readOnly && (
-            <button className="tc-btn-primary" style={{ fontSize: 11, padding: "0 10px", height: 24, flexShrink: 0 }} onClick={bauablaufAktualisieren}
-              title="Änderungen aus Gantt, Kalkulation, Ressourcen und Bauablauf sofort übernehmen: Reihenfolge abgleichen, Ablaufregeln anwenden und neu optimieren (Rückgängig oben in der Kopfzeile)">
-              ↻ Aktualisieren
-            </button>
-          )}
-          <PunkteMenu title="Bauablauf exportieren / importieren" abschnitte={[
-            { titel: "Export", eintraege: [{ label: "JSON", onClick: bauablaufExportieren, title: "Reihenfolge der Gruppen und Bauteilarten + Ablaufregeln als Datei — für andere Simulationen oder Projekte" }] },
-            ...(!readOnly ? [{ titel: "Import", eintraege: [{ label: "JSON", onClick: () => bauablaufImportRef.current?.click(), title: "Aus einer exportierten Bauablauf-Datei übernehmen (ersetzt Reihenfolge und Regeln)" }] }] : []),
-          ]} />
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10, fontSize: 12 }}>
-          <span style={{ fontWeight: 600 }}>Baubeginn:</span>
-          <input type="date" disabled={readOnly} value={sim.baubeginn ?? ""}
-            onChange={e => updateSim({ ...sim!, baubeginn: e.target.value || undefined })}
-            style={{ fontSize: 12, padding: "2px 4px", border: "1px solid #d4dce4", fontFamily: "inherit" }} />
-          <Hinweis inZeile>
-            Projektbeginn fürs Optimieren: kein geplanter Task beginnt davor. Tasks ohne Vorgänger (mit «Tasks ohne Vorgänger ab
-            Projektbeginn») und Tasks ohne Termine im Gantt beginnen hier — so erstellt der Optimierer das Bauprogramm auch ohne
-            Gantt-Termine, sofern die Tasks eine Dauer haben (Menge in Tab Kalkulation oder feste Dauer in der Spalte «Berechnet»).
-            Meilensteine und Platzhalter (ohne Menge und ohne feste Dauer) bleiben, wo sie sind. Leer = frühester Start aller Tasks.
-          </Hinweis>
-        </div>
-        <input ref={bauablaufImportRef} type="file" accept=".json" style={{ display: "none" }}
-          onChange={e => e.target.files?.[0] && bauablaufImportieren(e.target.files[0])} />
-        {bauablaufFehler && <div className="alert err" style={{ marginBottom: 10 }}>! {bauablaufFehler}</div>}
-        {festKonflikt && (() => {
-          // Ursachen aus einer Ablaufregel stehen unter dieser Regel (3.) — hier nur ein Verweis; die übrigen (Vorgänger von Hand /
-          // automatisch) hier mit «Zeigen ›» zur Stufe 2
-          const { namen, widersprueche } = festKonflikt;
-          const ohneRegel = widersprueche.filter(x => !x.regelId);
-          const regelNamen = [...new Set(widersprueche.filter(x => x.regelId).map(x => x.regelId!))]
-            .map(id => (sim.ablaufRegeln ?? []).find(r => r.id === id)?.name).filter((n): n is string => !!n);
-          const w = festNr !== null ? ohneRegel[festNr] : undefined;
-          const taskById = new Map(sim.tasks.map(t => [t.id, t]));
-          const name = (id: string) => taskById.get(id)?.name ?? id;
-          const herkunft = (x: typeof widersprueche[number]) => {
-            const t = taskById.get(x.taskId);
-            return t?.regelVorgaenger?.includes(x.vorgaengerId) ? "aus einer Ablaufregel"
-              : t?.autoVorgaenger?.includes(x.vorgaengerId) || t?.optimierung?.vorgaenger?.includes(x.vorgaengerId) ? "automatisch gesetzt (Auto-Vorgänger / Optimieren)"
-              : "von Hand gesetzt";
-          };
-          const zeigen = () => {
-            if (!ohneRegel.length) return;
-            setFestNr(festNr === null ? 0 : (festNr + 1) % ohneRegel.length);
-            setStufeFokus(true);
-            if (eingeklappt["gruppen"]) toggleEingeklappt("gruppen");
-            setTimeout(() => gruppenAbschnittRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
-          };
-          return (
-            <div className="alert err" style={{ marginBottom: 10, display: "flex", alignItems: "flex-start", gap: 8 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div>! Feste Reihenfolge («fest» in Stufe 2) widerspricht Vorgängern oder Ablaufregeln — für {namen.length} Task{namen.length === 1 ? "" : "s"} aufgehoben
-                  {widersprueche.length === 0 ? <>: {namen.slice(0, 6).join(", ")}{namen.length > 6 ? " …" : ""}</> : "."}</div>
-                {regelNamen.length > 0 && (
-                  <div style={{ marginTop: 3 }}>Ursache bei der Ablaufregel {regelNamen.map((n, i) => <span key={i}>{i > 0 ? ", " : ""}<b>«{n}»</b></span>)} — Erklärung dort (unten, 3. Ablaufregeln).</div>
-                )}
-                {ohneRegel.length > 0 && !w && (
-                  <div style={{ marginTop: 3 }}>{ohneRegel.length} Ursache{ohneRegel.length === 1 ? "" : "n"} durch Vorgänger ohne Ablaufregel — «Zeigen ›».</div>
-                )}
-                {w && (
-                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid rgba(0,0,0,.08)" }}>
-                    {w.stufe ? <>
-                      <b>«{name(w.taskId)}»</b> ({w.taskWert}) wartet auf seinen Vorgänger <b>«{name(w.vorgaengerId)}»</b> ({w.vorgaengerWert}) — {herkunft(w)}.
-                      {" "}«fest» bei <b>{w.stufe}</b> verlangt aber, dass {w.vorgaengerWert} erst beginnt, wenn alles in {w.taskWert} (derselben Gruppen darüber) fertig ist.
-                      Beides zusammen geht nicht — deshalb ist «fest» für diesen Task aufgehoben.
-                      <div style={{ marginTop: 3 }}>Lösung: den Vorgänger im Gantt entfernen, oder {w.stufe} in Stufe 2 auf «weich» stellen.</div>
-                    </> : <>
-                      <b>«{name(w.taskId)}»</b> wartet auf seinen Vorgänger <b>«{name(w.vorgaengerId)}»</b> ({herkunft(w)}), der selbst wegen «fest» blockiert ist.
-                    </>}
-                  </div>
-                )}
-              </div>
-              {ohneRegel.length > 0 && (
-                <button type="button" className="tc-btn-secondary" style={{ flexShrink: 0, fontSize: 11, padding: "3px 10px" }} onClick={zeigen}
-                  title={"Ursache erklären und zur Stufe (2.) springen; nochmals klicken: nächste Stelle"}>
-                  {ohneRegel.length > 1 && festNr !== null ? `Zeigen ${festNr + 1}/${ohneRegel.length} ›` : "Zeigen ›"}
-                </button>
-              )}
-              <button type="button" title="Hinweis ausblenden (auch unter den Regeln) — erscheint wieder beim nächsten «↻ Aktualisieren»"
-                style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "inherit", padding: "2px 0 0", lineHeight: 1, flexShrink: 0 }}
-                onClick={festAusblenden}>✕</button>
-            </div>
-          );
-        })()}
-        {ohneDarunter && (() => {
-          const name = (id: string) => sim.tasks.find(t => t.id === id)?.name ?? id;
-          const d = (iso: string) => iso.split("-").reverse().join(".");
-          const b = ohneDarunter[0];
-          return (
-            <div style={{ marginBottom: 10, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#8a5a00", fontSize: 11, display: "flex", alignItems: "flex-start", gap: 8 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div><b>{ohneDarunter.length} Task{ohneDarunter.length === 1 ? "" : "s"} im {b.wert}</b> beginn{ohneDarunter.length === 1 ? "t" : "en"} vor dem Ende von {b.darunter} derselben Gruppe
-                  und {ohneDarunter.length === 1 ? "ist" : "sind"} über keinen Vorgänger damit verbunden — das Personal hat dort Lücken gefüllt, weil keine Regel sie hält:</div>
-                <div style={{ marginTop: 2 }}>{ohneDarunter.slice(0, 5).map(o => `«${name(o.taskId)}» (${o.darunter} bis ${d(o.endeDarunter)})`).join(", ")}{ohneDarunter.length > 5 ? ` … und ${ohneDarunter.length - 5} weitere` : ""}</div>
-                <div style={{ marginTop: 3 }}>Vorschlag: Regel «Erst Decke fertig, dann … — <b>Gruppe darunter</b>, Ebene {b.ebene}» — {b.wert} beginnt dann erst nach der Decke im {b.darunter} derselben Gruppe.
-                  Ist der frühe Beginn gewollt (z.B. unabhängige Bauteile), Hinweis ausblenden.</div>
-              </div>
-              {!readOnly && <button type="button" className="tc-btn-secondary" style={{ flexShrink: 0, fontSize: 11, padding: "3px 10px" }}
-                title="Neue Regel «Geschoss nach Decke darunter» als Entwurf unter 3. Ablaufregeln anlegen — Bauteilart prüfen, speichern, dann «↻ Aktualisieren»"
-                onClick={() => { if (eingeklappt["ablaufregeln"]) toggleEingeklappt("ablaufregeln"); setVorlageSignal(n => n + 1); }}>+ Regel anlegen</button>}
-              <button type="button" title="Hinweis ausblenden — erscheint wieder beim nächsten «↻ Aktualisieren»"
-                style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "inherit", padding: "2px 0 0", lineHeight: 1, flexShrink: 0 }}
-                onClick={() => setOhneDarunter(null)}>✕</button>
-            </div>
-          );
-        })()}
-        {bauablaufInfo && <div style={{ marginBottom: 10, padding: "6px 10px", background: "var(--tc-blue-bg)", border: "1px solid #c5dbef", fontSize: 11, color: "var(--tc-text-2)" }}>
-          {bauablaufInfo} <span style={{ color: "var(--tc-text-3)" }}>Rückgängig oben in der Kopfzeile.</span></div>}
-        {stammdaten.gewerke.length > 0 && (<>
-            <CockpitAbschnitt titel="1. Innerhalb eines Bauteils — Arbeitsablauf je Leistungsposition" eingeklappt={!!eingeklappt["ablauf"]} onToggle={() => toggleEingeklappt("ablauf")}
-              hinweis={<>Zwingend: in welcher Reihenfolge die Leistungspositionen an einem Task arbeiten (z.B. Schalung → Bewehrung → Beton). Gilt für berechnete Dauer, Personal je Tag und Optimierung. Wird mit der Ressourcen-Datei übertragen.</>}>
-              <ArbeitsablaufEditor stammdaten={stammdaten} readOnly={readOnly}
-                onRateAendern={(gewerkKey, kuerzel, patch) => {
-                  const gi = stammdaten.gewerke.findIndex(g => g.key === gewerkKey);
-                  const ri = gi >= 0 ? stammdaten.gewerke[gi].raten.findIndex(r => r.kuerzel === kuerzel) : -1;
-                  if (ri >= 0) rateAendern(gi, ri, patch);
-                }}
-                onRatenAendern={aenderungen => speichern({
-                  ...stammdaten,
-                  gewerke: stammdaten.gewerke.map(g => ({ ...g, raten: g.raten.map(r => {
-                    const a = aenderungen.find(x => x.gewerkKey === g.key && x.kuerzel === r.kuerzel);
-                    return a ? { ...r, ...a.patch } : r;
-                  }) })),
-                })} />
-            </CockpitAbschnitt>
-        </>)}
-        <div ref={bauablaufRef} />
-        <div ref={gruppenAbschnittRef} style={stufeFokus ? { outline: "2px solid #e0a43a", outlineOffset: 2 } : undefined}>
-        <CockpitAbschnitt titel="2. Reihenfolge der Gruppen und Bauteilarten" eingeklappt={!!eingeklappt["gruppen"]} onToggle={() => toggleEingeklappt("gruppen")}
-          hinweis={<>Weich: wer beim Optimieren mit Reihenfolge «Nach Gruppen» zuerst Personal bekommt — Stufe für Stufe von oben nach unten (z.B. zuerst Etappe, dann Geschoss, dann Bauteilart), bei Gleichstand der kritische Pfad. Ist in der vorderen Gruppe gerade nichts möglich, arbeiten die Leute schon in der nächsten. Die Reihenfolge der Werte einer Gruppenebene gilt zugleich als unten → oben für den Bezug «Gruppe darunter» der Ablaufregeln (z.B. UG → EG → 1.OG). Gleichnamige Gruppen zählen gleich (z.B. «UG» in jeder Etappe); Tasks ausserhalb der Gruppen kommen zuerst. Wirkt beim nächsten Optimieren.</>}>
-          <div style={readOnly ? { pointerEvents: "none", opacity: 0.7 } : undefined}>
-            <GruppenReihenfolgeEditor wert={bauablaufReihenfolge(sim)} stammdaten={stammdaten}
-              onChange={g => updateSim({ ...sim!, gruppenReihenfolge: g })} />
-            {bauablaufReihenfolge(sim).stufen.filter(s => s.quelle === "gruppe").map(s => {
-              const fremd = unbekannteWerte(s.werte, begriffeVon(sim));
-              return fremd.length > 0 && (
-                <div key={s.ebene} style={{ marginTop: 6, padding: "6px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", fontSize: 11, color: "#8a5a00", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 8px" }}>
-                  <span style={{ flex: "1 1 240px" }}>Gruppenebene {s.ebene}: Den Platz von {fremd.slice(0, 5).map(w => `«${w}»`).join(", ")}{fremd.length > 5 ? " …" : ""} in der Reihenfolge kennt die App nicht.
-                    Stimmt sie nicht, wirken Regeln mit «Gruppe darunter» falsch. Oben ziehen, dann bestätigen.</span>
-                  <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "2px 8px" }}
-                    onClick={() => updateSim({ ...sim!, gruppenReihenfolge: bauablaufReihenfolge(sim!), begriffe: reihenfolgeFestlegen(sim!.begriffe, s.werte) })}>Reihenfolge stimmt</button>
-                </div>
-              );
-            })}
-          </div>
-        </CockpitAbschnitt>
-        </div>
-        <CockpitAbschnitt titel="3. Ablaufregeln (zwingend)" eingeklappt={!!eingeklappt["ablaufregeln"]} onToggle={() => toggleEingeklappt("ablaufregeln")}
-          hinweis={<>«Erst A fertig, dann B» — z.B. Elemente erst versetzen, wenn die Platte darunter fertig ist, oder die Kanalisation einer Etappe vor ihrem Magerbeton. A und B wählen Tasks nach Gruppe, Bauteilart, Kategorie, Unternehmer oder Name (mehrere Bedingungen = alle müssen zutreffen, mehrere Werte = einer genügt; «ausser» = keiner darf zutreffen). Bezug: überall, nur in derselben Gruppe (z.B. selbe Etappe) oder Gruppe darunter (unten → oben wie in Stufe 2, auf den Ebenen darüber dieselbe Gruppe). Vorlage «Kranaussparung»: schliesst diese Decken erst nach allen Arbeiten mit Kran. Die Regeln setzen nach jeder Änderung automatische Vorgänger (blau, Tooltip «Ablaufregel») — nur die nötigen — und gelten so beim Optimieren, Nachführen und Ausrichten. Zu früh beginnende Tasks rücken nach hinten. Von Hand gesetzte Vorgänger bleiben; Regel ausschalten oder löschen entfernt ihre Vorgänger.</>}>
-          <AblaufRegelnEditor sim={sim} updateSim={updateSim} readOnly={!!readOnly} aktualisiertSignal={aktualisiertSignal}
-            festKonflikte={festKonflikt?.widersprueche.filter(w => w.regelId)} onFestAusblenden={festAusblenden} vorlageSignal={vorlageSignal} />
-        </CockpitAbschnitt>
-        <CockpitAbschnitt titel="4. Begriffe im Modell" eingeklappt={!!eingeklappt["begriffe"]} onToggle={() => toggleEingeklappt("begriffe")}
-          hinweis={<>Wie Etappen, Geschosse und Bauteile in diesem Projekt heissen. Daraus erkennt die App die Gliederung, die Kranfundamente und die Bauteile für die Vorlagen der Ablaufregeln. Gilt nur für dieses Projekt.</>}>
-          <BegriffeEditor wert={sim.begriffe} readOnly={!!readOnly} onChange={b => updateSim({ ...sim!, begriffe: b })} />
-        </CockpitAbschnitt>
-      </div>
     </div>
   );
 }

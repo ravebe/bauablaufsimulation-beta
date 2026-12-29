@@ -182,7 +182,7 @@ export function gruppiere(tasks: Task[], quellen: string[], b: AlleBegriffe = ST
   return { tasks: sauber, ebenen, ohne: liste.filter(t => pfadJe.get(t.id)!.length === 0), aufgeloest: anzahlAlt - wiederverwendet, vorgaengerWeg };
 }
 
-/** Gruppierung in die Simulation übernehmen: Tasks und die Reihenfolge der Gruppen (Tab Ressourcen → Bauablauf → 2.). Die
+/** Gruppierung in die Simulation übernehmen: Tasks und die Reihenfolge der Gruppen (Tab Bauablauf → 2.). Die
  *  Einstellungen der Bauteilart bleiben, die Gruppenebenen beginnen neu — ihre bisherigen Werte passen nicht mehr. */
 export function simGruppieren(sim: SimProjekt, e: GruppierErgebnis, sammel: string[] = []): SimProjekt {
   const alt = gruppenReihenfolgeAbgleichen(sim.gruppenReihenfolge, e.tasks);

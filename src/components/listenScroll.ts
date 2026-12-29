@@ -1,4 +1,4 @@
-// listenScroll.ts — gemeinsame Scroll-Lage der Task-Listen (Tab Bauteile: Liste/Gantt, Tab Abspielen: Liste/Gantt).
+// listenScroll.ts — gemeinsame Scroll-Lage der Task-Listen (Tab Taskmanager: Liste/Gantt, Tab Abspielen: Liste/Gantt).
 // Gemerkt wird nicht der Pixelwert (Zeilenhöhen unterscheiden sich), sondern die erste sichtbare Zeile
 // (data-taskid). Beim Wechsel Liste ↔ Gantt oder Tab ↔ Tab steht dieselbe Zeile wieder zuoberst.
 import { useEffect, useMemo, useRef } from "react";

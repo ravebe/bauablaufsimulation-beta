@@ -2,7 +2,7 @@
 // des Viewers) ergibt sich, welche Stützen und Wände unter welcher Decke enden. Fehlt die Verknüpfung (z.B. weil die Stütze in einer
 // anderen Etappe steckt als die Decke über ihr), wird der Task der Stütze automatischer Vorgänger der Decke. Braucht keine bestimmte
 // Gliederung und keine Attribute: Decken erkennt die App am Begriff «Platten», nicht tragende Bauteile am Begriff «Nicht tragend»
-// (Tab Ressourcen → Bauablauf → 4., begriffe.ts).
+// (Tab Bauablauf → 4., begriffe.ts).
 // Umgekehrt beginnt eine Wand oder Stütze erst, wenn die Decke oder Bodenplatte fertig ist, auf der sie steht (deckenDarunter) — die
 // Ablaufregeln vergleichen dafür nur die Gruppen und übersehen die Decke der Nachbaretappe.
 import type { Task } from "../types";
@@ -26,7 +26,7 @@ const DEUTLICH = 0.75;
 const GLEICHES_GESCHOSS = 1.5;
 
 /** Ein Bauteil und die Decke oder Bodenplatte, auf der es steht (Task-IDs) */
-export interface StehtAuf { task: string; decke: string }
+export interface StehtAuf { task: string; decke: string; /** Bauteile des Tasks, die auf ihr stehen (nur bei zuFrueh) */ guids?: string[] }
 export interface Tragfolge { tasks: Task[]; decken: number; /** neue Verknüpfungen, paare und stehtAuf zusammen */ verknuepfungen: number; paare: { decke: string; traeger: string }[];
   /** Tasks, die neu auf die Decke unter ihnen warten */ stehtAuf: StehtAuf[];
   /** Tasks, die nach den heutigen Terminen beginnen, bevor die Decke unter ihnen fertig ist */ zuFrueh: StehtAuf[];
@@ -79,7 +79,7 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
  *  ihrem Grundriss. Bei überlappenden Quadern gilt dasselbe wie oben: die deutlich nächste, sonst reicht eine schon gesicherte.
  *  ohne: Nachzügler, auf sie wartet niemand (z.B. die Decke der Kranaussparung). */
 export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE,
-  gesichert: (task: string, decke: string) => boolean = () => false, ohne: Set<string> = new Set()): Map<string, Set<string>> {
+  gesichert: (task: string, decke: string) => boolean = () => false, ohne: Set<string> = new Set(), bauteile?: Map<string, string[]>): Map<string, Set<string>> {
   const platten = new Set(plattenKuerzel(tasks, stammdaten, b)), erg = new Map<string, Set<string>>();
   if (!platten.size) return erg;
   const bezeichnung = new Map(stammdaten.gewerke.flatMap(g => g.raten.map(r => [r.kuerzel, r.bezeichnung] as const)));
@@ -88,7 +88,7 @@ export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map
   const decken = echte.filter(t => istPlatte(t) && !ohne.has(t.id)).flatMap(t => t.objektGuids.flatMap(g => { const r = boxen.get(g); return r ? [{ id: t.id, r }] : []; }));
   for (const t of echte) {
     if (istPlatte(t) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
-    const teile = t.objektGuids.flatMap(g => { const s = boxen.get(g); return s && s.z2 - s.z1 >= MIN_HOEHE ? [s] : []; });
+    const teile = t.objektGuids.flatMap(guid => { const s = boxen.get(guid); return s && s.z2 - s.z1 >= MIN_HOEHE ? [{ ...s, guid }] : []; });
     if (!teile.length) continue;
     const hoehe = median(teile.map(s => s.z1)), imGeschoss = teile.filter(s => Math.abs(s.z1 - hoehe) <= GLEICHES_GESCHOSS);
     if (imGeschoss.length <= teile.length / 2) continue; // über mehrere Geschosse verteilt
@@ -102,6 +102,7 @@ export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map
       }
       const [erste, zweite] = [...nah].sort((a, b) => a[1] - b[1]);
       if (!erste || (zweite && erste[1] > DEUTLICH * zweite[1] && [...nah.keys()].some(id => gesichert(t.id, id)))) continue;
+      if (bauteile) { const k = `${t.id}|${erste[0]}`; bauteile.set(k, [...(bauteile.get(k) ?? []), s.guid]); }
       const m = erg.get(t.id);
       if (m) m.add(erste[0]); else erg.set(t.id, new Set([erste[0]]));
     }
@@ -184,14 +185,15 @@ export function tragfolgeErgaenzen(tasks: Task[], stammdaten: Stammdaten, boxen:
 
   // Danach umgekehrt: Wände und Stützen warten auf die Decke unter ihnen
   const merkTask = new Map<string, Set<string>>(), je = new Map(tasks.map(t => [t.id, t])), stehtAuf: StehtAuf[] = [], zuFrueh: StehtAuf[] = [];
+  const bauteile = new Map<string, string[]>();
   const darunter = deckenDarunter(tasks, stammdaten, boxen, b, (task, decke) => {
     let m = merkTask.get(task);
     if (!m) merkTask.set(task, m = davor(task));
     return m.has(decke);
-  }, ohne);
+  }, ohne, bauteile);
   for (const [task, decken] of darunter) for (const decke of [...decken].sort((x, y) => hoehe.get(y)! - hoehe.get(x)!)) {
     const [w, d] = [je.get(task)!, je.get(decke)!];
-    if (w.start && d.end && vergleicheZeitpunkte(startZeitpunkt(w), endZeitpunkt(d)) < 0) zuFrueh.push({ task, decke });
+    if (w.start && d.end && vergleicheZeitpunkte(startZeitpunkt(w), endZeitpunkt(d)) < 0) zuFrueh.push({ task, decke, guids: bauteile.get(`${task}|${decke}`) });
     if (vorher.get(task)!.length >= MAX_VORGAENGER || davor(task).has(decke) || davor(decke).has(task)) continue;
     vorher.get(task)!.push(decke);
     neu.set(task, [...(neu.get(task) ?? []), decke]);

@@ -64,6 +64,9 @@ export interface Task {
   /** Mit «Erst nach …» gesetzte Vorgänger (erstNach.ts), sie gelten als von Hand gesetzt. Solange einer davon Vorgänger ist, lassen
    *  Ablaufregeln und Tragfolge die übrigen Tasks nicht auf diesen warten (nachzuegler in ablaufRegeln.ts). */
   erstNach?: string[];
+  /** Mit «aber vor …» gesetzt (erstNach.ts): diese Tasks haben ihn als Vorgänger von Hand. Nur zum Anzeigen und Löschen im Tab Bauablauf */
+  aberVor?: string[];
+  /** Zeitpunkt (ISO), zu dem erstNach/aberVor zuletzt gesetzt wurde */ erstNachAm?: string;
   /** Mit «Erst nach …» von einem anderen Task abgetrennt: Tasks aus Attributen neu erzeugen lässt ihn mit seinen Bauteilen stehen */
   abgetrennt?: true;
   /** Ablauf aus "Auslastung optimieren" (auslastungOptimierenKran.ts): je Arbeitstag, wer an welcher Leistungsposition von wann
@@ -181,13 +184,15 @@ export interface SimProjekt {
   autoNachfuehren?: { reihenfolge: "kritischerPfad" | "startdatum" | "gantt" | "gruppen"; luecken: boolean;
     /** Tasks ohne Vorgänger ab Projektbeginn (OptimierOptionen.abBeginn) — fehlt = ein (Standard), false = frühestens am bisherigen Start */
     abBeginn?: boolean };
+  /** Einstellungen des letzten Optimierens — «Aktualisieren» im Tab Bauablauf rechnet damit weiter, auch ohne «Automatisch nachführen» */
+  optimiertMit?: NonNullable<SimProjekt["autoNachfuehren"]>;
   /** "Auslastung optimieren" → Reihenfolge «Nach Gruppen» (gruppenReihenfolge.ts): wer zuerst Personal bekommt — Stufe für Stufe
    *  (Gruppenebenen des Gantts, Bauteilart) in der hier festgelegten Reihenfolge der Werte. */
   gruppenReihenfolge?: GruppenReihenfolge;
-  /** Baubeginn (YYYY-MM-DD, Tab Ressourcen → Bauablauf): Projektbeginn fürs Optimieren — kein geplanter Task beginnt davor, Tasks
+  /** Baubeginn (YYYY-MM-DD, Tab Bauablauf): Projektbeginn fürs Optimieren — kein geplanter Task beginnt davor, Tasks
    *  ohne Vorgänger (mit «ab Projektbeginn») und Tasks ohne Termine beginnen hier. Fehlt = frühester Start aller Tasks. */
   baubeginn?: string;
-  /** Ablaufregeln (Tab Ressourcen, ablaufRegeln.ts): «erst A fertig, dann B» — ergeben automatische Vorgänger (Task.regelVorgaenger). */
+  /** Ablaufregeln (Tab Bauablauf, ablaufRegeln.ts): «erst A fertig, dann B» — ergeben automatische Vorgänger (Task.regelVorgaenger). */
   ablaufRegeln?: AblaufRegel[];
   /** Wie Etappen, Geschosse, Platten usw. in diesem Modell heissen (begriffe.ts) — fehlt = Standard */
   begriffe?: Begriffe;
@@ -252,6 +257,8 @@ export interface AblaufRegel {
   /** «Erst fertig» = alle Arbeiten, die einen Kran brauchen (vor bleibt leer) — für Decken in Kranaussparungen, die erst nach dem Kranabbau
    *  geschlossen werden. Diese Tasks sind Nachzügler: keine Regel lässt andere auf sie warten. */
   nachKran?: boolean;
+  /** letzte Änderung (ISO) — fehlt bei Regeln aus der Zeit davor */
+  geaendert?: string;
 }
 
 // TC API Typen

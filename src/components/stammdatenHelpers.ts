@@ -359,7 +359,7 @@ export function dauerGewerk(menge: number, rate: Rate | undefined, arbeitszeitSt
 
 /** Berechnete Dauer auf die Zeiteinheit der Simulation aufrunden (Tage: ganze Tage, Halbtage: halbe Tage, Uhrzeit: ganze
  *  Stunden der Arbeitszeit) — mindestens ein Schritt, sobald es Aufwand gibt (1 Tag / ½ Tag / 1 Stunde), 0 nur ohne Aufwand.
- *  Betrifft nur die Dauer der Tasks (Spalte Berechnet, Zeitplan übernehmen → Gantt in Tab Bauteile/Abspielen). Personal, Kran,
+ *  Betrifft nur die Dauer der Tasks (Spalte Berechnet, Zeitplan übernehmen → Gantt in Tab Taskmanager/Abspielen). Personal, Kran,
  *  Ertrag und Kosten rechnen mit dem ungerundeten Aufwand (Menge × Leistungswert bzw. Menge × CHF/Einheit). */
 export function rundeDauer(rohTage: number, einheit: Zeiteinheit = "tage"): number {
   if (!(rohTage > 0)) return 0;

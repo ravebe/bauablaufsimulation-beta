@@ -1,4 +1,4 @@
-// ablaufRegeln.ts — Ablaufregeln (Tab Ressourcen → Ablaufregeln, SimProjekt.ablaufRegeln): «erst A fertig, dann B», z.B. Elemente erst
+// ablaufRegeln.ts — Ablaufregeln (Tab Bauablauf → 3., SimProjekt.ablaufRegeln): «erst A fertig, dann B», z.B. Elemente erst
 // versetzen, wenn die Platte darunter fertig ist, oder die Kanalisation einer Etappe vor ihrem Magerbeton. Jede Regel wählt zwei
 // Mengen von Tasks (Gruppe, Bauteilart, Kategorie, Unternehmer, Name) und einen Bezug (überall / in derselben Gruppe / Gruppe
 // darunter). Daraus entstehen automatische Vorgänger (Task.regelVorgaenger, blau) — so gelten die Regeln überall, wo Vorgänger
@@ -70,6 +70,17 @@ export function nachzuegler(tasks: Task[], regeln: AblaufRegel[], stammdaten: St
   const gruppen = gruppenJeTask(tasks);
   return new Set(erst.concat(tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i)
     && aktive.some(r => r.nach.every(b => bedingungTrifft(b, t, merkmale(t, stammdaten), gruppen.get(t.id)) !== !!b.nicht))).map(t => t.id)));
+}
+
+/** Tasks, die eine Regel betrifft: vor = «Erst fertig», nach = «dann beginnt» — zum Markieren im Modell. Leer, solange eine Bedingung
+ *  keinen Wert hat (wie regelWirkt); ob die Regel eingeschaltet ist, spielt keine Rolle. */
+export function regelTasks(r: AblaufRegel, tasks: Task[], stammdaten: Stammdaten = LEERE_STAMMDATEN): { vor: Task[]; nach: Task[] } {
+  if (!regelWirkt({ ...r, aktiv: true })) return { vor: [], nach: [] };
+  const gruppen = gruppenJeTask(tasks), echte = tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
+  const passt = (bed: RegelBedingung[], t: Task) => { const m = merkmale(t, stammdaten); return bed.every(b => bedingungTrifft(b, t, m, gruppen.get(t.id)) !== !!b.nicht); };
+  const nach = echte.filter(t => !bleibtStehen(t) && passt(r.nach, t)), ids = new Set(nach.map(t => t.id));
+  return { nach, vor: r.nachKran ? echte.filter(t => !ids.has(t.id) && Object.entries(t.mengen ?? {}).some(([k, m]) => m > 0 && istMengeKranpflichtig(stammdaten, k, t.bauteilKuerzel)))
+    : echte.filter(t => passt(r.vor, t)) };
 }
 
 export interface RegelErgebnis {
@@ -442,24 +453,45 @@ export function regelOptionen(tasks: Task[], stammdaten: Stammdaten, reihenfolge
   };
 }
 
-/** Kurzbeschreibung einer Auswahl, z.B. «Bauteilart DE · Gruppe (Ebene 1) Etappe 1» — leer = «alle Tasks» */
-export function auswahlText(bed: RegelBedingung[], optionen: RegelOptionen): string {
-  const teile = bed.filter(b => b.werte.some(w => w.trim())).map(b => {
-    const label = (w: string) => b.feld === "kategorie" ? optionen.kategorien.find(k => k.wert === w)?.label ?? w : b.feld === "name" ? `«${w}»` : w;
-    return `${b.nicht ? "ausser " : ""}${b.feld === "gruppe" ? `Gruppe (Ebene ${b.ebene ?? 1})` : REGEL_FELD_LABEL[b.feld]} ${b.werte.filter(w => w.trim()).map(label).join(" / ")}`;
-  });
-  if (!teile.length) return "alle Tasks";
-  return (bed.every(b => b.nicht || !b.werte.some(w => w.trim())) ? "alle Tasks " : "") + teile.join(" · ");
+const und = (l: string[], wort = "und") => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} ${wort} ${l[l.length - 1]}`;
+
+/** Regel als Satz, z.B. «Geschossdecke erst, wenn Wand und Stütze in derselben Gruppe (z.B. UG) fertig sind». namen = wie die
+ *  Bauteilarten im Modell heissen (artNamen in erstNach.ts) */
+export function regelSatz(r: AblaufRegel, optionen: RegelOptionen, namen: ReadonlyMap<string, string> = new Map()): string {
+  const seite = (bed: RegelBedingung[]): { text: string; mehrere: boolean } => {
+    const gefuellt = bed.map(b => ({ ...b, werte: b.werte.filter(w => w.trim()) }));
+    const art = (b: RegelBedingung) => [...new Set(b.werte.map(w => namen.get(w) ?? w))];
+    const teil = (b: RegelBedingung, wort: string): string => !b.werte.length ? "…" : b.feld === "kuerzel" ? und(art(b), wort) : b.feld === "gruppe" ? und(b.werte, wort)
+      : b.feld === "kategorie" ? und(b.werte.map(w => optionen.kategorien.find(k => k.wert === w)?.label ?? w), wort) : b.feld === "unternehmer" ? und(b.werte, wort) : und(b.werte.map(w => `«${w}»`), wort);
+    const ja = gefuellt.filter(b => !b.nicht), nein = gefuellt.filter(b => b.nicht), arten = ja.filter(b => b.feld === "kuerzel");
+    const kopf = arten.length ? arten.map(b => teil(b, "und")).join(" / ") : ja.length ? "Tasks" : "alles";
+    const dazu = ja.filter(b => b.feld !== "kuerzel").map(b => `${{ gruppe: "in", kuerzel: "", kategorie: "mit", unternehmer: "von", name: "mit" }[b.feld]} ${teil(b, "oder")}${b.feld === "name" ? " im Namen" : ""}`);
+    return { text: [kopf, ...dazu].join(" ") + (nein.length ? ` (ausser ${nein.map(b => teil(b, "und")).join(", ")})` : ""),
+      mehrere: arten.length ? arten.some(b => art(b).length > 1) : ja.length > 0 };
+  };
+  const vor = r.nachKran ? { text: "alle Arbeiten mit Kran", mehrere: true } : seite(r.vor), nach = seite(r.nach).text;
+  const werte = optionen.ebenen.find(e => e.ebene === (r.ebene ?? 1))?.werte ?? [];
+  const wo = r.nachKran || r.bezug === "ueberall" ? "" : r.bezug === "gleich" ? ` in derselben Gruppe${werte[0] ? ` (z.B. ${werte[0]})` : ""}`
+    : ` in der Gruppe darunter${werte.length > 1 ? ` (z.B. ${werte[0]} vor ${werte[1]})` : ""}`;
+  return `${nach.charAt(0).toUpperCase()}${nach.slice(1)} erst, wenn ${vor.text}${wo} fertig ${vor.mehrere ? "sind" : "ist"}${r.wartetage ? `, plus ${r.wartetage} Tag${r.wartetage === 1 ? "" : "e"}` : ""}`;
 }
 
-/** «Erst fertig» einer Regel als Text */
-export const vorText = (r: AblaufRegel, optionen: RegelOptionen): string => r.nachKran ? "alle Arbeiten mit Kran" : auswahlText(r.vor, optionen);
-
-export function bezugText(r: AblaufRegel): string {
-  return r.bezug === "ueberall" ? "überall" : r.bezug === "gleich" ? `in derselben Gruppe (Ebene ${r.ebene ?? 1})` : `Gruppe darunter (Ebene ${r.ebene ?? 1})`;
+/** Neue und inhaltlich geänderte Regeln bekommen den Zeitpunkt; verschobene und unveränderte behalten ihren */
+export function regelnStempeln(alt: AblaufRegel[], neu: AblaufRegel[], jetzt = new Date().toISOString()): AblaufRegel[] {
+  const inhalt = (r: AblaufRegel) => JSON.stringify(Object.entries(r).filter(([k, v]) => k !== "geaendert" && v !== undefined).sort(([a], [b]) => a.localeCompare(b)));
+  const vorher = new Map(alt.map(r => [r.id, inhalt(r)]));
+  return neu.map(r => vorher.get(r.id) === inhalt(r) ? r : { ...r, geaendert: jetzt });
 }
 
-// === Export/Import «Bauablauf» (Tab Ressourcen → Bauablauf: Reihenfolge der Gruppen und Bauteilarten + Ablaufregeln) — Datei zum
+/** Letzte Änderung in Ortszeit, z.B. «29.12.2026, 08:30» — leer, wenn unbekannt */
+export function geaendertText(iso: string | undefined): string {
+  const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d.getTime())) return "";
+  const z = (n: number) => String(n).padStart(2, "0");
+  return `${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
+// === Export/Import «Bauablauf» (Tab Bauablauf: Reihenfolge der Gruppen und Bauteilarten + Ablaufregeln) — Datei zum
 // Übertragen in andere Simulationen/Projekte, wie die Ressourcen. Version 1 enthielt nur die Regeln und bleibt lesbar.
 const FORMAT = "bauablauf-ablaufregeln";
 
@@ -500,5 +532,6 @@ export function parseRegelnJson(text: string): AblaufRegel[] {
     wartetage: Number.isFinite(Number(r.wartetage)) ? Math.max(0, Math.round(Number(r.wartetage))) : 0,
     ...(r.bezug === "darunter" && r.sonstAlle ? { sonstAlle: true } : {}),
     ...(r.nachKran ? { nachKran: true, vor: [], bezug: "ueberall" as const, ebene: undefined } : {}),
+    ...(typeof r.geaendert === "string" ? { geaendert: r.geaendert } : {}),
   }));
 }

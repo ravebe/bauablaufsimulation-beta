@@ -464,7 +464,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     return { t, nr: nummern.get(t.id) ?? "", geplant, berechnet, differenz: berechnet - geplant, abweichung, kraeneText };
   }).filter((z): z is Zeile => z !== null);
 
-  // Basis-Reihenfolge folgt dem globalen Sortier-Menü in der Kopfzeile (wie Tab Bauteile/Tasks/Gantt) —
+  // Basis-Reihenfolge folgt dem globalen Sortier-Menü in der Kopfzeile (wie Tab Taskmanager/Tasks/Gantt) —
   // ein Klick auf eine Spalten-Kopfzeile weiter unten (sortSpalte) sortiert danach explizit um und
   // überschreibt diese Basis; ohne das bleibt sie z.B. für den Mengen-Sortmodus als Gleichstand-Reihenfolge
   // erhalten. "gantt" (Default) lässt die Task-Reihenfolge unverändert.
@@ -509,7 +509,7 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
     summeProKuerzel.set(z.t.bauteilKuerzel, e);
   }
   const kuerzelKategorien = [...summeProKuerzel.keys()].sort();
-  // Hinweis: so viele Tasks hätten mit "Berechnete Dauer übernehmen" (Tab Bauteile) andere Termine im Gantt
+  // Hinweis: so viele Tasks hätten mit "Berechnete Dauer übernehmen" (Tab Taskmanager) andere Termine im Gantt
   const anzahlZeitplanAbweichend = zeitplanAbweichendeTasks(sim.tasks, stammdaten, kalender, sim.zeiteinheit, optimiert).length;
 
   // Automatische Spaltenbreiten: breitester Inhalt je Spalte (gemessen in der Schrift der App) + Zellabstand,
@@ -899,11 +899,11 @@ export default function TabKalkulation({ sim, updateSim, readOnly, api, projectI
           </span>
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4 }}>
             {optimiert.size > 0 && (
-              <span title="Die Termine stammen aus Tab Bauteile → Werkzeuge → «Auslastung optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
+              <span title="Die Termine stammen aus Tab Taskmanager → Werkzeuge → «Auslastung optimieren» und wurden seither nicht geändert. Berechnet (⚡) zeigt darum die optimierte Dauer; die Rechnung nur mit Min. Personen steht im Tooltip der jeweiligen Zelle."
                 style={{ fontSize: 11, color: "#2e8b57", whiteSpace: "nowrap", cursor: "help" }}>⚡ Termine aus Auslastung optimieren</span>
             )}
             {anzahlZeitplanAbweichend > 0 && (
-              <span title={`Die Termine im Gantt entsprechen bei ${anzahlZeitplanAbweichend} Task(s) nicht der berechneten Dauer. Sie bleiben, bis du in Tab Bauteile → Werkzeuge → "Auslastung optimieren" → «Nur Dauern übernehmen» klickst.`}
+              <span title={`Die Termine im Gantt entsprechen bei ${anzahlZeitplanAbweichend} Task(s) nicht der berechneten Dauer. Sie bleiben, bis du in Tab Taskmanager → Werkzeuge → "Auslastung optimieren" → «Nur Dauern übernehmen» klickst.`}
                 style={{ fontSize: 11, color: "#d9622b", whiteSpace: "nowrap", cursor: "help" }}>
                 {anzahlZeitplanAbweichend} Task{anzahlZeitplanAbweichend === 1 ? " weicht" : "s weichen"} vom Gantt ab
               </span>
