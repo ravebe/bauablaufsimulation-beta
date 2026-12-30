@@ -84,7 +84,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
   const hatMarkiert = useRef(false);
   const markieren = (guids: string[]) => { hatMarkiert.current = guids.length > 0; setzen(guids); };
   const erstNachSchliessen = () => { setErstNach(null); markieren([]); };
-  useEffect(() => { if (!sichtbar && hatMarkiert.current) markieren([]); }, [sichtbar]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!sichtbar && (hatMarkiert.current || erstNach)) markieren([]); }, [sichtbar]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!danach) return;
     setDanach(false);
