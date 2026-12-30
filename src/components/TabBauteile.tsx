@@ -219,12 +219,14 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     if (!api || !aktiveSim || aktiveSim.modelle.length === 0) { setTotalObjekte(null); setAlleGuids(null); return; }
     clearEchteBauteileCache();
     let abgebrochen = false;
-    (async () => {
+    (async () => { for (let versuch = 0; !abgebrochen; versuch++) {
       const guids: string[] = [];
+      let fehlt = false; // ein Modell meldet noch keine Bauteile: es lädt noch, darum gleich nochmals zählen
       const verknuepft = new Set(aktiveSim.tasks.flatMap(t => t.objektGuids));
       for (const modell of aktiveSim.modelle) {
         if (!modell.id) continue;
         const echte = await getEchteBauteile(api, aktiveSim.id, modell.id, verknuepft);
+        if (echte.length === 0) fehlt = true;
         for (const rId of echte) guids.push(`${modell.id}:::${rId}`);
       }
       if (abgebrochen) return;
@@ -234,7 +236,9 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
       if (eindeutig.length !== guids.length) console.log(`[Bauteile] ${guids.length - eindeutig.length} doppelte Objekte ignoriert`);
       setTotalObjekte(eindeutig.length > 0 ? eindeutig.length : null);
       setAlleGuids(eindeutig.length > 0 ? eindeutig : null);
-    })();
+      if (!fehlt || versuch >= 20) return;
+      await new Promise(r => setTimeout(r, 3000));
+    } })();
     return () => { abgebrochen = true; };
   }, [aktiveSim?.id, api, modellStand]);
 

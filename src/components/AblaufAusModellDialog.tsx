@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimProjekt } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
 import type { MitTragfolge } from "../hooks/useTragfolge";
-import { ablaufErstellen, einordnen, gemeinsameEtappen, etappenJeKran, ladeBauteile, KG_JE_M3 } from "./ablaufAusModell";
+import { ablaufErstellen, anzahlTasks, einordnen, gemeinsameEtappen, etappenJeKran, ladeBauteile, KG_JE_M3 } from "./ablaufAusModell";
 import type { AblaufBericht, KranWahl } from "./ablaufAusModell";
 import { heisstEtappe, modellErkennen } from "./modellErkennung";
 import type { AttributAngebot, AttributWahl, Bauteil } from "./modellErkennung";
@@ -138,8 +138,11 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
               <b>{n(etappen.length, "Etappe", "Etappen")}</b><span>{kurz(etappen) || `${etappeLeer ? `«${etappeLeer.replace("||", " › ")}» ist im Modell leer.` : "Keine gefunden."} Der Ablauf wird nur nach Geschossen gegliedert.`}</span>
               <b>{n(teile.geschosse.length, "Geschoss", "Geschosse")}</b><span>{kurz(teile.geschosse) || "Keine gefunden. Ohne Geschosse weiss die App nicht, was zuerst kommt."}</span>
             </div>
-            {einheiten > 0 && <label style={{ display: "flex", gap: 6, alignItems: "flex-start", cursor: "pointer" }}><input type="checkbox" checked={jeEinheit} style={{ margin: "2px 0 0" }} onChange={e => setJeEinheit(e.target.checked)} />
-              <span>Jede Betonageeinheit als eigener Task ({einheiten}), sonst ein Task je Bauteilart und Geschoss</span></label>}
+            {einheiten > 0 && <div role="radiogroup" aria-label="Ein Task je" style={{ display: "grid", gap: 4 }}><b>Ein Task je</b>
+              {([[false, [etappen.length && "Etappe", teile.geschosse.length && "Geschoss", "Bauteilart"].filter(Boolean).join(", ").replace(/, (?=[^,]*$)/, " und "), "Übersichtlich, für die Planung über alles"],
+                [true, "Betonageeinheit", "Jeder Guss mit eigenen Terminen, für die Wochenplanung"]] as const).map(([w, titel, wozu]) => <label key={titel} style={{ display: "flex", gap: 6, alignItems: "flex-start", cursor: "pointer" }}>
+                <input type="radio" name="taskJe" checked={jeEinheit === w} style={{ margin: "2px 0 0" }} onChange={() => setJeEinheit(w)} />
+                <span>{titel} <span style={{ color: "var(--tc-text-3)" }}>({n(anzahlTasks(teile, w), "Task", "Tasks")}). {wozu}.</span></span></label>)}</div>}
             {teile.nachLage > 0 && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{n(teile.nachLage, "fehlende Angabe", "fehlende Angaben")} zu Etappe oder Geschoss hat die App aus der Lage im Modell ergänzt.</div>}
             {zuViele && <div role="alert" style={gelb}>Das Attribut für {zuViele} hat {zuViele === "Etappe" ? teile.etappen.length : teile.geschosse.length} verschiedene Werte und gliedert den Ablauf nicht. Wähle unter «Anpassen» ein anderes.</div>}
             {arten.some(([k]) => !k) && <div style={gelb}>Bauteile ohne erkannte Art bekommen eine feste Dauer. Wähle unter «Anpassen» das Attribut, das die Bauteilart nennt.</div>}
