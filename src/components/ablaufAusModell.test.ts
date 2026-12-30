@@ -95,6 +95,34 @@ describe("versetztes Geschoss", () => {
   });
 });
 
+describe("Bauteile auf einer Decke desselben Geschosses", () => {
+  /** Dachdecken auf zwei Höhen, darauf Brüstungen, Dämmung und Wand, alles im selben Geschoss */
+  const dach = (g: string) => {
+    const l: Bauteil[] = [], t = (typ: string, geschoss: string, [x1, y1, x2, y2, z1, z2]: number[], einheit = "") =>
+      l.push(teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": geschoss, "Ablauf||Betonageeinheit": einheit, "Ausmass||Bauteiltyp": typ, "Ausmass||Volumen netto": "8" }, { x1, y1, x2, y2, z1, z2 }));
+    t("Brüstung", g, [10, 0, 10.2, 8, 3, 4.1], "B-tief"); // bündig am Rand der tiefen Decke
+    t("Wand", "EG", [0, 0, 10, 0.25, 0, 3], "W-EG"); t("Decke", "EG", [0, 0, 5, 8, 3, 3.25], "D-EG");
+    t("Wand", g, [0, 0, 0.25, 8, 3.25, 6], "W-unter-hoch"); t("Decke", g, [0, 0, 5, 8, 6, 6.25], "D-hoch"); t("Decke", g, [5, 0, 10, 8, 3, 3.25], "D-tief");
+    t("Brüstung", g, [0, 0, 5, 0.2, 6.25, 7], "B-hoch"); t("Dämmung", g, [0, 0, 5, 8, 6.25, 6.45]); t("Wand", g, [6, 2, 6.25, 6, 3.25, 5.5], "W-tief");
+    return l;
+  };
+  for (const g of ["DA", "1. OG", "Dach", "Haus Nord"]) for (const jeEinheit of [false, true]) it(`${g}: zuerst die Decke${jeEinheit ? ", je Betonageeinheit" : ""}`, () => {
+    const l = dach(g), e = einordnen(l, modellErkennen(l).wahl, sim), s = ablaufErstellen(sim, e, { baubeginn: "2027-01-04", etappen: e.etappen, kraene: [{ wochen: 0, etappen: e.etappen }], nacheinander: true, jeEinheit }).sim;
+    expect(e.geschosse).toEqual(["EG", g, `${g} oben`]);
+    const o = rechneLauf({ tasks: s.tasks, stammdaten: s.stammdaten!, kalender: s.kalender!, kraene: s.kraene!, einheit: "tage", reihenfolge: "gruppen", luecken: true, optionen: { gruppen: bauablaufReihenfolge(s), abBeginn: true, baubeginn: s.baubeginn } });
+    const von = (i: number) => o.tasks.find(t => t.objektGuids.includes(l[i].guid))!;
+    for (const [decke, darauf] of [[4, 6], [4, 7], [5, 0], [5, 8]]) expect(von(darauf).start > von(decke).end, `${von(darauf).name} nach ${von(decke).name}`).toBe(true);
+    expect(von(4).start > von(3).end).toBe(true); // die hohe Decke weiterhin nach der Wand, die sie trägt
+  });
+  it("trägt die Wand auf der Decke eine weitere, folgen deren Aufbauten noch eine Stufe höher", () => {
+    const l = [...dach("DA"), teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "DA", "Ausmass||Bauteiltyp": "Decke" }, { x1: 5, y1: 0, x2: 10, y2: 8, z1: 5.5, z2: 5.75 }),
+      teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "DA", "Ausmass||Bauteiltyp": "Brüstung" }, { x1: 5, y1: 0, x2: 10, y2: 0.2, z1: 5.75, z2: 6.5 })];
+    const e = einordnen(l, modellErkennen(l).wahl, sim);
+    expect(e.geschosse).toEqual(["EG", "DA", "DA oben", "DA oben 2"]);
+    expect(e.teile.slice(-2).map(x => x.geschoss)).toEqual(["DA oben", "DA oben 2"]);
+  });
+});
+
 it("Bauteilarten heissen in den Regeln ohne Geschoss und Etappe", () => {
   const p = planen(eigenePsets(), e => [{ wochen: 0, etappen: e }]);
   expect(Object.fromEntries(artNamen(p.sim.tasks, p.sim.stammdaten!))).toMatchObject({ FU: "Fundamente", BPL: "Bodenplatte", WB: "Wände", DB: "Decke" });

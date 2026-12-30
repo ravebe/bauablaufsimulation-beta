@@ -691,7 +691,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         const { reihenfolge, luecken, abBeginn, tragen = true } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
         const rechnet = !!vorschauRechnet;
         const nurDauern = modus === "dauern";
-        const wartende = new Set(auslastungVorschau.tragfolge?.stehtAuf.map(s => s.task)).size; // Stützen und Wände, die neu auf die Decke unter ihnen warten
+        const wartende = new Set(auslastungVorschau.tragfolge?.stehtAuf.map(s => s.task)).size; // Tasks, die neu auf die Decke unter ihnen warten
         const aktuellesErgebnis = ergebnisse[0];
         const fruehestesEnde = ergebnisse.map(e => ende(e.tasks)).reduce((a, b) => (b < a ? b : a));
         const vorschlag = ergebnisse.find(e => ende(e.tasks) === fruehestesEnde) ?? aktuellesErgebnis;
@@ -909,7 +909,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                   {auslastungVorschau.tragfolge.decken === 0 ? "Keine Decke wartet neu." : auslastungVorschau.tragfolge.decken === 1
                     ? "1 Decke wartet neu, bis alles steht, was im Modell unter ihr liegt."
                     : `${auslastungVorschau.tragfolge.decken} Decken warten neu, bis alles steht, was im Modell unter ihnen liegt.`}
-                  {wartende > 0 && ` ${wartende === 1 ? "1 Task mit Stützen oder Wänden wartet" : `${wartende} Tasks mit Stützen oder Wänden warten`} neu auf die Decke oder Bodenplatte darunter.`}
+                  {wartende > 0 && ` ${wartende === 1 ? "1 Task wartet" : `${wartende} Tasks warten`} neu auf die Decke oder Bodenplatte, auf der die Bauteile stehen.`}
                   {(() => {
                     const bremsen = tragfolgeBremsen(auslastungVorschau.tragfolge.paare, nachher);
                     return bremsen.length > 0 && <details style={{ marginTop: 4 }}>

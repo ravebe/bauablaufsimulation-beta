@@ -40,15 +40,20 @@ export function gruppenQuellen(tasks: Task[], trenner = STANDARD_BEGRIFFE.trenne
   }).filter(q => q.anzahl > 1);
 }
 
-/** Zusatz für den höheren Teil eines versetzten Geschosses, z.B. «UG oben» (ablaufAusModell.ts): zwischen UG und EG */
-export const OBEN = " oben";
+/** Zusatz für den Teil eines Geschosses, der auf dessen eigener Decke steht (ablaufAusModell.ts), z.B. «UG oben» zwischen UG und EG; liegt
+ *  darauf nochmals eine Decke mit Bauteilen, «UG oben 2» */
+const OBEN = " oben";
+export const obenName = (geschoss: string, stufe: number) => stufe < 1 ? geschoss : `${geschoss}${OBEN}${stufe > 1 ? ` ${stufe}` : ""}`;
+/** «DA oben 2» → DA, 2; sonst null */
+const obenTeile = (w: string) => { const m = w.trim().match(/^(.+) oben(?: (\d+))?$/i); return m && { geschoss: m[1], stufe: Number(m[2] ?? 1) }; };
 
 /** Lage eines Geschosses von unten nach oben — null = kein Geschossname. Die üblichen Kürzel (UG, EG, OG …) gelten immer, Wörter mit
  *  Nummer («Level 2», «3. Stock», «Ebene -1») aus den Begriffen des Projekts */
 export function geschossRang(wert: string, b: AlleBegriffe = STANDARD_BEGRIFFE): number | null {
   const w = wert.toLowerCase().replace(/\s+/g, " ").trim();
   let m: RegExpMatchArray | null;
-  if (w.endsWith(OBEN)) { const r = geschossRang(w.slice(0, -OBEN.length), b); return r === null ? null : r + 0.5; }
+  const oben = obenTeile(w);
+  if (oben) { const r = geschossRang(oben.geschoss, b); return r === null ? null : r + 1 - 1 / (oben.stufe + 1); }
   if (/^(fu|fundament\w*|fundation|bodenplatte)$/.test(w)) return -100;
   if ((m = w.match(/^(\d+)?\.? ?(ug|untergeschoss)$/))) return -Number(m[1] ?? 1);
   if (/^(eg|erdgeschoss)$/.test(w)) return 0;
@@ -93,7 +98,9 @@ const gruppenRang = (w: string, b: AlleBegriffe) => geschossRang(w, b) ?? etappe
 /** Reihenfolge der Gruppen einer Ebene: Geschosse von unten nach oben, Etappen nach Nummer, übrige danach wie im Gantt. Eine von Hand
  *  festgelegte Reihenfolge (Begriffe → reihenfolge) geht vor; Werte, die darin fehlen, kommen an ihre übliche Stelle */
 export function werteSortieren(werte: string[], b: AlleBegriffe = STANDARD_BEGRIFFE): string[] {
-  const ueblich = werte.map((w, i) => ({ w, i, r: gruppenRang(w, b) })).sort((x, y) =>
+  // «DA oben» gleich nach «DA», auch wenn die App den Namen nicht als Geschoss kennt
+  const platz = (w: string, i: number) => { const o = obenTeile(w), j = o ? werte.indexOf(o.geschoss) : -1; return j < 0 ? i : j + 1 - 1 / (o!.stufe + 1); };
+  const ueblich = werte.map((w, i) => ({ w, i: platz(w, i), r: gruppenRang(w, b) })).sort((x, y) =>
     x.r !== null && y.r !== null ? x.r - y.r || x.i - y.i : x.r !== null ? -1 : y.r !== null ? 1 : x.i - y.i).map(x => x.w);
   return b.reihenfolge.some(w => werte.includes(w)) ? werteAbgleichen(b.reihenfolge, ueblich) : ueblich;
 }
@@ -101,7 +108,7 @@ export function werteSortieren(werte: string[], b: AlleBegriffe = STANDARD_BEGRI
 /** Gruppen einer Ebene, deren Platz in der Reihenfolge die App nicht kennt — sie stehen nur so, wie sie im Gantt vorkommen.
  *  Kranaussparungen kommen ohnehin zuletzt (Regel «nach dem Kranabbau») */
 export const unbekannteWerte = (werte: string[], b: AlleBegriffe = STANDARD_BEGRIFFE): string[] =>
-  werte.length < 2 ? [] : werte.filter(w => gruppenRang(w, b) === null && !istSammelgruppe(w, b) && !enthaeltBegriff(w, b.kranaussparung) && !b.reihenfolge.includes(w));
+  werte.length < 2 ? [] : werte.filter(w => gruppenRang(w, b) === null && !werte.includes(obenTeile(w)?.geschoss ?? "") && !istSammelgruppe(w, b) && !enthaeltBegriff(w, b.kranaussparung) && !b.reihenfolge.includes(w));
 
 /** Vorschlag [Ebene 1, Ebene 2]: Quelle, deren Werte mehrheitlich Etappen bzw. Geschosse sind ("" = nicht gefunden) */
 export function quellenVorschlag(tasks: Task[], b: AlleBegriffe = STANDARD_BEGRIFFE): [string, string] {
