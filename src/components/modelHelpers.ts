@@ -2,6 +2,7 @@
 import type { ApiInstance } from "../hooks/useApi";
 import { batchGetProperties } from "../hooks/useApi";
 import { parseObjectIds } from "../types";
+import { mitTimeout } from "../hooks/mitTimeout";
 
 // Modul-Level-Caches (persistieren über Re-Renders)
 const modellTypCache: Record<string, 'tekla' | 'standard'> = {};
@@ -252,12 +253,12 @@ export async function ladeObjektKlassen(api: ApiInstance, mid: string, rIds: num
         const res = await api.viewer.getObjectProperties(mid, paket);
         const gefunden = new Set<number>();
         for (const o of Array.isArray(res) ? res : []) { cache.set(o.id, o.class ?? ""); gefunden.add(o.id); }
-        for (const id of paket) if (!gefunden.has(id)) cache.set(id, null);
+        for (const id of paket) if (!gefunden.has(id) && !cache.has(id)) cache.set(id, null);
       } catch {
         // ganzes Paket abgelehnt → einzeln (ein einzelnes Problem-Objekt soll nicht 100 andere mitreissen)
         for (const id of paket) {
           try { const r = await api.viewer.getObjectProperties(mid, [id]); cache.set(id, r?.[0]?.class ?? ""); }
-          catch { cache.set(id, null); }
+          catch { if (!cache.has(id)) cache.set(id, null); } // eine späte Absage überschreibt keinen inzwischen gelesenen Wert
         }
       }
     }));
@@ -273,8 +274,30 @@ export async function getEchteBauteile(api: ApiInstance, simId: string, mid: str
   const allIds = await getModellObjekte(api, mid);
   if (allIds.length === 0) return []; // nicht merken: das Modell lädt vielleicht noch
   const echte = await nurEchteBauteile(api, mid, allIds, allIds, verknuepft);
+  // Objekte da, aber keines mit Eigenschaften: das Modell lädt noch, beim nächsten Mal neu lesen
+  if (echte.length === 0) { klassenCache.delete(mid); return []; }
   echteBauteileCache[key] = echte;
   return echte;
+}
+
+/** Bauteile aller Modelle zählen. fehlt: ein Modell lädt noch oder antwortet nicht, darum später nochmals zählen.
+ *  Anfragen an ein ladendes Modell können ohne Antwort hängen: nur geladene Modelle fragen, je Modell höchstens limitMs warten. */
+export async function zaehleBauteile(api: ApiInstance, simId: string, mids: string[], verknuepft: Set<string>, limitMs: number): Promise<{ guids: string[]; fehlt: boolean }> {
+  let geladen: Set<string> | null = null; // null = Zustand nicht lesbar, dann alle fragen
+  try { geladen = new Set((await mitTimeout(api.viewer.getModels(), 10000, "Modell-Liste")).filter(m => !m.state || m.state === "loaded").map(m => m.id)); } catch { /* alle fragen */ }
+  const guids: string[] = [];
+  let fehlt = false;
+  for (const mid of mids) {
+    let echte: number[] = [];
+    if (!geladen || geladen.has(mid)) {
+      try { echte = await mitTimeout(getEchteBauteile(api, simId, mid, verknuepft), limitMs, "Bauteile zählen"); }
+      catch (e) { console.warn(`[Bauteile] Modell ${mid} nicht gezählt:`, e instanceof Error ? e.message : e); }
+    }
+    if (echte.length === 0) fehlt = true;
+    for (const id of echte) guids.push(`${mid}:::${id}`);
+  }
+  // doppelte Einträge (Viewer meldet ein Objekt mehrfach, Modell doppelt in der Simulation) sonst im Total mitgezählt
+  return { guids: [...new Set(guids)], fehlt };
 }
 
 /** Aus kandidaten die physischen Bauteile (Regeln oben); allIds = alle Objekte des Modells, für die Erkennung des Modelltyps */
