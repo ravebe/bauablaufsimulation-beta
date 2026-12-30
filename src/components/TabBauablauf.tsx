@@ -20,7 +20,7 @@ import { geaendertText, parseBauablaufJson, regelnAlsJson } from "./ablaufRegeln
 import { einzelRegeln, erstNachLoesen } from "./erstNach";
 import type { EinzelRegel } from "./erstNach";
 import { ZEITLIMIT_MS } from "./auslastungOptimierenKran";
-import { aktualisierenRechnen, regelWirkung } from "./bauablaufAktualisieren";
+import { aktualisierenRechnen, nichtsZuUebernehmen, regelWirkung } from "./bauablaufAktualisieren";
 import type { AktualisierVorschau, OptimierEinstellungen } from "./bauablaufAktualisieren";
 import { REIHENFOLGE_LABEL } from "./vorschlaege";
 import { pruefeZeitplanBereitschaft } from "./zeitplanUebernahmeHelpers";
@@ -56,6 +56,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
   const [ergebnis, setErgebnis] = useState<AktualisierVorschau | null>(null);
   const [uebernommen, setUebernommen] = useState(false);
   const [rechnet, setRechnet] = useState(false);
+  const [ohneAenderung, setOhneAenderung] = useState<SimProjekt | null>(null); // für diesen Stand ergab «Aktualisieren» nichts Neues: Knopf grau, bis sich etwas ändert
   const abbruch = useRef<AbortController | null>(null);
   useEffect(() => () => abbruch.current?.abort(), []);
   const vorschau = ergebnis && (uebernommen ? ergebnis.von.id === sim?.id : ergebnis.von === sim) ? ergebnis : null;
@@ -84,7 +85,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
   const hatMarkiert = useRef(false);
   const markieren = (guids: string[]) => { hatMarkiert.current = guids.length > 0; setzen(guids); };
   const erstNachSchliessen = () => { setErstNach(null); markieren([]); };
-  useEffect(() => { if (!sichtbar && hatMarkiert.current) markieren([]); }, [sichtbar]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!sichtbar && (hatMarkiert.current || erstNach)) markieren([]); }, [sichtbar]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!danach) return;
     setDanach(false);
@@ -106,7 +107,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
     setFestAus(false); setOhneAus(false); setFestNr(null); setStufeFokus(false); setUebernommen(false); setRechnet(true);
     try {
       const v = await aktualisierenRechnen(sim!, mitTragfolge, a.signal, wahl);
-      if (v && !a.signal.aborted) setErgebnis(v);
+      if (v && !a.signal.aborted) { setErgebnis(v); if (!wahl) setOhneAenderung(!v.ohne && nichtsZuUebernehmen(v) ? v.von : null); }
     } catch (e) {
       console.warn("[Bauablauf] Aktualisieren nicht möglich", e);
       if (!a.signal.aborted) setBauablaufFehler("Das Rechnen ist fehlgeschlagen. Es wurde nichts geändert.");
@@ -157,7 +158,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
             Schritt für «Rückgängig». ⋮ = Regeln und Reihenfolge der Gruppen als Datei exportieren/importieren; der Arbeitsablauf wird mit der Ressourcen-Datei übertragen.
           </Hinweis>
           {!readOnly && (
-            <button className="tc-btn-primary" style={{ fontSize: 11, padding: "0 10px", height: 24, flexShrink: 0 }} disabled={rechnet} onClick={() => void aktualisieren()}
+            <button className={`tc-btn-primary${ohneAenderung === sim && !rechnet ? " grau" : ""}`} style={{ fontSize: 11, padding: "0 10px", height: 24, flexShrink: 0 }} disabled={rechnet} onClick={() => void aktualisieren()}
               title="Änderungen aus Gantt, Kalkulation, Ressourcen und Bauablauf neu rechnen. Zuerst siehst du das neue Bauende, geändert wird erst mit «Übernehmen»">
               {rechnet ? "Wird gerechnet …" : "↻ Aktualisieren"}
             </button>
@@ -186,7 +187,7 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
           const v = vorschau, tage = Math.round((Date.parse(v.nachher.slice(0, 10)) - Date.parse(v.vorher.slice(0, 10))) / 864e5);
           return (
             <div role="region" aria-label="Vorschau" style={{ marginBottom: 10, padding: "8px 10px", background: "var(--tc-blue-bg)", border: "1px solid #c5dbef", fontSize: 12, color: "var(--tc-text-2)", lineHeight: 1.5, opacity: rechnet ? 0.6 : 1 }}>
-              {v.verschoben === 0 ? <div>Es ändern sich keine Termine. Bauende {datum(v.nachher)}.</div>
+              {v.verschoben === 0 ? <div>Es ändern sich keine Termine. Bauende {datum(v.nachher)}.{v.sonst.length > 0 && <> Neu {v.sonst.length === 1 && v.sonst[0] !== "Vorgänger" ? "ist" : "sind"} nur {v.sonst.join(" und ")}.</>}</div>
                 : <div>Bauende {datum(v.vorher)} → <b style={{ color: "var(--tc-text)" }}>{datum(v.nachher)}</b>{tage !== 0 && <b style={{ color: tage > 0 ? "#b45309" : "#1e7a45" }}> ({Math.abs(tage)} Tag{Math.abs(tage) === 1 ? "" : "e"} {tage > 0 ? "später" : "früher"})</b>}, {v.verschoben} Task{v.verschoben === 1 ? " bekommt" : "s bekommen"} neue Termine.</div>}
               {v.ohne === "keineTasks" && <div>Es gibt keine Tasks zum Optimieren.</div>}
               {v.ohne === "mengen" && <div style={{ color: "#b45309" }}>Nur Reihenfolge und Regeln, nicht neu optimiert: Bei {v.fehlerTasks!.length} Task{v.fehlerTasks!.length === 1 ? " fehlt" : "s fehlen"} Mengen (Tab Kalkulation): {v.fehlerTasks!.slice(0, 5).join(", ")}{v.fehlerTasks!.length > 5 ? " …" : ""}</div>}
@@ -198,7 +199,8 @@ export default function TabBauablauf({ sim, updateSim, readOnly, api, projectId 
                 </select>{v.vorgeschlagen && <span style={{ fontSize: 11, color: "var(--tc-text-3)" }}>Vorschlag mit dem frühesten Bauende</span>}</label>}
               {gemeldet > 0 && v.verschoben > 0 && <div style={{ fontSize: 11, color: "#8a5a00" }}>Es sind schon Bauteile oder Tasks als fertig gemeldet. Das Optimieren kennt den Baufortschritt nicht und kann auch sie verschieben.</div>}
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                <button className="tc-btn-primary" style={{ fontSize: 11, padding: "0 12px", height: 24 }} disabled={rechnet} onClick={uebernehmen}>Übernehmen</button>
+                <button className={`tc-btn-primary${nichtsZuUebernehmen(v) ? " grau" : ""}`} title={nichtsZuUebernehmen(v) ? "Es gibt nichts zu übernehmen, der Bauablauf ist aktuell." : undefined}
+                  style={{ fontSize: 11, padding: "0 12px", height: 24 }} disabled={rechnet} onClick={uebernehmen}>Übernehmen</button>
                 <button className="tc-btn-secondary" style={{ fontSize: 11, padding: "0 10px", height: 24 }} onClick={verwerfen}>Abbrechen</button>
               </div>
             </div>);

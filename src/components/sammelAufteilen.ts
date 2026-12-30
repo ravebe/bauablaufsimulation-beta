@@ -14,6 +14,14 @@ import { istJeBauteil } from "./istStand";
 /** Umschliessender Quader eines Bauteils (Meter, Modellkoordinaten): Grundriss und Höhe z1 bis z2 */
 export interface Grundriss { x1: number; y1: number; x2: number; y2: number; z1: number; z2: number }
 
+/** Beginnt das Bauteil auf der Platte (oder bündig an ihrem Rand, z.B. eine Brüstung) und steht zur Hauptsache darüber hinaus? Grundriss mit
+ *  etwas Spiel, weil Brüstungen auch aussen am Rand stehen. Hoher Quader = geneigte Decke oder Treppe: was an deren Fuss beginnt, steht nicht darauf */
+export function stehtDarauf(s: Grundriss, platte: Grundriss): boolean {
+  const SPIEL = 0.3, x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2;
+  return s.z1 >= platte.z1 + (platte.z2 - platte.z1 > 0.6 ? 0.1 : -0.05) && s.z1 <= platte.z2 + SPIEL && s.z2 - platte.z2 >= (s.z2 - s.z1) / 3
+    && x >= platte.x1 - SPIEL && x <= platte.x2 + SPIEL && y >= platte.y1 - SPIEL && y <= platte.y2 + SPIEL;
+}
+
 const blaetter = (tasks: Task[]) => tasks.filter((t, i) => !t.isGroup && !istGruppe(tasks, i));
 
 /** Sammelgruppen auf Ebene 1 mit Bauteilen, die in einer Ebene 2 (Geschoss) liegen */

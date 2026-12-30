@@ -61,6 +61,8 @@ export interface Task {
   /** Vorgänger aus den Ablaufregeln (SimProjekt.ablaufRegeln, ablaufRegeln.ts) — nach jeder Änderung neu bestimmt, blau wie die
    *  übrigen automatischen. Regel ausschalten oder löschen entfernt sie wieder. */
   regelVorgaenger?: string[];
+  /** Decke: diese Tasks stehen laut Modell auf ihr oder höher (tragfolge.ts). Ablaufregeln «in derselben Gruppe» stellen sie nicht davor */
+  regelAusnahmen?: string[];
   /** Mit «Erst nach …» gesetzte Vorgänger (erstNach.ts), sie gelten als von Hand gesetzt. Solange einer davon Vorgänger ist, lassen
    *  Ablaufregeln und Tragfolge die übrigen Tasks nicht auf diesen warten (nachzuegler in ablaufRegeln.ts). */
   erstNach?: string[];

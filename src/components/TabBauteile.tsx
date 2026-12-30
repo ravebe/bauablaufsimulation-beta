@@ -6,7 +6,7 @@ import type { SimProjekt, Task , VorgaengerLink, GruppenReihenfolge } from "../t
 import { istGruppe, getKinder, getOutlineLevel, kaskadiereNachfolger, richteKettenNeuAus, vorgaengerZiele, setzeVorgaenger,
   taskVerschieben as verschiebeTaskBlock, nsKey, vorgaengerListe, mitVorgaengern } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
-import { getEchteBauteile, clearEchteBauteileCache, guidsZuBatch, markiereImModell } from "./modelHelpers";
+import { zaehleBauteile, clearEchteBauteileCache, guidsZuBatch, markiereImModell } from "./modelHelpers";
 import { useClickOutside } from "../hooks/useClickOutside";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
@@ -221,22 +221,16 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     if (!api || !aktiveSim || aktiveSim.modelle.length === 0) { setTotalObjekte(null); setAlleGuids(null); return; }
     clearEchteBauteileCache();
     let abgebrochen = false;
-    (async () => {
-      const guids: string[] = [];
+    (async () => { for (let versuch = 0; !abgebrochen; versuch++) {
       const verknuepft = new Set(aktiveSim.tasks.flatMap(t => t.objektGuids));
-      for (const modell of aktiveSim.modelle) {
-        if (!modell.id) continue;
-        const echte = await getEchteBauteile(api, aktiveSim.id, modell.id, verknuepft);
-        for (const rId of echte) guids.push(`${modell.id}:::${rId}`);
-      }
+      // Limit wächst: grosse Modelle brauchen länger, bereits Gelesenes bleibt gemerkt
+      const { guids: eindeutig, fehlt } = await zaehleBauteile(api, aktiveSim.id, aktiveSim.modelle.flatMap(m => m.id ? [m.id] : []), verknuepft, 20000 * (versuch + 1));
       if (abgebrochen) return;
-      // doppelte Einträge (Viewer meldet ein Objekt mehrfach, Modell doppelt in der Simulation) sonst im
-      // Total mitgezählt — "OFFEN" stimmte dann nicht mit "Noch nicht verknüpft" überein
-      const eindeutig = [...new Set(guids)];
-      if (eindeutig.length !== guids.length) console.log(`[Bauteile] ${guids.length - eindeutig.length} doppelte Objekte ignoriert`);
       setTotalObjekte(eindeutig.length > 0 ? eindeutig.length : null);
       setAlleGuids(eindeutig.length > 0 ? eindeutig : null);
-    })();
+      if (!fehlt || versuch >= 40) return;
+      await new Promise(r => setTimeout(r, 3000));
+    } })();
     return () => { abgebrochen = true; };
   }, [aktiveSim?.id, api, modellStand]);
 
@@ -700,7 +694,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         const { reihenfolge, luecken, abBeginn, maxUeberstundenMin, tragen = true } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
         const rechnet = !!vorschauRechnet;
         const nurDauern = modus === "dauern";
-        const wartende = new Set(auslastungVorschau.tragfolge?.stehtAuf.map(s => s.task)).size; // Stützen und Wände, die neu auf die Decke unter ihnen warten
+        const wartende = new Set(auslastungVorschau.tragfolge?.stehtAuf.map(s => s.task)).size; // Tasks, die neu auf die Decke unter ihnen warten
         const aktuellesErgebnis = ergebnisse[0];
         const fruehestesEnde = ergebnisse.map(e => ende(e.tasks)).reduce((a, b) => (b < a ? b : a));
         const vorschlag = ergebnisse.find(e => ende(e.tasks) === fruehestesEnde) ?? aktuellesErgebnis;
@@ -931,7 +925,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                   {auslastungVorschau.tragfolge.decken === 0 ? "Keine Decke wartet neu." : auslastungVorschau.tragfolge.decken === 1
                     ? "1 Decke wartet neu, bis alles steht, was im Modell unter ihr liegt."
                     : `${auslastungVorschau.tragfolge.decken} Decken warten neu, bis alles steht, was im Modell unter ihnen liegt.`}
-                  {wartende > 0 && ` ${wartende === 1 ? "1 Task mit Stützen oder Wänden wartet" : `${wartende} Tasks mit Stützen oder Wänden warten`} neu auf die Decke oder Bodenplatte darunter.`}
+                  {wartende > 0 && ` ${wartende === 1 ? "1 Task wartet" : `${wartende} Tasks warten`} neu auf die Decke oder Bodenplatte, auf der die Bauteile stehen.`}
                   {(() => {
                     const bremsen = tragfolgeBremsen(auslastungVorschau.tragfolge.paare, nachher);
                     return bremsen.length > 0 && <details style={{ marginTop: 4 }}>

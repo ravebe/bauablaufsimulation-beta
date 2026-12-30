@@ -1,10 +1,11 @@
 // tragfolge.test.ts — Stützen und Wände kommen vor der Decke darüber, auch über Etappen hinweg und bei anderer Gliederung.
 import { describe, it, expect } from "vitest";
-import type { Task } from "../types";
+import type { AblaufRegel, Task } from "../types";
 import { vorgaengerListe } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import type { Grundriss } from "./sammelAufteilen";
-import { lageLueckenhaft, tragfolgeErgaenzen, tragfolgeBremsen, verstreuteTasks } from "./tragfolge";
+import { regelnAnwenden } from "./ablaufRegeln";
+import { lageLueckenhaft, regelAusnahmenSetzen, tragfolgeErgaenzen, tragfolgeBremsen, verstreuteTasks } from "./tragfolge";
 import { STANDARD_BEGRIFFE } from "./begriffe";
 
 const t = (id: string, kuerzel: string | undefined, guids: string[], extra: Partial<Task> = {}): Task =>
@@ -113,14 +114,44 @@ describe("tragfolge", () => {
       expect(e).toMatchObject({ decken: 0, verknuepfungen: 1, stehtAuf: [{ task: "W", decke: "U2" }], zuFrueh: [{ task: "W", decke: "U2" }] });
     });
 
-    it("lässt Gesichertes, Zirkelbezüge, Nachzügler und Brüstungen weg", () => {
+    it("lässt Gesichertes, Zirkelbezüge und Nachzügler weg", () => {
       const gesichert = [...decken(), wand({ predecessorId: "U2", weitereVorgaenger: [{ id: "U1", lagDays: 0 }], start: "2026-01-19", end: "2026-01-20" })];
       expect(tragfolgeErgaenzen(gesichert, stamm, lage)).toMatchObject({ tasks: gesichert, stehtAuf: [], zuFrueh: [] });
       const zirkel = [...decken({ predecessorId: "W" }), wand()];
       // nicht verknüpft, aber gemeldet
       expect(tragfolgeErgaenzen(zirkel, stamm, lage)).toMatchObject({ stehtAuf: [], zuFrueh: [{ task: "W", decke: "U2" }] });
       expect(tragfolgeErgaenzen([...decken(), wand()], stamm, lage, STANDARD_BEGRIFFE, new Set(["U2"])).verknuepfungen).toBe(0);
-      expect(tragfolgeErgaenzen([...decken(), t("B", "S", ["b"])], stamm, lage).verknuepfungen).toBe(0);
+    });
+
+    it("auch Brüstungen und Dachaufbauten warten, am Rand und bündig mit der Decke; Einlagen, Dämmung darunter und Bauteile neben einer Treppe nicht", () => {
+      const l = new Map<string, Grundriss>([...lage, ["rand", { x1: 20, x2: 20.2, y1: 0, y2: 10, z1: 0, z2: 1.1 }], ["dach", q(15, 5, 9, 0.3, 0.5)], ["einlage", q(15, 5, 0.2, 0.1, 0.35)], ["unten", q(15, 5, 9, -0.2, 0)],
+        ["treppe", q(40, 5, 4, 0, 3)], ["tw", q(40, 5, 1, 0, 1.2)]]);
+      const e = tragfolgeErgaenzen([...decken(), t("T", "D", ["treppe"]), ...["b", "rand", "dach", "einlage", "unten", "tw"].map(g => t(`Brüstung ${g}`, "S", [g]))], stamm, l);
+      expect(e.stehtAuf).toEqual(["b", "rand", "dach"].map(g => ({ task: `Brüstung ${g}`, decke: "U2" })));
+    });
+  });
+
+  describe("Regel «Decke nach Wänden», wenn Decke und Wände darauf im selben Geschoss geführt sind", () => {
+    // Dach: Wand unter D1, Decken D1 (tief) und D2 (hoch, getragen von der Wand auf D1), darauf nochmals eine Wand
+    const l = new Map<string, Grundriss>([["w0", q(5, 5, 2, 0, 3)], ["d1", q(5, 5, 10, 3, 3.3)], ["w1", q(5, 5, 2, 3.3, 6)], ["d2", q(5, 5, 10, 6, 6.3)], ["w2", q(5, 5, 2, 6.3, 8)]]);
+    const g = (id: string, k: string, o: string[]) => t(id, k, o, { outlineLevel: 2 });
+    const tasks = [t("DA", undefined, [], { isGroup: true, outlineLevel: 1 }), g("W0", "S", ["w0"]), g("W1", "S", ["w1"]), g("W2", "S", ["w2"]), g("D1", "D", ["d1"]), g("D2", "D", ["d2"])];
+    const regel: AblaufRegel = { id: "r", name: "Decke nach Wänden", aktiv: true, bezug: "gleich", ebene: 1, wartetage: 0, vor: [{ feld: "kuerzel", werte: ["S"] }], nach: [{ feld: "kuerzel", werte: ["D"] }] };
+    const davor = (alle: Task[], id: string, erg = new Set<string>()): Set<string> => { for (const v of vor(alle, id)) if (!erg.has(v)) { erg.add(v); davor(alle, v, erg); } return erg; };
+
+    it("die Lage geht vor, auch wenn die Regel später nochmals angewendet wird", () => {
+      const alt = regelnAnwenden(tasks, [regel], stamm);
+      expect(vor(alt.tasks, "D1").sort()).toEqual(["W0", "W1", "W2"]);
+      const neu = regelnAnwenden(regelAusnahmenSetzen(alt.tasks, stamm, l), [regel], stamm);
+      const fertig = regelnAnwenden(tragfolgeErgaenzen(neu.tasks, stamm, l).tasks, [regel], stamm);
+      expect(fertig.zirkel).toBe(0);
+      expect(["D1", "W1", "D2", "W2"].map(id => [...davor(fertig.tasks, id)].sort().join())).toEqual(["W0", "D1,W0", "D1,W0,W1", "D1,D2,W0,W1"]);
+      expect(regelAusnahmenSetzen(fertig.tasks, stamm, l)).toBe(fertig.tasks);
+    });
+
+    it("steht nur ein Teil des Tasks auf der Decke oder fehlt eine Lage, bleibt die Regel", () => {
+      const beide = [...tasks.slice(0, 1), g("W", "S", ["w0", "w1"]), g("D1", "D", ["d1"])], ohne = [...tasks.slice(0, 1), g("W", "S", ["w1", "fehlt"]), g("D1", "D", ["d1"])];
+      for (const x of [beide, ohne]) expect(regelAusnahmenSetzen(x, stamm, l)).toBe(x);
     });
   });
 

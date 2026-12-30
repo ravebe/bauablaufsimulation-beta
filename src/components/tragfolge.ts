@@ -3,12 +3,14 @@
 // anderen Etappe steckt als die Decke über ihr), wird der Task der Stütze automatischer Vorgänger der Decke. Braucht keine bestimmte
 // Gliederung und keine Attribute: Decken erkennt die App am Begriff «Platten», nicht tragende Bauteile am Begriff «Nicht tragend»
 // (Tab Bauablauf → Begriffe im Modell, begriffe.ts).
-// Umgekehrt beginnt eine Wand oder Stütze erst, wenn die Decke oder Bodenplatte fertig ist, auf der sie steht (deckenDarunter) — die
-// Ablaufregeln vergleichen dafür nur die Gruppen und übersehen die Decke der Nachbaretappe.
+// Umgekehrt beginnt alles, was auf einer Decke oder Bodenplatte steht, erst nach ihr (deckenDarunter): Wände und Stützen, aber auch Brüstungen,
+// Dachaufbauten und andere niedrige oder nicht tragende Bauteile. Die Ablaufregeln vergleichen dafür nur die Gruppen: sie übersehen die Decke
+// der Nachbaretappe und stellen, was auf der Decke steht, vor sie, wenn beides im selben Geschoss geführt wird (regelAusnahmenSetzen).
 import type { Task } from "../types";
 import { istGruppe, vorgaengerListe, mitVorgaengern, MAX_VORGAENGER } from "../types";
 import type { Stammdaten } from "./stammdatenHelpers";
 import type { Grundriss } from "./sammelAufteilen";
+import { stehtDarauf } from "./sammelAufteilen";
 import { startZeitpunkt, endZeitpunkt, vergleicheZeitpunkte } from "./zeitHelpers";
 import { bleibtStehen } from "./ablaufRegeln";
 import { plattenKuerzel } from "./vorbereiten";
@@ -75,8 +77,8 @@ export function tragendeTasks(tasks: Task[], stammdaten: Stammdaten, boxen: Map<
   return erg;
 }
 
-/** Task → Decken und Bodenplatten, auf denen seine Wände und Stützen stehen: Das Bauteil beginnt an ihrer Oberkante und seine Mitte liegt in
- *  ihrem Grundriss. Bei überlappenden Quadern gilt dasselbe wie oben: die deutlich nächste, sonst reicht eine schon gesicherte.
+/** Task → Decken und Bodenplatten, auf denen seine Bauteile stehen: Das Bauteil beginnt an ihrer Oberkante und seine Mitte liegt in
+ *  ihrem Grundriss. Für niedrige und nicht tragende gilt stehtDarauf; bei Tasks mit hohen tragenden Bauteilen zählen nur diese. Fundamente nie. Bei überlappenden Quadern gilt dasselbe wie oben: die deutlich nächste, sonst reicht eine schon gesicherte.
  *  ohne: Nachzügler, auf sie wartet niemand (z.B. die Decke der Kranaussparung). */
 export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE,
   gesichert: (task: string, decke: string) => boolean = () => false, ohne: Set<string> = new Set(), bauteile?: Map<string, string[]>): Map<string, Set<string>> {
@@ -87,8 +89,10 @@ export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map
   const istPlatte = (t: Task) => !!t.bauteilKuerzel && platten.has(t.bauteilKuerzel);
   const decken = echte.filter(t => istPlatte(t) && !ohne.has(t.id)).flatMap(t => t.objektGuids.flatMap(g => { const r = boxen.get(g); return r ? [{ id: t.id, r }] : []; }));
   for (const t of echte) {
-    if (istPlatte(t) || enthaeltBegriff(`${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`, b.nichtTragend)) continue;
-    const teile = t.objektGuids.flatMap(guid => { const s = boxen.get(guid); return s && s.z2 - s.z1 >= MIN_HOEHE ? [{ ...s, guid }] : []; });
+    const text = `${t.name} ${bezeichnung.get(t.bauteilKuerzel ?? "") ?? ""}`;
+    if (istPlatte(t) || enthaeltBegriff(text, b.fundamente)) continue;
+    const alle = t.objektGuids.flatMap(guid => { const s = boxen.get(guid); return s ? [{ ...s, guid }] : []; });
+    const hohe = enthaeltBegriff(text, b.nichtTragend) ? [] : alle.filter(s => s.z2 - s.z1 >= MIN_HOEHE), teile = hohe.length ? hohe : alle;
     if (!teile.length) continue;
     const hoehe = median(teile.map(s => s.z1)), imGeschoss = teile.filter(s => Math.abs(s.z1 - hoehe) <= GLEICHES_GESCHOSS);
     if (imGeschoss.length <= teile.length / 2) continue; // über mehrere Geschosse verteilt
@@ -96,7 +100,7 @@ export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map
       const x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2;
       const nah = new Map<string, number>();
       for (const { id, r } of decken) {
-        if (s.z1 < r.z1 - 0.05 || Math.abs(s.z1 - r.z2) > FUGE || x < r.x1 || x > r.x2 || y < r.y1 || y > r.y2) continue;
+        if (hohe.length ? s.z1 < r.z1 - 0.05 || Math.abs(s.z1 - r.z2) > FUGE || x < r.x1 || x > r.x2 || y < r.y1 || y > r.y2 : !stehtDarauf(s, r)) continue;
         const d = Math.hypot((2 * x - r.x1 - r.x2) / (r.x2 - r.x1 || 1), (2 * y - r.y1 - r.y2) / (r.y2 - r.y1 || 1));
         nah.set(id, Math.min(d, nah.get(id) ?? Infinity));
       }
@@ -108,6 +112,29 @@ export function deckenDarunter(tasks: Task[], stammdaten: Stammdaten, boxen: Map
     }
   }
   return erg;
+}
+
+/** Je Decke merken, welche Tasks auf ihr oder höher stehen (Task.regelAusnahmen): Eine Regel wie «Decke nach Wänden und Stützen» in derselben
+ *  Gruppe gilt für sie nicht. Ein Task, von dem auch nur ein Teil unter der Decke beginnt, bleibt bei der Regel. Bauteile ohne bekannte Lage
+ *  ändern nichts. Ändert sich nichts, kommt dasselbe tasks-Array zurück. */
+export function regelAusnahmenSetzen(tasks: Task[], stammdaten: Stammdaten, boxen: Map<string, Grundriss>, b: AlleBegriffe = STANDARD_BEGRIFFE): Task[] {
+  const platten = new Set(plattenKuerzel(tasks, stammdaten, b)), darunter = deckenDarunter(tasks, stammdaten, boxen, b);
+  const unten = new Map(tasks.filter(t => darunter.has(t.id)).flatMap(t => {
+    const l = t.objektGuids.map(g => boxen.get(g)?.z1);
+    return l.every(z => z !== undefined) ? [[t.id, l.reduce((m, z) => Math.min(m, z!), Infinity)!] as const] : [];
+  }));
+  let geaendert = false;
+  const erg = tasks.map(t => {
+    if (!t.bauteilKuerzel || !platten.has(t.bauteilKuerzel)) return t;
+    const r = t.objektGuids.map(g => boxen.get(g));
+    if (!r.length || r.some(x => !x)) return t;
+    const z1 = Math.max(...r.map(x => x!.z1)), z2 = Math.max(...r.map(x => x!.z2));
+    const neu = [...unten].filter(([id, z]) => z >= z2 - FUGE || (darunter.get(id)!.has(t.id) && z >= z1 - 0.05)).map(([id]) => id).sort();
+    if (neu.join() === (t.regelAusnahmen ?? []).join()) return t;
+    geaendert = true;
+    return { ...t, regelAusnahmen: neu.length ? neu : undefined };
+  });
+  return geaendert ? erg : tasks;
 }
 
 /** Erst ab diesem Anteil gilt ein Task als verstreut: ein einzelnes verirrtes unter vielen Bauteilen ändert am Ablauf nichts */

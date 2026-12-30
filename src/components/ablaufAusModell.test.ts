@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { SimProjekt, Task } from "../types";
 import type { Bauteil } from "./modellErkennung";
 import { artAusText, artVonBauteil, modellErkennen } from "./modellErkennung";
-import { ablaufErstellen, einordnen, etappenJeKran, formelFuer } from "./ablaufAusModell";
+import { ablaufErstellen, anzahlTasks, einordnen, etappenJeKran, formelFuer } from "./ablaufAusModell";
 import type { KranWahl } from "./ablaufAusModell";
 import { rechneLauf } from "./optimierLauf";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
 import { berechneMenge } from "./formelHelpers";
 import { etappenNr } from "./gruppieren";
 import { artNamen } from "./erstNach";
+import { standardStammdaten } from "./stammdatenHelpers";
 import { kuerzelVorschlag } from "./bauteilkatalogHelpers";
 
 const sim = { id: "s", name: "Test", tasks: [], modelle: [{ id: "m", name: "m" }] } as unknown as SimProjekt;
@@ -41,10 +42,16 @@ const planen = (teile: Bauteil[], kraene: (etappen: string[]) => KranWahl[], nac
 
 describe("Modell erkennen", () => {
   it("findet Etappe, Geschoss und Art in eigenen Psets", () => {
-    expect(modellErkennen(eigenePsets()).wahl).toEqual({ etappe: "Ablauf||Etappe", geschoss: "Ablauf||Geschoss", art: "Ausmass||Bauteiltyp" });
+    expect(modellErkennen(eigenePsets()).wahl).toEqual({ etappe: "Ablauf||Etappe", geschoss: "Ablauf||Geschoss", art: "Ausmass||Bauteiltyp", einheit: "" });
   });
   it("findet sie auch bei anderem Aufbau", () => {
-    expect(modellErkennen(nurNamen()).wahl).toEqual({ etappe: "Planung||Bauetappe", geschoss: "Lage||Stockwerk", art: "Product||Product Name" });
+    expect(modellErkennen(nurNamen()).wahl).toEqual({ etappe: "Planung||Bauetappe", geschoss: "Lage||Stockwerk", art: "Product||Product Name", einheit: "" });
+  });
+  it("NPK-Abschnitte sind keine Etappe, wählbar bleibt trotzdem jedes Attribut", () => {
+    const e = modellErkennen(["Wand", "Decke", "Wand"].map((t, i) => teil({ "NPK||NPK Abschnitt Beton": "600 Beton", "NPK||NPK Abschnitt Schalung": i ? "200 Schalungen" : "300 Schalungen", "Bauablauf||Bauteil-Nr": `W0${i}`, "Mengen||Bauteiltyp": t })));
+    expect(e.wahl.etappe).toBe("");
+    expect(e.angebot.etappe).toEqual([]);
+    expect(e.alle.map(a => a.key)).toEqual(["Bauablauf||Bauteil-Nr", "Mengen||Bauteiltyp", "NPK||NPK Abschnitt Beton", "NPK||NPK Abschnitt Schalung"]);
   });
   it("liest die Bauteilart aus Text und IFC-Klasse", () => {
     expect(["Ortbetonwand", "Dämmung unter Bodenplatte", "Frostriegel", "Lichtschacht", "Fertigteil-Stütze", "Xyz"].map(t => artAusText(t))).toEqual(["WB", "DÄMH", "FU", "LS", "ES", null]);
@@ -68,7 +75,7 @@ describe("einordnen", () => {
     expect([von(ohne).etappe, von(ohne).geschoss, e.nachLage]).toEqual(["Etappe C", "EG", 2]);
   });
   it("ohne Geschoss-Attribut zählen die Höhen der Decken", () => {
-    expect(einordnen(eigenePsets(), { etappe: "Ablauf||Etappe", geschoss: "", art: "Ausmass||Bauteiltyp" }, sim).geschosse).toEqual(["Ebene 1", "Ebene 2"]);
+    expect(einordnen(eigenePsets(), { etappe: "Ablauf||Etappe", geschoss: "", art: "Ausmass||Bauteiltyp", einheit: "" }, sim).geschosse).toEqual(["Ebene 1", "Ebene 2"]);
   });
 });
 
@@ -85,6 +92,34 @@ describe("versetztes Geschoss", () => {
   });
   it("ein Podest ohne Wände darauf teilt das Geschoss nicht", () => {
     expect(einordnen([...eigenePsets(), teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "UG", "Ausmass||Bauteiltyp": "Podest" }, box(0, 5.4, 0.3))], modellErkennen(eigenePsets()).wahl, sim).geschosse).toEqual(["UG", "EG"]);
+  });
+});
+
+describe("Bauteile auf einer Decke desselben Geschosses", () => {
+  /** Dachdecken auf zwei Höhen, darauf Brüstungen, Dämmung und Wand, alles im selben Geschoss */
+  const dach = (g: string) => {
+    const l: Bauteil[] = [], t = (typ: string, geschoss: string, [x1, y1, x2, y2, z1, z2]: number[], einheit = "") =>
+      l.push(teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": geschoss, "Ablauf||Betonageeinheit": einheit, "Ausmass||Bauteiltyp": typ, "Ausmass||Volumen netto": "8" }, { x1, y1, x2, y2, z1, z2 }));
+    t("Brüstung", g, [10, 0, 10.2, 8, 3, 4.1], "B-tief"); // bündig am Rand der tiefen Decke
+    t("Wand", "EG", [0, 0, 10, 0.25, 0, 3], "W-EG"); t("Decke", "EG", [0, 0, 5, 8, 3, 3.25], "D-EG");
+    t("Wand", g, [0, 0, 0.25, 8, 3.25, 6], "W-unter-hoch"); t("Decke", g, [0, 0, 5, 8, 6, 6.25], "D-hoch"); t("Decke", g, [5, 0, 10, 8, 3, 3.25], "D-tief");
+    t("Brüstung", g, [0, 0, 5, 0.2, 6.25, 7], "B-hoch"); t("Dämmung", g, [0, 0, 5, 8, 6.25, 6.45]); t("Wand", g, [6, 2, 6.25, 6, 3.25, 5.5], "W-tief");
+    return l;
+  };
+  for (const g of ["DA", "1. OG", "Dach", "Haus Nord"]) for (const jeEinheit of [false, true]) it(`${g}: zuerst die Decke${jeEinheit ? ", je Betonageeinheit" : ""}`, () => {
+    const l = dach(g), e = einordnen(l, modellErkennen(l).wahl, sim), s = ablaufErstellen(sim, e, { baubeginn: "2027-01-04", etappen: e.etappen, kraene: [{ wochen: 0, etappen: e.etappen }], nacheinander: true, jeEinheit }).sim;
+    expect(e.geschosse).toEqual(["EG", g, `${g} oben`]);
+    const o = rechneLauf({ tasks: s.tasks, stammdaten: s.stammdaten!, kalender: s.kalender!, kraene: s.kraene!, einheit: "tage", reihenfolge: "gruppen", luecken: true, optionen: { gruppen: bauablaufReihenfolge(s), abBeginn: true, baubeginn: s.baubeginn } });
+    const von = (i: number) => o.tasks.find(t => t.objektGuids.includes(l[i].guid))!;
+    for (const [decke, darauf] of [[4, 6], [4, 7], [5, 0], [5, 8]]) expect(von(darauf).start > von(decke).end, `${von(darauf).name} nach ${von(decke).name}`).toBe(true);
+    expect(von(4).start > von(3).end).toBe(true); // die hohe Decke weiterhin nach der Wand, die sie trägt
+  });
+  it("trägt die Wand auf der Decke eine weitere, folgen deren Aufbauten noch eine Stufe höher", () => {
+    const l = [...dach("DA"), teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "DA", "Ausmass||Bauteiltyp": "Decke" }, { x1: 5, y1: 0, x2: 10, y2: 8, z1: 5.5, z2: 5.75 }),
+      teil({ "Ablauf||Etappe": "A", "Ablauf||Geschoss": "DA", "Ausmass||Bauteiltyp": "Brüstung" }, { x1: 5, y1: 0, x2: 10, y2: 0.2, z1: 5.75, z2: 6.5 })];
+    const e = einordnen(l, modellErkennen(l).wahl, sim);
+    expect(e.geschosse).toEqual(["EG", "DA", "DA oben", "DA oben 2"]);
+    expect(e.teile.slice(-2).map(x => x.geschoss)).toEqual(["DA oben", "DA oben 2"]);
   });
 });
 
@@ -138,6 +173,16 @@ describe("Bauablauf aus Modell", () => {
       const p = planen(l, e => [{ wochen: 0, etappen: e }]);
       for (let i = 1; i < folge.length; i++) expect(p.task(folge[i]).start > p.task(folge[i - 1]).end, `${folge[i]} nach ${folge[i - 1]}`).toBe(true);
     }
+  });
+  it("auf Wunsch ein Task je Betonageeinheit, nur für Ortbeton", () => {
+    const w = (typ: string, einheit: string, z: number) => teil({ "Bauablauf||Geschoss": "EG", "Bauablauf||Betonageeinheit": einheit, "Mengen||Bauteiltyp": typ, "Mengen||Volumen netto": "5" }, box(0, z));
+    const l = [w("Wand", "W10_EG", 0), w("Wand", "W2_EG", 0), w("Wand", "W2_EG", 0), w("Decke", "Decke Küche", 3), w("Dämmung", "DA1", 3), w("Dämmung", "DA2", 3)];
+    const wahl = modellErkennen(l).wahl, e = einordnen(l, wahl, sim), namen = (jeEinheit: boolean) => ablaufErstellen(sim, e, { baubeginn: "2027-01-01", etappen: e.etappen, kraene: [], nacheinander: true, jeEinheit }).sim.tasks.filter(t => !t.isGroup);
+    expect(wahl).toEqual({ etappe: "", geschoss: "Bauablauf||Geschoss", art: "Mengen||Bauteiltyp", einheit: "Bauablauf||Betonageeinheit" });
+    expect(namen(true).map(t => [t.name, t.objektGuids.length])).toEqual([["Wand W2_EG", 2], ["Wand W10_EG", 1], ["Dämmung EG", 2], ["Decke Küche", 1]]);
+    expect(namen(false).map(t => t.name)).toEqual(["Wände EG", "Dämmung EG", "Decke EG"]);
+    expect([anzahlTasks(e, true), anzahlTasks(e, false)]).toEqual([namen(true).length, namen(false).length]);
+    expect(artNamen(namen(true), standardStammdaten()).get("WB")).toBe("Wand");
   });
   it("rechnet auch ohne Kran, ohne Etappen und mit unbekannten Bauteilen", () => {
     const l = [teil({ "Product||Product Name": "Wand" }, box(0, 0)), teil({ "Product||Product Name": "Zz" }, box(0, 0))], p = planen(l, () => []);

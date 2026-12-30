@@ -3,13 +3,15 @@
 // eine Bauteilart, dann findet die App je Task den zugehörigen. Konflikte stehen in Schritt 2, das neue Bauende in Schritt 3, bevor etwas
 // geändert wird. Rechenteil in erstNach.ts. Im Tab Bauablauf (neueRegel) fragt Schritt 1, für wen die Regel gilt: nur diese Bauteile, der ganze
 // Task oder alle Bauteile dieser Art. Letzteres ergibt eine Ablaufregel (artRegel.ts).
+// Im Modell ist dabei immer markiert, was die gewählte Antwort umfasst.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AblaufRegel, SimProjekt, Task } from "../types";
 import { berechneNummern } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
-import { auswahlZuGuids } from "../hooks/useModellAuswahl";
+import { modellKlicks } from "../hooks/modellKlicks";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { begriffeVon } from "./begriffe";
+import { guidsZuBatch } from "./modelHelpers";
 import { ladeBoxen } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
 import { artNamen, auswahlTeile, erstNach, mengenAnteile, neuerName, spaetereTrennen, zielArten, zielFinden } from "./erstNach";
@@ -79,31 +81,31 @@ export default function ErstNachDialog({ api, sim, markiert: anfang, optimierbar
 
   const stand = useRef({ markiert, picks });
   useEffect(() => { stand.current = { markiert, picks }; }, [markiert, picks]);
+  // Schritt 1 einer neuen Regel: Bauteile, für die sie mit der gewählten Antwort gilt. Sie sind im Modell markiert
+  const markieren = useMemo<readonly string[] | null>(() => !umfang ? null : !eigene.length ? [...markiert]
+    : umfang === "teil" ? eigene.flatMap(t => t.guids)
+    : [...new Set((umfang === "task" ? eigene.map(t => t.task) : sim.tasks.filter(t => !t.isGroup && t.bauteilKuerzel && eigeneArten.includes(t.bauteilKuerzel))).flatMap(t => t.objektGuids))],
+  [umfang, eigene, eigeneArten, markiert, sim.tasks]);
+  const soll = useRef(markieren), klicks = useRef<ReturnType<typeof modellKlicks> | null>(null);
   // Klicks im Modell: Die bisherige Markierung wird gelöscht und zählt nicht, ausser es sind die eigenen Bauteile (Schritt 1). Jeder Klick kommt dazu, damit man zwischendurch Geschosse
   // ein- und ausblenden kann, ohne die Wahl zu verlieren. Entfernen geht im Dialog.
   useEffect(() => {
     if (!api || !pickt) return;
-    const viewer = api.viewer as unknown as { getSelection: () => Promise<unknown>; setSelection: (s: { modelObjectIds: [] }, m: string) => Promise<void> };
-    let weg = false, alt: string | null = null, laeuft = false;
-    const lesen = async () => {
-      if (laeuft) return;
-      laeuft = true;
-      try {
-        const guids = auswahlZuGuids(await viewer.getSelection()), jetzt = [...guids].sort().join(" ");
-        if (weg) return;
-        if (alt === null) { alt = jetzt; if (jetzt && !(pickt === "eigene" && guids.every(g => stand.current.markiert.has(g)))) await viewer.setSelection({ modelObjectIds: [] }, "set"); return; }
-        if (jetzt === alt) return;
-        alt = jetzt;
-        if (!guids.length) return;
-        // ein Bauteil steht nur auf einer Seite: Auswahl oder «nach»/«vor»
+    const viewer = api.viewer as unknown as { getSelection: () => Promise<unknown>; setSelection: (s: { modelObjectIds: ReturnType<typeof guidsZuBatch> }, m: string) => Promise<void> };
+    const k = klicks.current = modellKlicks({
+      lesen: () => viewer.getSelection(), setzen: guids => viewer.setSelection({ modelObjectIds: guidsZuBatch(guids) }, "set"),
+      soll: () => pickt === "eigene" ? soll.current : null,
+      behalten: guids => pickt === "eigene" && guids.every(g => stand.current.markiert.has(g)),
+      // ein Bauteil steht nur auf einer Seite: Auswahl oder «nach»/«vor»
+      onKlick: guids => {
         if (pickt === "eigene") setMarkiert(m => new Set([...m, ...guids.filter(g => !stand.current.picks.nach.has(g) && !stand.current.picks.vor.has(g))]));
         else setPicks(p => ({ ...p, [pickt]: new Set([...p[pickt], ...guids.filter(g => !stand.current.markiert.has(g))]) }));
-      } catch { /* Viewer nicht bereit: nächster Takt */ } finally { laeuft = false; }
-    };
-    void lesen();
-    const uhr = setInterval(lesen, TAKT_MS);
-    return () => { weg = true; clearInterval(uhr); };
+      } });
+    void k.takt();
+    const uhr = setInterval(k.takt, TAKT_MS);
+    return () => { k.stop(); klicks.current = null; clearInterval(uhr); };
   }, [api, pickt]);
+  useEffect(() => { soll.current = markieren; klicks.current?.sollGeaendert(); }, [markieren]);
 
   const vorGuids = art.vor === MODELL ? picks.vor : LEER;
   // Mengen der abzutrennenden Bauteile. Nicht lesbar: nach Anzahl geteilt

@@ -7,7 +7,7 @@ import type { Stammdaten } from "./stammdatenHelpers";
 import type { MitTragfolge } from "../hooks/useTragfolge";
 import { geaendertText, parseRegelnJson, regelnAlsJson, regelnStempeln, regelOptionen, regelSatz, regelTasks, simRegelnAnwenden } from "./ablaufRegeln";
 import { auswahlTeile, einzelRegeln, erstNach, erstNachLoesen } from "./erstNach";
-import { aktualisierenRechnen, letzteEinstellungen, regelWirkung } from "./bauablaufAktualisieren";
+import { aktualisierenRechnen, letzteEinstellungen, nichtsZuUebernehmen, regelWirkung } from "./bauablaufAktualisieren";
 
 const rate = (kuerzel: string, bezeichnung: string) => ({ kuerzel, bezeichnung, leistungswertHProEinheit: 1, anzahlPersonen: 2, chfProEinheit: 10, unternehmer: "F", kranpflichtig: true, kranzeitProzent: 5 });
 const stammdaten = { arbeitszeitStdProTag: 8, gewerke: [{ key: "beton", label: "Beton", einheit: "m³", raten: [rate("WB", "Wand"), rate("ST", "Stütze"), rate("DE", "Geschossdecke")] }] } as unknown as Stammdaten;
@@ -78,6 +78,17 @@ describe("Aktualisieren", () => {
     expect(v.neu.optimiertMit?.reihenfolge).toBe("kritischerPfad");
     expect(letzteEinstellungen({ ...s, autoNachfuehren: { reihenfolge: "gantt", luecken: false } })?.reihenfolge).toBe("gantt");
     expect((await aktualisierenRechnen(s, ohneLage, signal, "startdatum"))!.einstellungen.reihenfolge).toBe("startdatum");
+  });
+
+  it("meldet nach dem Übernehmen, dass es nichts mehr zu übernehmen gibt, und nennt Änderungen ausser den Terminen", async () => {
+    const erst = (await aktualisierenRechnen(sim(), ohneLage, signal, "kritischerPfad"))!;
+    expect(nichtsZuUebernehmen(erst)).toBe(false);
+    const danach = JSON.parse(JSON.stringify(erst.neu)) as SimProjekt; // wie gespeichert und neu geladen
+    const v = (await aktualisierenRechnen(danach, ohneLage, signal))!;
+    expect([v.verschoben, v.sonst, nichtsZuUebernehmen(v)]).toEqual([0, [], true]);
+    const ohneTag = { ...danach, tasks: danach.tasks.map(x => ({ ...x, tagesArbeit: undefined })) };
+    expect((await aktualisierenRechnen(ohneTag, ohneLage, signal))!.sonst).toEqual(["der Tagesablauf im Tab AVOR"]);
+    expect((await aktualisierenRechnen(danach, ohneLage, signal, "gantt"))!.sonst).toContain("die gemerkte Reihenfolge");
   });
 
   it("schlägt ohne gemerkte Reihenfolge die schnellste vor, und ohne Mengen gelten nur die Regeln", async () => {
