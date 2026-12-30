@@ -7,7 +7,7 @@ import type { ApiInstance } from "../hooks/useApi";
 import type { Gewerk, Rate, Stammdaten } from "./stammdatenHelpers";
 import { mengenRelevanteSignatur, rateFuerKuerzel, standardStammdaten } from "./stammdatenHelpers";
 import type { AttributWahl, Bauteil } from "./modellErkennung";
-import { artVonBauteil } from "./modellErkennung";
+import { artAusText, artVonBauteil } from "./modellErkennung";
 import { getEchteBauteile, ladeObjektAttribute, bekannteKlasse } from "./modelHelpers";
 import { ladeBoxen } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
@@ -239,8 +239,10 @@ export function ablaufErstellen(sim: SimProjekt, e: Eingeordnet, wahl: AblaufWah
     if (k) k.teile.push(t); else koerbe.set(key, { etappe, geschoss, art, einheit, teile: [t] });
   }
   let ohneMenge = 0;
+  const b = begriffeVon(sim);
   const tasks = [...koerbe.values()].sort((a, b) => rang(a.art) - rang(b.art) || a.einheit.localeCompare(b.einheit, "de", { numeric: true })).map(({ etappe, geschoss, art, einheit, teile }): Task => {
-    const t: Task = { id: crypto.randomUUID(), name: (einheit ? [EINZAHL[art] ?? ART_TITEL[art], einheit] : [ART_TITEL[art] ?? art, geschoss, etappe]).filter(Boolean).join(" "), start, end: start, typ: "neubau", objektGuids: teile.map(x => x.guid),
+    const t: Task = { id: crypto.randomUUID(), name: (einheit ? [artAusText(einheit, b) === art ? "" : EINZAHL[art] ?? ART_TITEL[art], einheit] : // «Decke Küche» sagt die Art schon
+        [ART_TITEL[art] ?? art, geschoss, etappe]).filter(Boolean).join(" "), start, end: start, typ: "neubau", objektGuids: teile.map(x => x.guid),
       extraSpalten: { ...(etappe ? { Etappe: etappe } : {}), ...(geschoss ? { Geschoss: geschoss } : {}), ...(einheit ? { [SPALTE_EINHEIT]: einheit } : {}) }, ...(kraene.length ? { kraene: kraeneFuer(etappe) } : {}) };
     if (art) t.bauteilKuerzel = art;
     for (const g of stammdaten.gewerke) {

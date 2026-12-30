@@ -148,10 +148,10 @@ describe("Bauablauf aus Modell", () => {
   });
   it("auf Wunsch ein Task je Betonageeinheit, nur für Ortbeton", () => {
     const w = (typ: string, einheit: string, z: number) => teil({ "Bauablauf||Geschoss": "EG", "Bauablauf||Betonageeinheit": einheit, "Mengen||Bauteiltyp": typ, "Mengen||Volumen netto": "5" }, box(0, z));
-    const l = [w("Wand", "W10_EG", 0), w("Wand", "W2_EG", 0), w("Wand", "W2_EG", 0), w("Decke", "D1_EG", 3), w("Dämmung", "DA1", 3), w("Dämmung", "DA2", 3)];
+    const l = [w("Wand", "W10_EG", 0), w("Wand", "W2_EG", 0), w("Wand", "W2_EG", 0), w("Decke", "Decke Küche", 3), w("Dämmung", "DA1", 3), w("Dämmung", "DA2", 3)];
     const wahl = modellErkennen(l).wahl, e = einordnen(l, wahl, sim), namen = (jeEinheit: boolean) => ablaufErstellen(sim, e, { baubeginn: "2027-01-01", etappen: e.etappen, kraene: [], nacheinander: true, jeEinheit }).sim.tasks.filter(t => !t.isGroup);
     expect(wahl).toEqual({ etappe: "", geschoss: "Bauablauf||Geschoss", art: "Mengen||Bauteiltyp", einheit: "Bauablauf||Betonageeinheit" });
-    expect(namen(true).map(t => [t.name, t.objektGuids.length])).toEqual([["Wand W2_EG", 2], ["Wand W10_EG", 1], ["Dämmung EG", 2], ["Decke D1_EG", 1]]);
+    expect(namen(true).map(t => [t.name, t.objektGuids.length])).toEqual([["Wand W2_EG", 2], ["Wand W10_EG", 1], ["Dämmung EG", 2], ["Decke Küche", 1]]);
     expect(namen(false).map(t => t.name)).toEqual(["Wände EG", "Dämmung EG", "Decke EG"]);
     expect([anzahlTasks(e, true), anzahlTasks(e, false)]).toEqual([namen(true).length, namen(false).length]);
     expect(artNamen(namen(true), standardStammdaten()).get("WB")).toBe("Wand");

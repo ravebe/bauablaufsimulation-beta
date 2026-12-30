@@ -57,6 +57,19 @@ export async function verbindeViewer(iframe: HTMLIFrameElement, onEvent: Ereigni
   }
 }
 
+/** Kamera auf die Modelle richten, sobald alle geladen sind: beim Laden einzelner Versionen richtet der Viewer sie zu früh aus, dann
+ *  liegt das Modell ausserhalb des Bildes. Läuft im Hintergrund, der Start wartet nicht darauf. */
+export async function insBild(viewer: Pick<ViewerApi, "viewer">, ids: string[], pauseMs = 1000): Promise<void> {
+  const kamera = viewer.viewer as unknown as { setCamera: (z: unknown, o?: unknown) => Promise<void> };
+  try {
+    await mitWiederholung(async () => {
+      const da = new Set((await mitTimeout(viewer.viewer.getModels(), 10000, "Modell-Liste")).filter(m => m.state === "loaded").map(m => m.id));
+      if (ids.some(id => !da.has(id))) throw new Error("Modelle laden noch");
+    }, { versuche: 60, pauseMs });
+    await kamera.setCamera({ modelObjectIds: ids.map(modelId => ({ modelId })) }, { animationTime: 0 });
+  } catch (e) { console.warn("[Projekt-App] Modell nicht ins Bild gerückt:", e instanceof Error ? e.message : e); }
+}
+
 /** Token übergeben, Projekt im Viewer öffnen und die Modelle der Simulation in der gepinnten Version laden */
 export async function starteViewer(host: HostApi, viewer: ViewerApi, projectId: string, modelle: { id: string; versionId?: string }[]): Promise<void> {
   const accessToken = await holeAccessToken(host);
@@ -77,6 +90,7 @@ export async function starteViewer(host: HostApi, viewer: ViewerApi, projectId: 
       if (!modelle.some(m => da.has(m.id))) throw new Error("Modell-Liste des Viewers noch leer");
     }, { versuche: 15, pauseMs: 1000 });
     await viewer.viewer.toggleModelVersion(modelle.map(m => ({ id: m.id, versionId: m.versionId })), true, true);
+    void insBild(viewer, modelle.map(m => m.id));
   } catch (e) {
     console.warn("[Projekt-App] Gepinnte Versionen nicht geladen, öffne die neuesten:", e instanceof Error ? e.message : e);
     await oeffnen({ projectId, modelId: modelle.map(m => m.id).join(",") });
