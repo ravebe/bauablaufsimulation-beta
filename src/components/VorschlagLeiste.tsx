@@ -108,7 +108,7 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, fehlerTasks,
   }
   const ohneDecke = [...zuFrueh.values()].sort((a, b) => a.task.start.localeCompare(b.task.start));
   if (ohneDecke.length) eintraege.push({ id: `ohneDecke|${ohneDecke.map(v => v.task.id).sort().join("|")}`, titel: "Beginnt vor der Decke darunter", wirkung: "prüfen",
-    text: <>Diese Wände oder Stützen beginnen, bevor die Decke oder Bodenplatte fertig ist, auf der sie im Modell stehen. Das Optimieren lässt sie warten. «Zeigen» markiert sie und ihre Decke im Modell.
+    text: <>Diese Tasks beginnen, bevor die Decke oder Bodenplatte fertig ist, auf der sie im Modell stehen. Das Optimieren lässt sie warten. «Zeigen» markiert sie und ihre Decke im Modell.
       {ohneDecke.slice(0, 5).map(({ task: t, decke, guids }) => <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
         <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.name}>{t.name}</span>
           <span style={{ color: "var(--tc-text-3)" }}>{guids.length} von {t.objektGuids.length} Bauteilen, ab {datum(t.start)}. «{decke.name}» ist erst am {datum(decke.end)} fertig.</span></span>

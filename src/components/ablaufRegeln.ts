@@ -264,7 +264,7 @@ export function regelnAnwenden(tasks: Task[], regeln: AblaufRegel[], stammdaten:
         }
         let unten: Set<string> | null = null; // Nachkommen von B — ändern sich durch neue Verknüpfungen A → B nicht
         for (const a of liste) {
-          if (a.id === b.id || !darf(a)) continue;
+          if (a.id === b.id || !darf(a) || (regel.bezug === "gleich" && b.regelAusnahmen?.includes(a.id))) continue;
           const bisher = neu.get(b.id)?.get(a.id);
           if (bisher) { if (regel.wartetage > bisher.lag) neu.get(b.id)!.set(a.id, { lag: regel.wartetage, regel: regel.id }); continue; }
           if (!vorg.get(b.id)!.has(a.id)) {

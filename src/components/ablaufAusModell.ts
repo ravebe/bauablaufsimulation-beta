@@ -9,13 +9,12 @@ import { mengenRelevanteSignatur, rateFuerKuerzel, standardStammdaten } from "./
 import type { AttributWahl, Bauteil } from "./modellErkennung";
 import { artAusText, artVonBauteil } from "./modellErkennung";
 import { getEchteBauteile, ladeObjektAttribute, bekannteKlasse } from "./modelHelpers";
-import { ladeBoxen } from "./sammelAufteilen";
+import { ladeBoxen, stehtDarauf } from "./sammelAufteilen";
 import type { Grundriss } from "./sammelAufteilen";
 import { ausgeschlosseneGuids } from "./ausschlussHelpers";
 import { berechneMenge, mengeStatus } from "./formelHelpers";
 import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
-import type { AlleBegriffe } from "./begriffe";
-import { OBEN, etappeUnbekannt, geschossRang, gruppiere, simGruppieren, werteSortieren } from "./gruppieren";
+import { etappeUnbekannt, gruppiere, obenName, simGruppieren, werteSortieren } from "./gruppieren";
 import { SPALTE_EINHEIT } from "./erstNach";
 import { gleicheGruppe, vorbereiten } from "./vorbereiten";
 import { mengenStandJetzt } from "./mengenBerechnung";
@@ -60,18 +59,38 @@ function geschosseAusHoehe(teile: { t: Bauteil; art: string }[]): Map<string, st
 /** Nur was auf der Baustelle betoniert wird, hat eine Betonageeinheit; Dämmung und Fertigteile tragen im Modell oft trotzdem eine Nummer */
 const ORTBETON = ["MB", "FU", "BPL", "WB", "SB", "BR", "UZ", "DB"];
 const TRAGEND = ["WB", "SB", "ES", "EM", "MW"];
-/** Versetztes Geschoss: Tragen in derselben Etappe Wände oder Stützen, die auf der unteren Decke stehen, eine zweite, höhere Decke, kommt dieser
- *  Teil als «UG oben» nach der unteren Decke. Sonst stünden die Wände, bevor die Decke unter ihnen da ist */
-function versetzteGeschosse(teile: { t: Bauteil; etappe: string; geschoss: string; art: string }[], b: AlleBegriffe) {
+/** Arten, die nie auf einer Decke stehen; Decken selbst steigen nur mit den Wänden, die sie tragen */
+const BODEN = ["DB", "BPL", "FU", "MB", "ERD", "KANAL"];
+/** Was auf einer Decke desselben Geschosses steht (Brüstung, Dachaufbau, Wand), kommt als «DA oben» nach ihr: Der Geschossname sagt nicht, was
+ *  zuerst kommt, und die Regel «Decke nach Wänden» stellte es sonst davor. Trägt es wieder eine Decke (versetztes Geschoss), kommt auch sie dort,
+ *  und was auf dieser steht, noch eine Stufe höher */
+function nachDecken(teile: { t: Bauteil; etappe: string; geschoss: string; art: string }[]) {
   const je = new Map<string, typeof teile>();
-  for (const x of teile) if (x.t.box && x.geschoss && geschossRang(x.geschoss, b) !== null) { const k = JSON.stringify([x.etappe, x.geschoss]); je.set(k, [...(je.get(k) ?? []), x]); }
+  for (const x of teile) if (x.t.box && x.geschoss) { const k = JSON.stringify([x.etappe, x.geschoss]), l = je.get(k); if (l) l.push(x); else je.set(k, [x]); }
   for (const l of je.values()) {
-    const decken = l.filter(x => x.art === "DB").sort((x, y) => x.t.box!.z2 - y.t.box!.z2);
-    if (decken.length < 2) continue;
-    const unten = decken[0].t.box!.z2, hoch = decken.filter(x => x.t.box!.z1 > unten + 1);
-    if (!hoch.length) continue;
-    const oben = Math.max(...hoch.map(x => x.t.box!.z2)), traeger = l.filter(x => TRAGEND.includes(x.art) && x.t.box!.z1 > unten - 0.1 && x.t.box!.z2 < oben + 0.1);
-    if (traeger.length) for (const x of [...hoch, ...traeger]) x.geschoss += OBEN;
+    const boxen = l.map(x => x.t.box!), decken = l.flatMap((x, i) => x.art === "DB" ? [i] : []), traeger = l.flatMap((x, i) => TRAGEND.includes(x.art) ? [i] : []);
+    if (!decken.length) continue;
+    /** [unten, oben, Stufen dazwischen] */
+    const kanten: [number, number, number][] = [];
+    l.forEach((x, i) => {
+      const s = boxen[i];
+      if (x.art === "DB") for (const w of traeger) { // Wände und Stützen, die unter der Decke enden
+        const r = boxen[w], mx = (r.x1 + r.x2) / 2, my = (r.y1 + r.y2) / 2;
+        if (r.z2 >= s.z1 - 0.3 && r.z2 <= s.z2 + 0.05 && r.z1 < s.z1 - 0.75 && mx >= s.x1 && mx <= s.x2 && my >= s.y1 && my <= s.y2) kanten.push([w, i, 0]);
+      }
+      if (BODEN.includes(x.art)) return;
+      for (const d of decken) if (stehtDarauf(s, boxen[d])) kanten.push([d, i, 1]);
+      for (const w of traeger) { // liegt auf einer Wand oder Stütze, z.B. Unterzug
+        const r = boxen[w];
+        if (w !== i && s.z1 > r.z1 + 0.75 && s.z1 <= r.z2 + 0.3 && s.z2 >= r.z2 - 0.05 && s.x1 <= r.x2 && s.x2 >= r.x1 && s.y1 <= r.y2 && s.y2 >= r.y1) kanten.push([w, i, 0]);
+      }
+    });
+    const stufe = l.map(() => 0);
+    for (let runde = 0, neu = true; neu && runde < 20; runde++) {
+      neu = false;
+      for (const [u, o, n] of kanten) { const s = Math.min(5, stufe[u] + n); if (s > stufe[o]) { stufe[o] = s; neu = true; } }
+    }
+    l.forEach((x, i) => { x.geschoss = obenName(x.geschoss, stufe[i]); });
   }
 }
 
@@ -99,7 +118,7 @@ export function einordnen(bauteile: Bauteil[], wahl: AttributWahl, sim: Pick<Sim
       x[feld] = best.w; nachLage++;
     }
   }
-  versetzteGeschosse(teile, b);
+  nachDecken(teile);
   const werte = (feld: "etappe" | "geschoss") => werteSortieren([...new Set(teile.map(x => x[feld]).filter(Boolean))], b);
   return { teile, etappen: werte("etappe"), geschosse: werte("geschoss"), nachLage };
 }
