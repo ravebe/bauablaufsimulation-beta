@@ -130,7 +130,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
   const ganttAuslastung = useMemo(() => {
     const gantt = durchschnittlicheAuslastung(tasks, kraene, stammdaten, kalender, unternehmer);
     return gantt == null ? null : { gantt };
-  }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, gemerkt, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.unternehmerPersonal, sim?.begriffe]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tasks, kraene, stammdaten, kalender, sim?.zeiteinheit, gemerkt, sim?.gruppenReihenfolge, sim?.baubeginn, sim?.maxUeberstundenMin, sim?.unternehmerPersonal, sim?.begriffe]); // eslint-disable-line react-hooks/exhaustive-deps
   // «→ optimiert» kommt aus dem Hintergrund nach (optimierLauf.ts); gilt nur für genau den Stand, für den es gerechnet wurde
   const [optimierteAuslastung, setOptimierteAuslastung] = useState<{ zu: object; wert: number | null } | null>(null);
   useEffect(() => {
@@ -140,7 +140,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
       const e = await optimiereImHintergrund({ tasks, stammdaten, kalender, einheit: sim?.zeiteinheit ?? "tage", simEinheit: sim?.zeiteinheit, kraene,
         reihenfolge: gemerkt?.reihenfolge ?? "gruppen", luecken: gemerkt?.luecken ?? true,
         // nur Vorschau für die Kennzahl: kurzes Zeitlimit, bei Abbruch ohne «→ optimiert»
-        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: gemerkt?.abBeginn !== false, baubeginn: sim?.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament, zeitLimitMs: 2000 } }, abbruch.signal);
+        optionen: { gruppen: sim ? bauablaufReihenfolge(sim) : undefined, abBeginn: gemerkt?.abBeginn !== false, baubeginn: sim?.baubeginn, maxUeberstundenMin: sim?.maxUeberstundenMin, unternehmer, kranfundament: begriffeVon(sim).kranfundament, zeitLimitMs: 2000 } }, abbruch.signal);
       if (!e || abbruch.signal.aborted) return;
       setOptimierteAuslastung({ zu: ganttAuslastung, wert: e.abgebrochen ? null : durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, unternehmer) });
     })();
@@ -526,7 +526,7 @@ export default function TabAvor({ sim, updateSim, readOnly, projectId = null, ap
           // unter dem Diagramm: Tagesablauf, darunter Tagesangaben-Tabelle und Erklärung & Optimierung (beide standardmässig zu —
           // gemerkt wird «offen», damit ohne Einstellung «zu» gilt)
           detailUnterDiagramm={(i, tabelle) => <Tagesablauf iso={personalSerien.tage[i]} tasks={tasks} stammdaten={stammdaten} kalender={kalender} farbeJeGewerk={farbeJeGewerk}
-            eingeplant={eingeplantJeTag.get(personalSerien.tage[i])} mitKranPersonal={mitKranPersonal} kraene={kraene} unternehmer={unternehmer} plan={planFuer(i)} tabelle={tabelle}
+            eingeplant={eingeplantJeTag.get(personalSerien.tage[i])} mitKranPersonal={mitKranPersonal} kraene={kraene} unternehmer={unternehmer} maxUeberstundenMin={sim?.maxUeberstundenMin} plan={planFuer(i)} tabelle={tabelle}
             zu={{ ablauf: !!eingeklappt["tagesablauf"], tabelle: !eingeklappt["tagesangabenOffen"], erklaerung: !eingeklappt["erklaerungOffen"] }}
             onToggle={w => toggleEingeklappt(w === "ablauf" ? "tagesablauf" : w === "tabelle" ? "tagesangabenOffen" : "erklaerungOffen")} />}
           markerIdx={ausgewaehlterTag} markerLabel={ausgewaehltesDatumLabel} onTagKlick={onChartTagKlick} onMarkerEntfernen={markerEntfernen}

@@ -25,8 +25,9 @@ export const MAX_VERSTAERKUNG = 2;
 /** So viele Leute darf ein Kran in einem Zeitschritt höchstens über seinem Personal haben — nur wenn sonst Leute untätig wären,
  *  weil die nächste Arbeit mehr Min. Personen braucht als frei sind (z.B. 2 frei, Min. 4 → 2 zusätzlich). */
 export const MAX_UEBERZUG = 2;
-/** Bleibt einem Task am Tagesende höchstens dieser Anteil seiner Arbeit, wird er am selben Tag in Überstunden fertig. */
-export const UEBERSTUNDEN_ANTEIL = 0.05;
+/** Standard für «Überstunden pro Tag höchstens» (Minuten, SimProjekt.maxUeberstundenMin): Wird ein laufender Task in dieser Zeit nach
+ *  Arbeitsende fertig, bleibt er am selben Tag; sonst geht er am nächsten Tag weiter. */
+export const MAX_UEBERSTUNDEN_MIN = 15;
 const EPS = 1e-6;
 
 /** Zeitschritte je Arbeitstag (rund eine halbe Stunde) — ein Zeitschritt leistet je Person Std./Tag ÷ slotsProTag Stunden. */

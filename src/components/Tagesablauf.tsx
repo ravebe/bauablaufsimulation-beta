@@ -17,7 +17,7 @@ import type { EingeplantTag } from "./kranHelpers";
 import { kraeneDesTasks, istKranVerfuegbarAn } from "./kranHelpers";
 import { endZeitpunkt, folgeStartZeitpunkt, minZuZeit, ARBEITSBEGINN_MIN, MITTAG_VON_MIN, MITTAG_BIS_MIN, ARBEITSENDE_MIN } from "./zeitHelpers";
 import { fmtZahl } from "./zahlFormat";
-import { UEBERSTUNDEN_ANTEIL } from "./ablaufKern";
+import { MAX_UEBERSTUNDEN_MIN } from "./ablaufKern";
 import { FARBEN } from "./cockpitCharts";
 import Hinweis from "./Hinweis";
 
@@ -32,6 +32,8 @@ interface Props {
   farbeJeGewerk: Map<string, string>; eingeplant?: EingeplantTag; mitKranPersonal: boolean; kraene: Kran[];
   /** Personal je Unternehmer (Grenze bzw. wie Leistungsposition) — für «Bereit, aber heute nicht dran» */
   unternehmer?: UnternehmerPersonal[];
+  /** Grenze aus «Optimieren» (SimProjekt.maxUeberstundenMin) */
+  maxUeberstundenMin?: number;
   /** Ablauf des Tages (tagesplan) — derselbe wie in der Spalte Dauer */
   plan: Tagesplan;
   /** Zugeklappt: Tagesablauf / Erklärung & Optimierung (in Tab AVOR je Projekt gemerkt) */
@@ -115,7 +117,7 @@ function wartegruende(iso: string, tasks: Task[], stammdaten: Stammdaten, kalend
   return { kranVoll, wartend };
 }
 
-export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeGewerk, eingeplant, mitKranPersonal, kraene, unternehmer, plan, zu, tabelle, onToggle }: Props) {
+export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeGewerk, eingeplant, mitKranPersonal, kraene, unternehmer, maxUeberstundenMin = MAX_UEBERSTUNDEN_MIN, plan, zu, tabelle, onToggle }: Props) {
   const std = stammdaten.arbeitszeitStdProTag;
   const gewerkLabel = new Map(stammdaten.gewerke.map(g => [g.key, g.label]));
   const zeilen = plan.tasks;
@@ -266,7 +268,7 @@ export default function Tagesablauf({ iso, tasks, stammdaten, kalender, farbeJeG
         {(ueberU.length > 0 || ueberK.length > 0) && (
           <div style={{ color: FARBEN.status.critical }}>Überstunden: {[...ueberU.map(([u, h]) => `${unternehmerLabel(u)} ${fmtZahl(h)} h`), ...ueberK.map(([id, h]) => `${kranName(id)} ${fmtZahl(h)} Kran-h`)].join(", ")}</div>
         )}
-        {ueberzogen && gruende && <Ueberzug plan={plan} std={std} tasks={tasks} stammdaten={stammdaten} kalender={kalender}
+        {ueberzogen && gruende && <Ueberzug plan={plan} std={std} maxMin={maxUeberstundenMin} tasks={tasks} stammdaten={stammdaten} kalender={kalender}
           kranUeber={gruende.kranVoll.filter(k => k.stunden > std + 1e-6)} />}
         {(zuWenigArbeit || bereit.length > 0) && (
           <Wartende bereit={bereit} wartend={zuWenigArbeit ? gruende?.wartend ?? [] : []} kranVoll={zuWenigArbeit ? kranZeit.filter(k => k.h >= std * 0.9) : []}
@@ -317,10 +319,10 @@ function Wartende({ bereit, wartend, kranVoll, titel, std, kraene }: {
   );
 }
 
-/** Warum die Arbeit des Tages erst nach Arbeitsende fertig wird — kurz: so optimiert (Rest ≤ UEBERSTUNDEN_ANTEIL), Kran überbelegt,
+/** Warum die Arbeit des Tages erst nach Arbeitsende fertig wird — kurz: so optimiert (Rest höchstens maxUeberstundenMin), Kran überbelegt,
  *  je nicht optimiertem Task sein Anteil heute und wann er anfangen kann. */
-function Ueberzug({ plan, std, tasks, stammdaten, kalender, kranUeber }: {
-  plan: Tagesplan; std: number; tasks: Task[]; stammdaten: Stammdaten; kalender: Kalender;
+function Ueberzug({ plan, std, maxMin, tasks, stammdaten, kalender, kranUeber }: {
+  plan: Tagesplan; std: number; maxMin: number; tasks: Task[]; stammdaten: Stammdaten; kalender: Kalender;
   kranUeber: { name: string; stunden: number; tasks: string[] }[];
 }) {
   const spaet = plan.tasks.filter(z => z.bis > std + 1e-6);
@@ -331,8 +333,9 @@ function Ueberzug({ plan, std, tasks, stammdaten, kalender, kranUeber }: {
     <div style={abschnitt}>
       <div style={{ fontWeight: 600, color: FARBEN.status.critical }}>Warum erst um {uhr(plan.dauer, std)} fertig?</div>
       {geplant.length > 0 && (
-        <div>• {geplant.map(z => z.t.name).join(", ")}: Rest ≤ {fmtZahl(UEBERSTUNDEN_ANTEIL * 100)} % — so optimiert, heute in Überstunden statt einen Tag mehr</div>
+        <div>• {geplant.map(z => z.t.name).join(", ")}: so optimiert, heute in Überstunden statt einen Tag mehr</div>
       )}
+      {geplant.some(z => (z.bis - std) * 60 > maxMin + 0.01) && <div style={tipp}>→ Mehr als {fmtZahl(maxMin)} min Überstunden: Tab Taskmanager → «Optimieren» neu rechnen, dann geht der Rest am nächsten Tag weiter</div>}
       {kranUeber.map(k => <div key={k.name}>• {k.name} überbelegt: {fmtZahl(k.stunden)} h Kranzeit für {fmtZahl(std)} h Arbeitstag</div>)}
       {ungeplant.map(z => {
         const t = byId.get(z.t.id) ?? z.t;

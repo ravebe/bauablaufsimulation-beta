@@ -11,8 +11,8 @@
 //    beginnt erst, wenn die Leute seiner späteren Schritte (z.B. Bewehrung nach der Schalung) rechtzeitig frei werden (startbremse).
 //    Sonst schalt der Baumeister überall an, und die Tasks bleiben wochenlang liegen, weil weniger Bewehrer als Schaler da sind.
 //  - Arbeitstag = Std./Tag (Tab Ressourcen): ein Tag leistet je Person genau so viele Stunden; was keinen Platz mehr hat, geht am
-//    nächsten Tag weiter (eine Arbeit darf sich über mehrere Tage ziehen). Bleibt einem Task am Ende eines Tages höchstens
-//    UEBERSTUNDEN_ANTEIL seiner Arbeit, wird er am selben Tag in Überstunden fertig statt einen weiteren Tag zu belegen.
+//    nächsten Tag weiter (eine Arbeit darf sich über mehrere Tage ziehen). Wird ein Task höchstens maxUeberstundenMin Minuten nach
+//    Arbeitsende fertig, bleibt er am selben Tag statt einen weiteren Tag zu belegen.
 //  - Vorgänger und Wartetage bleiben massgebend, Tasks ohne Vorgänger beginnen frühestens an ihrem bisherigen Start. Start/Ende
 //    werden auf die Zeiteinheit der Simulation gerastert.
 //  - Musste ein Task auf freies Personal warten, bekommt er zusätzlich den Task als Vorgänger, nach dem diese Leute frei wurden
@@ -34,9 +34,9 @@ import {
 } from "./zeitHelpers";
 import { kraeneDesTasks } from "./kranHelpers";
 import { tagesArbeitBasis, gueltigeTagesArbeit } from "./avorHelpers";
-import { Zeitschritt, vergebeZeitschritt, slotsProTag, kranSchluessel, kolonnenSchluessel, UEBERSTUNDEN_ANTEIL } from "./ablaufKern";
+import { Zeitschritt, vergebeZeitschritt, slotsProTag, kranSchluessel, kolonnenSchluessel, MAX_UEBERSTUNDEN_MIN } from "./ablaufKern";
 import type { KernPhase, KernAufgabe } from "./ablaufKern";
-export { MAX_VERSTAERKUNG, MAX_UEBERZUG, UEBERSTUNDEN_ANTEIL } from "./ablaufKern";
+export { MAX_VERSTAERKUNG, MAX_UEBERZUG, MAX_UEBERSTUNDEN_MIN } from "./ablaufKern";
 const EPS = 1e-6;
 /** So viele Arbeitstage darf ein Task zwischen zwei Schritten voraussichtlich auf Personal warten, damit er trotzdem beginnt */
 const WARTEN_ERLAUBT_TAGE = 0.5;
@@ -86,7 +86,7 @@ export function restkettenJeTask(zuPlanen: Task[], stammdaten: Stammdaten, einhe
   return ergebnis;
 }
 
-interface PhaseZ extends KernPhase { gesamt: number; letzteLeute: number } // gesamt = Personenstunden der Phase
+interface PhaseZ extends KernPhase { gesamt: number } // gesamt = Personenstunden der Phase
 interface TaskZ {
   t: Task; i: number; gesamt: number; // Personenstunden aller Phasen
   schritte: PhaseZ[][]; schritt: number;
@@ -125,6 +125,7 @@ function laufAnhaengen(z: TaskZ, tag: number, l: TagesLauf) {
 /*  unternehmer: Personal je Unternehmer (SimProjekt.unternehmerPersonal) — Grenze bzw. «wie Leistungsposition», siehe ablaufKern.ts */
 export interface OptimierOptionen { nur?: Set<string>; untergrenze?: Set<string>; gruppen?: GruppenReihenfolge; abBeginn?: boolean; baubeginn?: string;
   unternehmer?: UnternehmerPersonal[];
+  /** Höchstens so viele Minuten nach Arbeitsende (SimProjekt.maxUeberstundenMin) — fehlt = MAX_UEBERSTUNDEN_MIN */ maxUeberstundenMin?: number;
   /** Begriffe.kranfundament des Projekts — fehlt = Standard */ kranfundament?: string[];
   bericht?: { gelockert: string[]; widersprueche?: FestWiderspruch[] };
   /** Höchstens so lange rechnen (ms, Standard ZEITLIMIT_MS) — sonst Abbruch: Tasks unverändert, status.abgebrochen = true. Schützt
@@ -152,6 +153,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
   const byId = new Map(tasks.map(t => [t.id, t]));
   const std = stammdaten.arbeitszeitStdProTag;
   const unternehmer = optionen.unternehmer ?? [];
+  const maxUeberstunden = Math.max(0, optionen.maxUeberstundenMin ?? MAX_UEBERSTUNDEN_MIN) / 60;
   const kraeneText = kranSchluessel(kraene, unternehmer);
 
   // Nachführen: der gespeicherte Ablauf der Tasks, die nicht neu geplant werden, belegt Personal, Kolonnen und Kranzeit
@@ -207,7 +209,7 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
     if (t.meilenstein || !hatKalkulationsWerte(t, stammdaten) || (optionen.nur && !optionen.nur.has(t.id))) continue;
     const schritte: PhaseZ[][] = schritteFuerTask(t, stammdaten).map(s => s.phasen.map(p => ({
       position: p.position, gewerkKey: p.gewerkKey, unternehmer: p.unternehmer, kranpflichtig: p.kranpflichtig, kolonne: Math.max(1, p.kolonne),
-      kranAnteil: p.kranAnteil, rest: p.personenstunden, gesamt: p.personenstunden, letzteLeute: 0,
+      kranAnteil: p.kranAnteil, rest: p.personenstunden, gesamt: p.personenstunden,
     })));
     const fixDauer = schritte.length === 0 ? Math.max(dauerBerechnetTask(t, stammdaten, einheit) * MIN_PRO_ARBEITSTAG, raster) : null;
     const gesamt = schritte.flat().reduce((s, p) => s + p.gesamt, 0);
@@ -464,7 +466,6 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
       const p = v.p as PhaseZ, z = v.ref;
       const arbeit = Math.min(p.rest, v.leute * slotStd);
       p.rest -= arbeit;
-      p.letzteLeute = v.leute;
       const anteil = arbeit / (v.leute * slotStd);
       laufAnhaengen(z, tag, { pos: p.position, von: s * slotStd, bis: (s + anteil) * slotStd, leute: v.leute, ph: arbeit, ...(v.kranBegrenzt ? { kran: true } : {}), ...(v.ausPool && v.kranId ? { pool: v.kranId } : {}) });
       if (z.erste === null) z.erste = t0;
@@ -476,32 +477,23 @@ export function optimiereMitKranpersonal(tasks: Task[], stammdaten: Stammdaten, 
       while (z.schritt < z.schritte.length && z.schritte[z.schritt].every(p => p.rest <= EPS)) z.schritt++;
       if (z.schritt >= z.schritte.length) abschliessen(z, z.erste!, z.letzte);
     }
-    // Tagesende: bleibt einem laufenden Task nur noch wenig Arbeit, wird er heute in Überstunden fertig (statt einen Tag mehr) —
-    // seine restlichen Arbeiten nach Arbeitsende, mit der zuletzt eingesetzten Besetzung. Nur Arbeiten, die heute schon laufen:
-    // eine neue Leistungsposition (z.B. Beton nach der Bewehrung) beginnt nie nach Arbeitsende, sondern am nächsten Tag.
-    if (s === N - 1) {
-      for (const z of offen) {
-        if (z.fertig || z.erste === null || z.gesamt <= EPS) continue;
+    // Tagesende: wird ein Task in höchstens maxUeberstunden Stunden fertig, arbeiten seine Leute heute so lange weiter (statt einen Tag
+    // mehr). Nur Arbeiten, an denen im letzten Zeitschritt gearbeitet wurde: Die Leute der übrigen sind anderswo, und eine neue
+    // Leistungsposition (z.B. Beton nach der Bewehrung) beginnt nie nach Arbeitsende, sondern am nächsten Tag.
+    if (s === N - 1 && maxUeberstunden > 0) {
+      const leuteZuletzt = new Map(vergabe.map(v => [v.p, v.leute]));
+      for (const z of new Set(vergabe.map(v => v.ref))) {
+        if (z.fertig) continue;
         const offenePhasen = z.schritte.flat().filter(p => p.rest > EPS);
-        if (offenePhasen.some(p => p.letzteLeute === 0)) continue; // noch nicht begonnen → nächster Tag
-        const rest = offenePhasen.reduce((sum, p) => sum + p.rest, 0);
-        if (rest > UEBERSTUNDEN_ANTEIL * z.gesamt + EPS) continue;
-        let ab = std;
-        for (let i = z.schritt; i < z.schritte.length; i++) {
-          let ende = ab;
-          for (const p of z.schritte[i]) {
-            if (p.rest <= EPS) continue;
-            const leute = p.letzteLeute || p.kolonne;
-            const bis = ab + p.rest / leute;
-            laufAnhaengen(z, tag, { pos: p.position, von: ab, bis, leute, ph: p.rest, ...(p.kranPool ? { pool: p.kranPool } : {}) });
-            p.rest = 0;
-            ende = Math.max(ende, bis);
-          }
-          ab = ende;
+        if (!offenePhasen.every(p => p.rest / (leuteZuletzt.get(p) ?? 0) <= maxUeberstunden + EPS)) continue;
+        for (const p of offenePhasen) {
+          const leute = leuteZuletzt.get(p)!;
+          laufAnhaengen(z, tag, { pos: p.position, von: std, bis: std + p.rest / leute, leute, ph: p.rest, ...(p.kranPool ? { pool: p.kranPool } : {}) });
+          p.rest = 0;
         }
         z.schritt = z.schritte.length;
         z.letzte = Math.max(z.letzte, (tag + 1) * MIN_PRO_ARBEITSTAG);
-        abschliessen(z, z.erste, z.letzte);
+        abschliessen(z, z.erste!, z.letzte);
       }
     }
     slot++;

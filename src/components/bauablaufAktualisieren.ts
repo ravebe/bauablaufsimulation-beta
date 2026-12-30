@@ -24,7 +24,7 @@ export const letzteEinstellungen = (sim: SimProjekt): OptimierEinstellungen | un
 
 const lauf = (sim: SimProjekt, tasks: Task[], e: OptimierEinstellungen, signal: AbortSignal) => optimiereImHintergrund({ tasks, stammdaten: sim.stammdaten ?? LEERE_STAMMDATEN,
   kalender: sim.kalender ?? LEERER_KALENDER, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene: sim.kraene ?? [], reihenfolge: e.reihenfolge, luecken: e.luecken,
-  optionen: { gruppen: bauablaufReihenfolge(sim), abBeginn: e.abBeginn !== false, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament } }, signal);
+  optionen: { gruppen: bauablaufReihenfolge(sim), abBeginn: e.abBeginn !== false, baubeginn: sim.baubeginn, maxUeberstundenMin: sim.maxUeberstundenMin, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament } }, signal);
 
 export interface AktualisierVorschau {
   /** Stand, aus dem gerechnet wurde — ändert sich die Simulation, gilt die Vorschau nicht mehr */ von: SimProjekt;
