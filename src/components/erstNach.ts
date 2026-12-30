@@ -62,6 +62,9 @@ export function zielFinden(tasks: Task[], teil: AuswahlTeil, kuerzel: string, bo
   return naechster && { ids: [naechster.id], wie: "lage" };
 }
 
+/** Spalte mit der Betonageeinheit, wenn der Bauablauf je Einheit einen Task hat («Wand W01_EG») */
+export const SPALTE_EINHEIT = "Betonageeinheit";
+
 /** Wie die Bauteilart im Modell heisst: der häufigste Namensteil ihrer Tasks, der keine Gruppe nennt («Bodenplatte» statt der Bezeichnung
  *  der ersten Leistungsposition «Bodenplattenschalung») */
 export function artNamen(tasks: Task[], stammdaten: Stammdaten, b: AlleBegriffe = STANDARD_BEGRIFFE): Map<string, string> {
@@ -69,7 +72,8 @@ export function artNamen(tasks: Task[], stammdaten: Stammdaten, b: AlleBegriffe 
   for (const t of blaetter(tasks)) {
     if (!t.bauteilKuerzel || t.erstNach?.length) continue;
     const eigene = new Set(gruppen.get(t.id)?.values());
-    let teil = nameTeile(t.name, b.trenner).map(x => x.trim()).find(x => x && !eigene.has(x));
+    const einheit = t.extraSpalten?.[SPALTE_EINHEIT];
+    let teil = nameTeile(einheit ? t.name.replace(einheit, "") : t.name, b.trenner).map(x => x.trim()).find(x => x && !eigene.has(x));
     if (!teil) continue;
     // Gruppen ohne Trennzeichen im Namen («Decke UG Etappe A») gehören nicht zur Art
     for (const g of [...eigene].sort((x, y) => y.length - x.length)) teil = ` ${teil} `.replace(` ${g} `, " ").trim() || teil;

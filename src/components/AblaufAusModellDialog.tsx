@@ -6,8 +6,8 @@ import type { ApiInstance } from "../hooks/useApi";
 import type { MitTragfolge } from "../hooks/useTragfolge";
 import { ablaufErstellen, einordnen, gemeinsameEtappen, etappenJeKran, ladeBauteile, KG_JE_M3 } from "./ablaufAusModell";
 import type { AblaufBericht, KranWahl } from "./ablaufAusModell";
-import { modellErkennen } from "./modellErkennung";
-import type { AttributWahl, Bauteil } from "./modellErkennung";
+import { heisstEtappe, modellErkennen } from "./modellErkennung";
+import type { AttributAngebot, AttributWahl, Bauteil } from "./modellErkennung";
 import { aktualisierenRechnen } from "./bauablaufAktualisieren";
 import type { AktualisierVorschau } from "./bauablaufAktualisieren";
 import { bezeichnungFuerKuerzel } from "./stammdatenHelpers";
@@ -20,11 +20,17 @@ interface Props { api: ApiInstance; sim: SimProjekt; mitTragfolge: MitTragfolge;
 const feld: React.CSSProperties = { fontSize: 12, padding: "3px 6px", border: "1px solid #d4dce4", fontFamily: "inherit", background: "#fff", maxWidth: "100%" };
 const datum = (iso: string) => iso ? iso.slice(0, 10).split("-").reverse().join(".") : "–";
 const n = (anzahl: number, einzahl: string, mehrzahl: string) => `${anzahl} ${anzahl === 1 ? einzahl : mehrzahl}`;
+/** Mehr Gruppen gliedern keinen Bauablauf: das Attribut ist eine Nummer, ein Mass oder ein Name je Bauteil */
+const MAX_GRUPPEN = 80;
+const kurz = (l: string[], max = 12) => l.length > max ? `${l.slice(0, max).join(", ")} … (${l.length})` : l.join(", ");
+const optionText = (a: AttributAngebot) => `${a.label} (${a.werte.slice(0, 3).map(w => w.length > 24 ? `${w.slice(0, 23)}…` : w).join(", ")}${a.werte.length > 3 ? " …" : ""})`;
+const psetVon = (key: string) => key.includes("||") ? key.slice(0, key.indexOf("||")) : "Weitere";
 const gelb: React.CSSProperties = { padding: "8px 10px", background: "#fff7e6", border: "1px solid #f5d9a8", color: "#6b4a00" };
 
 export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchliessen, onUebernehmen }: Props) {
   const begriffe = useMemo(() => begriffeVon(sim), [sim]);
   const [bauteile, setBauteile] = useState<Bauteil[] | null>(null);
+  const [leere, setLeere] = useState<string[]>([]); // Attribute, die an Bauteilen stehen, aber ohne Wert
   const [anteil, setAnteil] = useState(0);
   const [fehler, setFehler] = useState("");
   const [schritt, setSchritt] = useState<1 | 2 | 3>(1);
@@ -35,6 +41,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
   const [kranWahl, setKranWahl] = useState<KranWahl[] | null>(null); // null = Kräne der Simulation, sonst ein Kran
   const [nacheinander, setNacheinander] = useState(true);
   const [mitteZuletzt, setMitteZuletzt] = useState(true);
+  const [jeEinheit, setJeEinheit] = useState(false);
   const [ergebnis, setErgebnis] = useState<{ bericht: AblaufBericht; vorschau: AktualisierVorschau } | null>(null);
   const abbruch = useRef<AbortController | null>(null);
 
@@ -42,11 +49,20 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
   const start = useRef({ api, sim });
   useEffect(() => {
     let aktiv = true;
-    ladeBauteile(start.current.api, start.current.sim, a => { if (aktiv) setAnteil(a); }).then(b => { if (aktiv) setBauteile(b); }, e => { if (aktiv) setFehler(e instanceof Error ? e.message : String(e)); });
+    const ohneWert = new Set<string>();
+    ladeBauteile(start.current.api, start.current.sim, a => { if (aktiv) setAnteil(a); }, ohneWert).then(b => { if (aktiv) { setLeere([...ohneWert]); setBauteile(b); } }, e => { if (aktiv) setFehler(e instanceof Error ? e.message : String(e)); });
     return () => { aktiv = false; abbruch.current?.abort(); };
   }, []);
 
   const erkannt = useMemo(() => bauteile ? modellErkennen(bauteile, begriffe) : null, [bauteile, begriffe]);
+  // alle Attribute je Pset; solche, die im ganzen Modell leer sind, stehen gesperrt dabei, damit man sieht, warum sie nicht gehen
+  const psets = useMemo(() => {
+    const m = new Map<string, { key: string; text: string; leer: boolean }[]>(), mitWert = new Set(erkannt?.alle.map(a => a.key));
+    const dazu = (key: string, text: string, leer: boolean) => m.set(psetVon(key), [...(m.get(psetVon(key)) ?? []), { key, text, leer }]);
+    for (const a of erkannt?.alle ?? []) dazu(a.key, optionText(a), false);
+    for (const k of [...leere].sort((a, b) => a.localeCompare(b, "de"))) if (!mitWert.has(k)) dazu(k, `${k.replace("||", " › ")} (im Modell leer)`, true);
+    return [...m].sort((a, b) => a[0].localeCompare(b[0], "de"));
+  }, [erkannt, leere]);
   const wahl = attribute ?? erkannt?.wahl;
   const teile = useMemo(() => bauteile && wahl ? einordnen(bauteile, wahl, sim) : null, [bauteile, wahl, sim]);
   const etappen = folge && teile && folge.length === teile.etappen.length && folge.every(e => teile.etappen.includes(e)) ? folge : teile?.etappen ?? [];
@@ -56,6 +72,10 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
     const von = bisher?.[i].verfuegbarVon, wochen = von && beginnBisher ? Math.floor((Date.parse(von.slice(0, 10)) - Date.parse(beginnBisher.slice(0, 10))) / 604800000) : 0;
     return { wochen: Number.isFinite(wochen) ? Math.max(0, wochen) : 0, etappen: e };
   });
+  // «Etappe» gibt es, aber niemand hat sie ausgefüllt: das soll man sehen, ohne in der Liste zu suchen
+  const etappeLeer = wahl?.etappe ? undefined : leere.find(k => heisstEtappe(k.split("||").pop()!, begriffe) && !erkannt?.alle.some(a => a.key === k));
+  const einheiten = useMemo(() => new Set((teile?.teile ?? []).map(x => x.einheit).filter(Boolean)).size, [teile]);
+  const zuViele = !teile ? "" : teile.etappen.length > MAX_GRUPPEN ? "Etappe" : teile.geschosse.length > MAX_GRUPPEN ? "Geschoss" : "";
   const kraene = kranWahl ?? vorgabe;
   const arten = useMemo(() => {
     const m = new Map<string, number>();
@@ -77,7 +97,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
     const c = abbruch.current = new AbortController();
     setErgebnis(null); setFehler(""); setSchritt(3);
     try {
-      const { sim: neu, bericht } = ablaufErstellen(sim, teile, { baubeginn, kraene, etappen, nacheinander, mitteZuletzt });
+      const { sim: neu, bericht } = ablaufErstellen(sim, teile, { baubeginn, kraene, etappen, nacheinander, mitteZuletzt, jeEinheit });
       // ohne Vorgabe rechnet die App alle Reihenfolgen und nimmt die mit dem frühesten Bauende; die Etappen halten die Ablaufregeln in der Folge
       const vorschau = await aktualisierenRechnen(neu, mitTragfolge, c.signal);
       if (vorschau && !c.signal.aborted) setErgebnis({ bericht, vorschau });
@@ -89,7 +109,8 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
     <span>{titel}</span>
     <select aria-label={titel} value={wahl![art]} style={feld} onChange={e => attributSetzen({ [art]: e.target.value })}>
       <option value="">{leer}</option>
-      {erkannt!.angebot[art].map(a => <option key={a.key} value={a.key}>{a.label} ({a.werte.slice(0, 3).join(", ")}{a.werte.length > 3 ? " …" : ""})</option>)}
+      {erkannt!.angebot[art].length > 0 && <optgroup label="Vorschlag">{erkannt!.angebot[art].map(a => <option key={a.key} value={a.key}>{optionText(a)}</option>)}</optgroup>}
+      {psets.map(([pset, l]) => <optgroup key={pset} label={pset}>{l.map(a => <option key={a.key} value={a.key} disabled={a.leer}>{a.text}</option>)}</optgroup>)}
     </select></>);
 
   const geschaetzt = (zweck: string) => ergebnis ? [...new Set(ergebnis.bericht.geschaetzt.filter(g => g.zweck === zweck).map(g => g.kuerzel))] : [];
@@ -114,10 +135,13 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
           {schritt === 1 && teile && !!bauteile?.length && <>
             <div style={{ display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "6px 12px" }}>
               <b>{n(bauteile.length, "Bauteil", "Bauteile")}</b><span>{arten.map(([k, x]) => `${x} ${k ? bezKurz[k] ?? k : "nicht erkannt"}`).join(", ")}</span>
-              <b>{n(etappen.length, "Etappe", "Etappen")}</b><span>{etappen.join(", ") || "Keine gefunden. Der Ablauf wird nur nach Geschossen gegliedert."}</span>
-              <b>{n(teile.geschosse.length, "Geschoss", "Geschosse")}</b><span>{teile.geschosse.join(", ") || "Keine gefunden. Ohne Geschosse weiss die App nicht, was zuerst kommt."}</span>
+              <b>{n(etappen.length, "Etappe", "Etappen")}</b><span>{kurz(etappen) || `${etappeLeer ? `«${etappeLeer.replace("||", " › ")}» ist im Modell leer.` : "Keine gefunden."} Der Ablauf wird nur nach Geschossen gegliedert.`}</span>
+              <b>{n(teile.geschosse.length, "Geschoss", "Geschosse")}</b><span>{kurz(teile.geschosse) || "Keine gefunden. Ohne Geschosse weiss die App nicht, was zuerst kommt."}</span>
             </div>
+            {einheiten > 0 && <label style={{ display: "flex", gap: 6, alignItems: "flex-start", cursor: "pointer" }}><input type="checkbox" checked={jeEinheit} style={{ margin: "2px 0 0" }} onChange={e => setJeEinheit(e.target.checked)} />
+              <span>Jede Betonageeinheit als eigener Task ({einheiten}), sonst ein Task je Bauteilart und Geschoss</span></label>}
             {teile.nachLage > 0 && <div style={{ fontSize: 11, color: "var(--tc-text-3)" }}>{n(teile.nachLage, "fehlende Angabe", "fehlende Angaben")} zu Etappe oder Geschoss hat die App aus der Lage im Modell ergänzt.</div>}
+            {zuViele && <div role="alert" style={gelb}>Das Attribut für {zuViele} hat {zuViele === "Etappe" ? teile.etappen.length : teile.geschosse.length} verschiedene Werte und gliedert den Ablauf nicht. Wähle unter «Anpassen» ein anderes.</div>}
             {arten.some(([k]) => !k) && <div style={gelb}>Bauteile ohne erkannte Art bekommen eine feste Dauer. Wähle unter «Anpassen» das Attribut, das die Bauteilart nennt.</div>}
             <div>
               <button className="tc-btn-ghost" aria-expanded={anpassen} style={{ fontSize: 11, padding: "2px 6px" }} onClick={() => setAnpassen(!anpassen)}>{anpassen ? "▾" : "▸"} Stimmt nicht? Anpassen</button>
@@ -125,6 +149,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
                 {attributZeile("Etappe steht in", "etappe", "keine Etappen")}
                 {attributZeile("Geschoss steht in", "geschoss", "aus der Höhe der Decken")}
                 {attributZeile("Bauteilart steht in", "art", "aus Name und IFC-Klasse")}
+                {attributZeile("Betonageeinheit steht in", "einheit", "keine Betonageeinheiten")}
               </div>}
             </div>
           </>}
@@ -180,7 +205,7 @@ export default function AblaufAusModellDialog({ api, sim, mitTragfolge, onSchlie
         <div style={{ borderTop: "1px solid var(--tc-border-light)", padding: "10px 16px 12px", background: "#f5f9ff", display: "flex", gap: 6, justifyContent: "flex-end" }}>
           {schritt > 1 && <button className="tc-btn-secondary" style={{ marginRight: "auto" }} onClick={zurueck}>Zurück</button>}
           <button className="tc-btn-secondary" onClick={onSchliessen}>Abbrechen</button>
-          {schritt === 1 && <button className="tc-btn-primary" disabled={!teile?.teile.length} onClick={() => setSchritt(2)}>Weiter</button>}
+          {schritt === 1 && <button className="tc-btn-primary" disabled={!teile?.teile.length || !!zuViele} onClick={() => setSchritt(2)}>Weiter</button>}
           {schritt === 2 && <button className="tc-btn-primary" disabled={!beginnGueltig || ohneKran.length > 0} onClick={rechnen}>Berechnen</button>}
           {schritt === 3 && <button className="tc-btn-primary" disabled={!ergebnis} onClick={() => onUebernehmen(ergebnis!.vorschau.neu)}>Übernehmen</button>}
         </div>

@@ -16,6 +16,7 @@ import { berechneMenge, mengeStatus } from "./formelHelpers";
 import { begriffeVon, reihenfolgeFestlegen } from "./begriffe";
 import type { AlleBegriffe } from "./begriffe";
 import { OBEN, etappeUnbekannt, geschossRang, gruppiere, simGruppieren, werteSortieren } from "./gruppieren";
+import { SPALTE_EINHEIT } from "./erstNach";
 import { gleicheGruppe, vorbereiten } from "./vorbereiten";
 import { mengenStandJetzt } from "./mengenBerechnung";
 import { ersterArbeitstagAb, schweizerFeiertage } from "./kalenderHelpers";
@@ -25,14 +26,14 @@ import { isoPlus } from "./kranHelpers";
 // === Laden ===
 
 /** Alle Bauteile der Modelle mit Attributen, IFC-Klasse und Lage; aus der Simulation entfernte fehlen */
-export async function ladeBauteile(api: ApiInstance, sim: SimProjekt, fortschritt: (anteil: number) => void = () => {}): Promise<Bauteil[]> {
+export async function ladeBauteile(api: ApiInstance, sim: SimProjekt, fortschritt: (anteil: number) => void = () => {}, leere?: Set<string>): Promise<Bauteil[]> {
   const weg = new Set(ausgeschlosseneGuids(sim)), guids: string[] = [];
   for (const m of sim.modelle) if (m.id) for (const id of await getEchteBauteile(api, sim.id, m.id)) if (!weg.has(`${m.id}:::${id}`)) guids.push(`${m.id}:::${id}`);
   const pakete: string[][] = [];
   for (let i = 0; i < guids.length; i += 200) pakete.push(guids.slice(i, i + 200));
   const werte = new Map<string, Record<string, string>>();
   let fertig = 0;
-  const arbeiter = async () => { for (let p = pakete.shift(); p; p = pakete.shift()) { for (const [g, w] of await ladeObjektAttribute(api, p)) werte.set(g, w); fortschritt((fertig += p.length) / guids.length); } };
+  const arbeiter = async () => { for (let p = pakete.shift(); p; p = pakete.shift()) { for (const [g, w] of await ladeObjektAttribute(api, p, leere)) werte.set(g, w); fortschritt((fertig += p.length) / guids.length); } };
   await Promise.all([1, 2, 3, 4].map(arbeiter));
   let boxen = new Map<string, Grundriss>();
   try { boxen = await ladeBoxen(api, guids); } catch (e) { console.warn("[Bauablauf aus Modell] Lage der Bauteile nicht lesbar", e); }
@@ -42,7 +43,7 @@ export async function ladeBauteile(api: ApiInstance, sim: SimProjekt, fortschrit
 // === Einordnen ===
 
 /** ohne: Bauteile ohne eigenen Wert, die über ihre Lage zugeteilt wurden */
-export interface Eingeordnet { teile: { t: Bauteil; etappe: string; geschoss: string; art: string }[]; etappen: string[]; geschosse: string[]; nachLage: number }
+export interface Eingeordnet { teile: { t: Bauteil; etappe: string; geschoss: string; art: string; /** Betonageeinheit, "" = keine */ einheit: string }[]; etappen: string[]; geschosse: string[]; nachLage: number }
 
 const mitte = (r: Grundriss) => [(r.x1 + r.x2) / 2, (r.y1 + r.y2) / 2, (r.z1 + r.z2) / 2];
 /** Nur «A» oder «3» wäre als Gruppenname unverständlich */
@@ -56,6 +57,8 @@ function geschosseAusHoehe(teile: { t: Bauteil; art: string }[]): Map<string, st
   return new Map(teile.filter(x => x.t.box).map(x => { const i = stufen.findIndex(s => mitte(x.t.box!)[2] <= s + 0.05); return [x.t.guid, `Ebene ${(i < 0 ? stufen.length : i) + 1}`]; }));
 }
 
+/** Nur was auf der Baustelle betoniert wird, hat eine Betonageeinheit; Dämmung und Fertigteile tragen im Modell oft trotzdem eine Nummer */
+const ORTBETON = ["MB", "FU", "BPL", "WB", "SB", "BR", "UZ", "DB"];
 const TRAGEND = ["WB", "SB", "ES", "EM", "MW"];
 /** Versetztes Geschoss: Tragen in derselben Etappe Wände oder Stützen, die auf der unteren Decke stehen, eine zweite, höhere Decke, kommt dieser
  *  Teil als «UG oben» nach der unteren Decke. Sonst stünden die Wände, bevor die Decke unter ihnen da ist */
@@ -81,7 +84,7 @@ export function einordnen(bauteile: Bauteil[], wahl: AttributWahl, sim: Pick<Sim
   const hoehe = wahl.geschoss ? new Map<string, string>() : geschosseAusHoehe(arten);
   const teile = arten.map(({ t, art }) => {
     const e = wert(t, wahl.etappe), mehrere = teileVon(e);
-    return { t, art, etappe: !e || etappeUnbekannt(e, b) ? "" : etappenTitel(mehrere ? art.startsWith("DÄM") ? mehrere[mehrere.length - 1] : mehrere[0] : e), geschoss: wert(t, wahl.geschoss) || hoehe.get(t.guid) || "" };
+    return { t, art, einheit: ORTBETON.includes(art) ? wert(t, wahl.einheit) : "", etappe: !e || etappeUnbekannt(e, b) ? "" : etappenTitel(mehrere ? art.startsWith("DÄM") ? mehrere[mehrere.length - 1] : mehrere[0] : e), geschoss: wert(t, wahl.geschoss) || hoehe.get(t.guid) || "" };
   });
   // Bauteile ohne Etappe oder Geschoss: wie das nächste Bauteil mit Wert
   let nachLage = 0;
@@ -201,7 +204,8 @@ export function etappenJeKran(etappen: string[], anzahl: number): string[][] {
 // === Erstellen ===
 
 export interface AblaufWahl { baubeginn: string; kraene: KranWahl[]; /** Baureihenfolge */ etappen: string[]; /** Etappen beginnen versetzt, siehe taktRegeln */ nacheinander: boolean;
-  /** Decken gemeinsamer Etappen zuletzt, siehe schlussRegeln */ mitteZuletzt?: boolean }
+  /** Decken gemeinsamer Etappen zuletzt, siehe schlussRegeln */ mitteZuletzt?: boolean;
+  /** ein Task je Betonageeinheit statt je Bauteilart */ jeEinheit?: boolean }
 export interface AblaufBericht { tasks: number; bauteile: number; ohneArt: number; nachLage: number; geschaetzt: { zweck: Zweck; kuerzel: string }[];
   /** Bauteile, denen eine Menge fehlt (zählen als 0) */ ohneMenge: number; /** erster Arbeitstag */ start: string }
 
@@ -209,6 +213,7 @@ export interface AblaufBericht { tasks: number; bauteile: number; ohneArt: numbe
 const ARTFOLGE = ["ERD", "KANAL", "MB", "FU", "FOL", "BPL", "WB", "SB", "ES", "EM", "MW", "BR", "UZ", "LS", "DÄMV", "DÄMH", "DB"];
 const ART_TITEL: Record<string, string> = { ERD: "Aushub", KANAL: "Kanalisation", MB: "Magerbeton", FU: "Fundamente", FOL: "Folien", BPL: "Bodenplatte", WB: "Wände", SB: "Stützen", ES: "Elementstützen", EM: "Elemente", MW: "Mauerwerk", BR: "Brüstungen", UZ: "Unterzüge",
   LS: "Lichtschächte", "DÄMV": "Dämmung Wände", "DÄMH": "Dämmung", DB: "Decke", "": "Übrige Bauteile" };
+const EINZAHL: Record<string, string> = { FU: "Fundament", WB: "Wand", SB: "Stütze", BR: "Brüstung", UZ: "Unterzug" };
 const rang = (k: string) => { const i = ARTFOLGE.indexOf(k); return i < 0 ? ARTFOLGE.length : i; };
 
 /** Neue Simulation mit Tasks, Mengen, Kränen und Regeln — noch ohne Termine: danach optimieren. Bisherige Tasks werden ersetzt */
@@ -224,15 +229,15 @@ export function ablaufErstellen(sim: SimProjekt, e: Eingeordnet, wahl: AblaufWah
     personal: personalJeKran(stammdaten, new Set(jeArt.keys())).map(p => ({ id: crypto.randomUUID(), ...p })) }));
   const kraeneFuer = (etappe: string) => { const ids = kraene.filter((_, i) => wahl.kraene[i].etappen.includes(etappe)).map(k => k.id); return ids.length ? ids : kraene.map(k => k.id); };
 
-  const koerbe = new Map<string, { etappe: string; geschoss: string; art: string; teile: Bauteil[] }>();
-  for (const { t, etappe, geschoss, art } of e.teile) {
-    const key = JSON.stringify([etappe, geschoss, art]), k = koerbe.get(key);
-    if (k) k.teile.push(t); else koerbe.set(key, { etappe, geschoss, art, teile: [t] });
+  const koerbe = new Map<string, { etappe: string; geschoss: string; art: string; einheit: string; teile: Bauteil[] }>();
+  for (const { t, etappe, geschoss, art, einheit: eigene } of e.teile) {
+    const einheit = wahl.jeEinheit ? eigene : "", key = JSON.stringify([etappe, geschoss, art, einheit]), k = koerbe.get(key);
+    if (k) k.teile.push(t); else koerbe.set(key, { etappe, geschoss, art, einheit, teile: [t] });
   }
   let ohneMenge = 0;
-  const tasks = [...koerbe.values()].sort((a, b) => rang(a.art) - rang(b.art)).map(({ etappe, geschoss, art, teile }): Task => {
-    const t: Task = { id: crypto.randomUUID(), name: [ART_TITEL[art] ?? art, geschoss, etappe].filter(Boolean).join(" "), start, end: start, typ: "neubau", objektGuids: teile.map(x => x.guid),
-      extraSpalten: { ...(etappe ? { Etappe: etappe } : {}), ...(geschoss ? { Geschoss: geschoss } : {}) }, ...(kraene.length ? { kraene: kraeneFuer(etappe) } : {}) };
+  const tasks = [...koerbe.values()].sort((a, b) => rang(a.art) - rang(b.art) || a.einheit.localeCompare(b.einheit, "de", { numeric: true })).map(({ etappe, geschoss, art, einheit, teile }): Task => {
+    const t: Task = { id: crypto.randomUUID(), name: (einheit ? [EINZAHL[art] ?? ART_TITEL[art], einheit] : [ART_TITEL[art] ?? art, geschoss, etappe]).filter(Boolean).join(" "), start, end: start, typ: "neubau", objektGuids: teile.map(x => x.guid),
+      extraSpalten: { ...(etappe ? { Etappe: etappe } : {}), ...(geschoss ? { Geschoss: geschoss } : {}), ...(einheit ? { [SPALTE_EINHEIT]: einheit } : {}) }, ...(kraene.length ? { kraene: kraeneFuer(etappe) } : {}) };
     if (art) t.bauteilKuerzel = art;
     for (const g of stammdaten.gewerke) {
       const formel = art && rateFuerKuerzel(g, art)?.formel;

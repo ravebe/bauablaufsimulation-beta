@@ -114,21 +114,22 @@ export async function filterEchteBauteile(api: ApiInstance, mid: string, rIds: n
 // Property-Gruppen — dieselbe Konvention wie in TabTasks.tsx/AttributeFilter.tsx.
 export interface ObjWerte { [key: string]: string; }
 
-function sammelPropWerte(obj: ObjWerte, gruppe: any, gruppenName: string) {
+function sammelPropWerte(obj: ObjWerte, gruppe: any, gruppenName: string, leere?: Set<string>) {
   for (const p of gruppe?.properties ?? gruppe?.items ?? []) {
     if (!p?.name) continue;
     const sub = p?.properties ?? p?.items;
-    if (Array.isArray(sub) && sub.length > 0) { sammelPropWerte(obj, p, p.name); continue; }
+    if (Array.isArray(sub) && sub.length > 0) { sammelPropWerte(obj, p, p.name, leere); continue; }
     const v = String(p?.value ?? "").trim();
-    if (v && v !== "null" && v !== "undefined") obj[`${gruppenName}||${p.name}`] = v;
+    if (v && v !== "null" && v !== "undefined") obj[`${gruppenName}||${p.name}`] = v; else leere?.add(`${gruppenName}||${p.name}`);
   }
 }
 
 /**
  * Lädt für eine Liste von "modelId:::runtimeId"-GUIDs (task.objektGuids) alle Attribut-Werte
  * (Psets, Product, Layer) — Grundlage für die Formel-Auswertung in Tab Kalkulation.
+ * leere sammelt die Schlüssel, die an einem Bauteil ohne Wert stehen (im Ergebnis fehlen sie).
  */
-export async function ladeObjektAttribute(api: ApiInstance, guids: string[]): Promise<Map<string, ObjWerte>> {
+export async function ladeObjektAttribute(api: ApiInstance, guids: string[], leere?: Set<string>): Promise<Map<string, ObjWerte>> {
   const werte = new Map<string, ObjWerte>();
   const nachModell = new Map<string, { g: string; rId: number }[]>();
   for (const g of guids) {
@@ -150,7 +151,7 @@ export async function ladeObjektAttribute(api: ApiInstance, guids: string[]): Pr
         const g = objByRId.get(entry.id);
         if (!g) continue;
         const obj = werte.get(g)!;
-        sammelPropWerte(obj, entry, (entry as any)?.name || "Eigenschaften");
+        sammelPropWerte(obj, entry, (entry as any)?.name || "Eigenschaften", leere);
         if (entry.product) {
           const p = entry.product;
           if (p.name) obj["Product||Product Name"] = String(p.name);

@@ -59,17 +59,23 @@ export function artVonBauteil(t: Bauteil, b: AlleBegriffe = STANDARD_BEGRIFFE, a
   return art === "EM" && istStuetze(t) ? "ES" : art;
 }
 
-export interface AttributWahl { etappe: string; geschoss: string; art: string }
+/** einheit = Betonageeinheit: was in einem Guss betoniert wird */
+export interface AttributWahl { etappe: string; geschoss: string; art: string; einheit: string }
 export interface AttributAngebot { key: string; label: string; werte: string[]; anteil: number }
-export interface Erkennung { wahl: AttributWahl; angebot: { etappe: AttributAngebot[]; geschoss: AttributAngebot[]; art: AttributAngebot[] } }
+export interface Erkennung { wahl: AttributWahl; angebot: Record<keyof AttributWahl, AttributAngebot[]>; /** jedes Attribut mit Wert, nach Pset und Name: gewählt werden darf jedes */ alle: AttributAngebot[] }
 
 /** Name eines Attributs, das eine Etappe nennt. Kurze Begriffe («BA», «Los») nur als ganzes Wort */
-function heisstEtappe(name: string, b: AlleBegriffe): boolean {
+export function heisstEtappe(name: string, b: AlleBegriffe): boolean {
   return [...b.etappen, "Bauphase", "Takt", "Sektor"].some(w => {
     const s = w.replace(/\.+$/, "").trim().toLowerCase();
     return s.length > 3 ? name.toLowerCase().includes(s) : !!s && name.toLowerCase().split(/[^\p{L}]+/u).includes(s);
   });
 }
+/** Kostengliederungen («NPK Abschnitt Beton», «eBKP-H») teilen nach Arbeit ein, nicht nach Etappe */
+const GLIEDERUNG = /(^|[^\p{L}])(npk|e?bkp|crb|din ?276|omniclass|uniclass|uniformat)([^\p{L}]|$)/iu;
+const EINHEIT_NAME = /betonage|betonier|\bguss|\bpour/i, KEINE_EINHEIT = /datum|date|reihenfolge|typ|type|dauer|status/i;
+/** So heissen die Attribute aus dem IFC-Generator. Gibt es sie im Modell, gehen sie bei sonst gleicher Eignung vor; vorausgesetzt werden sie nicht */
+const GENERATOR: AttributWahl = { etappe: "Bauablauf||Etappe", geschoss: "Bauablauf||Geschoss", art: "Mengen||Bauteiltyp", einheit: "Bauablauf||Betonageeinheit" };
 const GESCHOSS_NAME = /geschoss|geschoß|storey|story|stockwerk|etage|\blevel|\bebene/i;
 
 /** Attribute, die sich für Etappe, Geschoss und Bauteilart eignen, die besten zuerst; wahl = der jeweils beste ("" = keines) */
@@ -81,8 +87,12 @@ export function modellErkennen(bauteile: Bauteil[], b: AlleBegriffe = STANDARD_B
   }
   const n = Math.max(1, bauteile.length);
   type Kandidat = AttributAngebot & { punkte: number };
-  const listen = { etappe: [] as Kandidat[], geschoss: [] as Kandidat[], art: [] as Kandidat[] };
+  const listen = { etappe: [] as Kandidat[], geschoss: [] as Kandidat[], art: [] as Kandidat[], einheit: [] as Kandidat[] };
   for (const [key, werte] of je) {
+    if (EINHEIT_NAME.test(attributName(key)) && !KEINE_EINHEIT.test(attributName(key)) && !GLIEDERUNG.test(key) && werte.size > 1) {
+      const a = [...werte.values()].reduce((s, x) => s + x, 0) / n;
+      listen.einheit.push({ key, label: key.replace("||", " › "), werte: [...werte.keys()], anteil: a, punkte: a });
+    }
     if (werte.size > 80) continue; // Nummern, Gewichte, Namen je Bauteil: gliedern nichts
     const name = attributName(key), belegt = [...werte.values()].reduce((s, x) => s + x, 0);
     const anteil = (passt: (w: string) => boolean) => [...werte].reduce((s, [w, x]) => s + (passt(w) ? x : 0), 0);
@@ -90,12 +100,14 @@ export function modellErkennen(bauteile: Bauteil[], b: AlleBegriffe = STANDARD_B
     const geschoss = anteil(w => geschossRang(w, b) !== null), gName = GESCHOSS_NAME.test(name);
     if (geschoss >= belegt * 0.8 || (gName && werte.size > 1 && !/^-?[\d.,]+$/.test([...werte.keys()][0]))) listen.geschoss.push(eintrag(belegt, belegt / n + (gName ? 0.3 : 0) + geschoss / belegt * 0.2));
     const eName = heisstEtappe(name, b), etappe = anteil(w => etappenNr(w, b, eName) !== null || etappeUnbekannt(w, b));
-    if (werte.size <= 40 && !gName && (eName || etappe >= belegt * 0.8)) listen.etappe.push(eintrag(belegt, belegt / n + (eName ? 0.3 : 0) + etappe / belegt * 0.2 - (werte.size < 2 ? 0.4 : 0)));
+    if (werte.size <= 40 && !gName && !GLIEDERUNG.test(key) && (eName || etappe >= belegt * 0.8)) listen.etappe.push(eintrag(belegt, belegt / n + (eName ? 0.3 : 0) + etappe / belegt * 0.2 - (werte.size < 2 ? 0.4 : 0)));
     const arten = new Set([...werte.keys()].map(w => artAusText(w, b)).filter(Boolean)), art = anteil(w => w.length <= 60 && artAusText(w, b) !== null);
     if (art) listen.art.push(eintrag(art, art / n + Math.min(arten.size, 10) * 0.03 + (ART_NAME.test(name) ? 0.05 : 0)));
   }
+  for (const k of Object.keys(GENERATOR) as (keyof AttributWahl)[]) for (const x of listen[k]) if (x.key === GENERATOR[k]) x.punkte += 0.15;
   const ordnen = (l: Kandidat[]): AttributAngebot[] => l.sort((x, y) => y.punkte - x.punkte || x.key.localeCompare(y.key)).slice(0, 15).map(({ key, label, werte, anteil }) => ({ key, label, werte, anteil }));
-  const angebot = { etappe: ordnen(listen.etappe), geschoss: ordnen(listen.geschoss), art: ordnen(listen.art) };
+  const angebot = { etappe: ordnen(listen.etappe), geschoss: ordnen(listen.geschoss), art: ordnen(listen.art), einheit: ordnen(listen.einheit) };
   const beste = (l: AttributAngebot[], min: number) => l.find(a => a.anteil >= min)?.key ?? "";
-  return { angebot, wahl: { etappe: beste(angebot.etappe, 0.3), geschoss: beste(angebot.geschoss, 0.3), art: beste(angebot.art, 0.3) } };
+  const alle = [...je].map(([key, werte]): AttributAngebot => ({ key, label: key.replace("||", " › "), werte: [...werte.keys()], anteil: [...werte.values()].reduce((s, x) => s + x, 0) / n })).sort((x, y) => x.key.localeCompare(y.key, "de"));
+  return { angebot, alle, wahl: { etappe: beste(angebot.etappe, 0.3), geschoss: beste(angebot.geschoss, 0.3), art: beste(angebot.art, 0.3), einheit: beste(angebot.einheit, 0.3) } };
 }
