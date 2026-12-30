@@ -6,7 +6,7 @@ import type { SimProjekt, Task , VorgaengerLink, GruppenReihenfolge } from "../t
 import { istGruppe, getKinder, getOutlineLevel, kaskadiereNachfolger, richteKettenNeuAus, vorgaengerZiele, setzeVorgaenger,
   taskVerschieben as verschiebeTaskBlock, nsKey, vorgaengerListe, mitVorgaengern } from "../types";
 import type { ApiInstance } from "../hooks/useApi";
-import { getEchteBauteile, clearEchteBauteileCache, guidsZuBatch, markiereImModell } from "./modelHelpers";
+import { zaehleBauteile, clearEchteBauteileCache, guidsZuBatch, markiereImModell } from "./modelHelpers";
 import { useClickOutside } from "../hooks/useClickOutside";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER, ersterArbeitstagAb } from "./kalenderHelpers";
@@ -220,23 +220,13 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     clearEchteBauteileCache();
     let abgebrochen = false;
     (async () => { for (let versuch = 0; !abgebrochen; versuch++) {
-      const guids: string[] = [];
-      let fehlt = false; // ein Modell meldet noch keine Bauteile: es lädt noch, darum gleich nochmals zählen
       const verknuepft = new Set(aktiveSim.tasks.flatMap(t => t.objektGuids));
-      for (const modell of aktiveSim.modelle) {
-        if (!modell.id) continue;
-        const echte = await getEchteBauteile(api, aktiveSim.id, modell.id, verknuepft);
-        if (echte.length === 0) fehlt = true;
-        for (const rId of echte) guids.push(`${modell.id}:::${rId}`);
-      }
+      // Limit wächst: grosse Modelle brauchen länger, bereits Gelesenes bleibt gemerkt
+      const { guids: eindeutig, fehlt } = await zaehleBauteile(api, aktiveSim.id, aktiveSim.modelle.flatMap(m => m.id ? [m.id] : []), verknuepft, 20000 * (versuch + 1));
       if (abgebrochen) return;
-      // doppelte Einträge (Viewer meldet ein Objekt mehrfach, Modell doppelt in der Simulation) sonst im
-      // Total mitgezählt — "OFFEN" stimmte dann nicht mit "Noch nicht verknüpft" überein
-      const eindeutig = [...new Set(guids)];
-      if (eindeutig.length !== guids.length) console.log(`[Bauteile] ${guids.length - eindeutig.length} doppelte Objekte ignoriert`);
       setTotalObjekte(eindeutig.length > 0 ? eindeutig.length : null);
       setAlleGuids(eindeutig.length > 0 ? eindeutig : null);
-      if (!fehlt || versuch >= 20) return;
+      if (!fehlt || versuch >= 40) return;
       await new Promise(r => setTimeout(r, 3000));
     } })();
     return () => { abgebrochen = true; };
