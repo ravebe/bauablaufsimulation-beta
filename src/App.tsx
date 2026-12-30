@@ -59,6 +59,11 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
   const dock = useGanttDock();
   const [ganttTab, setGanttTab] = useState<"bauteile" | "abspielen">("abspielen");
   if ((aktTab === "bauteile" || aktTab === "abspielen") && ganttTab !== aktTab) setGanttTab(aktTab);
+  // Liste zu und in der Abspielleiste gestartet oder geschoben: der Gantt von Abspielen übernimmt, damit die Nadel mitläuft.
+  // Vorher bleibt der bearbeitbare Gantt des Taskmanagers stehen, nach dem Öffnen der Liste kommt er zurück.
+  const [ausLeiste, setAusLeiste] = useState(false);
+  if (ausLeiste && !dock?.leiste) setAusLeiste(false);
+  const ganttVon = ausLeiste ? "abspielen" : ganttTab;
   const [tabGruppe, setTabGruppe] = useState<TabGruppe>("haupt");
   const letzterTab = useRef<Record<TabGruppe, Tab>>({ haupt: "projekte", erweitert: "ressourcen", sollist: "sollist" });
   // «Zur Kranplanung» (Tab AVOR → Hinweis Kran fehlt): zu Tab Ressourcen, dort Kräne & Personal aufklappen und hinscrollen
@@ -496,7 +501,7 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
               readOnly={readOnly}
               sharedNadelTag={sharedNadelTag}
               sichtbar={aktTab === "bauteile"}
-              ganttHier={ganttTab === "bauteile"}
+              ganttHier={ganttVon === "bauteile"}
               onIfcExport={aktiveIfcExport}
               onZuBauablauf={zuBauablauf}
               mitTragfolge={mitTragfolge}
@@ -512,7 +517,8 @@ export default function App({ verbindung }: { verbindung?: FertigeVerbindung }) 
         <div className="tc-tab-pane" style={{ display: aktTab === "abspielen" ? "block" : "none" }}>
           <FehlerGrenze bereich="Tab Abspielen">
             <TabAbspielen
-              ganttHier={ganttTab === "abspielen"}
+              ganttHier={ganttVon === "abspielen"}
+              onLeisteBenutzt={() => setAusLeiste(true)}
               api={api}
               projectId={projectId}
               aktiveSim={aktiveSim}

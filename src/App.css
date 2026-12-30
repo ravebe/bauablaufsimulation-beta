@@ -106,7 +106,7 @@ input[type="number"]:not(.pfeile-immer), .no-spinner { -moz-appearance: textfiel
   display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: var(--tc-font);
 }
 .tc-tab:hover { color: var(--tc-text-2); }
-.tc-tab.active { color: var(--tc-blue); border-bottom-color: var(--tc-blue); font-weight: 600; }
+.tc-tab.active { color: var(--tc-blue); border-bottom-color: var(--tc-blue); font-weight: 600; background: var(--tc-blue-light); }
 .tc-tab svg { width: 16px; height: 16px; }
 .tc-tab-toggle {
   background: none; border: none; cursor: pointer; color: var(--tc-text-3); font-size: 12px;
@@ -322,6 +322,7 @@ input[type="number"]:not(.pfeile-immer), .no-spinner { -moz-appearance: textfiel
 .sim-card.aktiv {
   border-color: var(--tc-blue); border-left: 3px solid var(--tc-blue);
 }
+.sim-card.aktiv .sim-card-header { background: var(--tc-blue-light); }
 .sim-card-header {
   padding: 7px 8px; display: flex; align-items: center; gap: 6px; cursor: pointer;
 }

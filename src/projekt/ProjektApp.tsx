@@ -1,5 +1,5 @@
 // ProjektApp.tsx — die App als eigene Seite im Projekt (linke Navigation in Connect): links die gleichen Tabs wie im
-// Seitenpanel, rechts der eingebettete 3D-Viewer, darunter auf Wunsch der Gantt. Alle Flächen sind verstellbar.
+// Seitenpanel, rechts der eingebettete 3D-Viewer, darunter auf Wunsch der Gantt. Ist die Liste zu, steht dazwischen die Abspielleiste. Alle Flächen sind verstellbar.
 import { useEffect, useMemo, useRef, useState } from "react";
 import App from "../App";
 import { cloudLaden, type FertigeVerbindung } from "../hooks/useApi";
@@ -9,7 +9,7 @@ import { waehleAktivId } from "../hooks/syncHelpers";
 import { AKTIV_KEY, nsKey, type SimProjekt } from "../types";
 import { IST_DEV } from "../hooks/fehlerMelden";
 import { GanttDockContext } from "./ganttDock";
-import { projektApi, sobaldSichtbar, starteViewer, verbindeHost, verbindeViewer, verbindungsEreignis, viewerAdresse, type EreignisHandler, type HostApi, type ViewerApi } from "./verbindung";
+import { projektApi, seitenleisteAusblenden, sobaldSichtbar, starteViewer, verbindeHost, verbindeViewer, verbindungsEreignis, viewerAdresse, type EreignisHandler, type HostApi, type ViewerApi } from "./verbindung";
 
 const LS_LISTE = "4d-projekt-liste", LS_GANTT = "4d-projekt-gantt", LS_BREITE = "4d-projekt-breite", LS_HOEHE = "4d-projekt-hoehe";
 const GRIFF = 6;
@@ -38,6 +38,7 @@ export default function ProjektApp() {
   const [verbindung, setVerbindung] = useState<FertigeVerbindung | null>(null);
   const [kopf, setKopf] = useState<HTMLDivElement | null>(null);
   const [ganttZiel, setGanttZiel] = useState<HTMLDivElement | null>(null);
+  const [leisteZiel, setLeisteZiel] = useState<HTMLDivElement | null>(null);
   const [liste, setListe] = useGemerkt(LS_LISTE, 1);
   const [gantt, setGantt] = useGemerkt(LS_GANTT, 1);
   const [breite, setBreite] = useGemerkt(LS_BREITE, 400);
@@ -85,22 +86,21 @@ export default function ProjektApp() {
       const v = await verbindeViewer(iframeRef.current!, onEvent, () => abgebrochen);
       await starteViewer(h, v, projekt.id, modelle);
       viewer = v;
-      // Modell-Liste des Viewers einklappen: mehr Platz für das Modell, ein Klick auf ihr Symbol öffnet sie wieder
-      v.ui.setUI({ name: "SidePanel", state: "collapsed" }).catch(e => console.warn("[Projekt-App] Modell-Liste nicht eingeklappt:", e));
+      seitenleisteAusblenden(v).catch(e => console.warn("[Projekt-App] Seitenleiste des Viewers nicht ausgeblendet:", e));
       if (abgebrochen) return;
       setVerbindung({ api: projektApi(h, v), abonniere: handler => { hoerer.add(handler); return () => { hoerer.delete(handler); }; } });
     })().catch(e => { if (!abgebrochen) setFehler(e instanceof Error ? e.message : String(e)); });
     return () => { abgebrochen = true; beobachtungEnde(); };
   }, []);
 
-  const dock = useMemo(() => ({ ziel: gantt ? ganttZiel : null, hoehe, kopf }), [gantt, ganttZiel, hoehe, kopf]);
+  const dock = useMemo(() => ({ ziel: gantt ? ganttZiel : null, hoehe, kopf, leiste: listeSichtbar ? null : leisteZiel }), [gantt, ganttZiel, hoehe, kopf, listeSichtbar, leisteZiel]);
 
   return (
     <div ref={wurzelRef} className="projekt-app">
       <div className="projekt-leiste">
         <div ref={setKopf} className="projekt-kopf" />
         <button className={`tc-btn-secondary projekt-schalter ${liste ? "an" : ""}`} aria-pressed={!!liste} onClick={() => setListe(liste ? 0 : 1)}
-          title={liste ? "Liste ausblenden: mehr Platz für Modell und Gantt" : "Liste einblenden"}>☰ Liste</button>
+          title={liste ? "Liste ausblenden: mehr Platz für Modell und Gantt, Abspielen unter dem Modell" : "Liste einblenden"}>☰ Liste</button>
         <button className={`tc-btn-secondary projekt-schalter ${gantt ? "an" : ""}`} aria-pressed={!!gantt} onClick={() => setGantt(gantt ? 0 : 1)}
           title={gantt ? "Gantt ausblenden: mehr Platz für das Modell" : "Gantt unter dem Modell anzeigen"}>▤ Gantt</button>
       </div>
@@ -117,6 +117,7 @@ export default function ProjektApp() {
         {listeSichtbar && <Griff richtung="spalte" onZug={p => setBreite(grenze(p.x - GRIFF / 2, 300, fenster.b - 300))} />}
         <div ref={rechtsRef} className="projekt-rechts">
           <iframe ref={iframeRef} src={offen ? viewerAdresse() : undefined} title="3D-Viewer" allow="fullscreen" />
+          {!listeSichtbar && <div ref={setLeisteZiel} className="projekt-abspielen" />}
           {!!gantt && <>
             <Griff richtung="zeile" onZug={p => setHoehe(grenze(rechtsRef.current!.getBoundingClientRect().bottom - p.y - GRIFF / 2, 120, fenster.h - 250))} />
             <div ref={setGanttZiel} style={{ height: hoehe, flexShrink: 0 }} />
