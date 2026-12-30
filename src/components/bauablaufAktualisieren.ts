@@ -4,6 +4,7 @@
 // «Kritischer Pfad» optimierter Ablauf rückte dadurch beim Aktualisieren nach hinten.
 // Hier auch die Wirkung einer einzelnen Ablaufregel auf das Bauende: derselbe Lauf mit und ohne die Regel.
 import type { AblaufRegel, SimProjekt, Task } from "../types";
+import { vorgaengerListe } from "../types";
 import type { MitTragfolge } from "../hooks/useTragfolge";
 import { LEERE_STAMMDATEN } from "./stammdatenHelpers";
 import { LEERER_KALENDER } from "./kalenderHelpers";
@@ -32,10 +33,21 @@ export interface AktualisierVorschau {
   einstellungen: OptimierEinstellungen;
   /** Reihenfolge war nicht gemerkt: die mit dem frühesten Bauende */ vorgeschlagen: boolean;
   vorher: string; nachher: string; verschoben: number;
+  /** was sich ausser den Terminen ändert, zum Anzeigen; leer und verschoben 0 = es gibt nichts zu übernehmen */ sonst: string[];
   /** nicht optimiert, nur Reihenfolge und Regeln */ ohne?: "zeit" | "keineTasks" | "mengen"; fehlerTasks?: string[];
   gelockert: string[]; widersprueche: (FestWiderspruch & { regelId?: string })[];
   ohneDarunter: OhneDarunter[];
 }
+
+/** Unterschiede ausser den Terminen: Vorgänger, Tagesablauf (Tab AVOR) und die gemerkte Reihenfolge */
+function sonstigeAenderungen(alt: SimProjekt, neu: SimProjekt): string[] {
+  const vorgaenger = (t?: Task) => t ? vorgaengerListe(t).map(v => `${v.id}:${v.lagDays}`).sort().join() : "";
+  const anders = (wert: (t?: Task) => string) => neu.tasks.some((t, i) => wert(t) !== wert(alt.tasks[i]));
+  const vorher = letzteEinstellungen(alt)?.reihenfolge;
+  return [...(anders(vorgaenger) ? ["Vorgänger"] : []), ...(anders(t => JSON.stringify(t?.tagesArbeit) ?? "") ? ["der Tagesablauf im Tab AVOR"] : []),
+    ...(vorher && vorher !== letzteEinstellungen(neu)?.reihenfolge ? ["die gemerkte Reihenfolge"] : [])];
+}
+export const nichtsZuUebernehmen = (v: AktualisierVorschau) => v.verschoben === 0 && v.sonst.length === 0;
 
 /** null bei Abbruch. wahl: von Hand gewählte Reihenfolge */
 export async function aktualisierenRechnen(sim: SimProjekt, mitTragfolge: MitTragfolge, signal: AbortSignal, wahl?: OptimierEinstellungen["reihenfolge"]): Promise<AktualisierVorschau | null> {
@@ -44,7 +56,7 @@ export async function aktualisierenRechnen(sim: SimProjekt, mitTragfolge: MitTra
   const gemerkt = letzteEinstellungen(sim);
   let e: OptimierEinstellungen = { reihenfolge: "gruppen", luecken: true, ...gemerkt, ...(wahl ? { reihenfolge: wahl } : {}) };
   const ergebnis = (neu: SimProjekt, mehr: Partial<AktualisierVorschau> = {}): AktualisierVorschau => ({ von: sim, neu, einstellungen: e, vorgeschlagen: !gemerkt && !wahl, vorher: standHeute(sim).ende, nachher: standHeute(neu).ende,
-    verschoben: neu.tasks.filter((t, i) => (["start", "end", "startZeit", "endZeit"] as const).some(f => t[f] !== sim.tasks[i]?.[f])).length, gelockert: [], widersprueche: [], ohneDarunter: [], ...mehr });
+    verschoben: neu.tasks.filter((t, i) => (["start", "end", "startZeit", "endZeit"] as const).some(f => t[f] !== sim.tasks[i]?.[f])).length, sonst: sonstigeAenderungen(sim, neu), gelockert: [], widersprueche: [], ohneDarunter: [], ...mehr });
   const status = pruefeZeitplanBereitschaft(mitRegeln.tasks, stammdaten);
   if (!status.bereit) return ergebnis(mitRegeln, status.keineTasks ? { ohne: "keineTasks" } : { ohne: "mengen", fehlerTasks: status.fehlerTasks.map(t => t.name) });
   const { basis } = await mitTragfolge(mitRegeln);

@@ -140,6 +140,8 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, fehlerTasks,
   const beide = zurWahl.some(e => e.art === "reihenfolge") && zurWahl.some(e => e.art === "personal");
   const zeitOffen = !zurWahl.some(e => e.tage); // kein Zeitgewinn bekannt: Vorschau mit den zuletzt verwendeten Einstellungen
   const nichts = !gewaehlt("reihenfolge") && !gewaehlt("personal") && !gewaehlt("grundlagen");
+  // Fertig gerechnet und nichts zur Wahl: Knopf grau, aber anklickbar (Hinweise, Einstellungen und «ganz neu erstellen» sind nur dort)
+  const nichtsOffen = bereit && !rechnet && !!zeit && !zeit.angehalten && zurWahl.length === 0;
   const starten = () => {
     if (gewaehlt("grundlagen")) onVorbereiten(gewaehlt("personal"));
     else if (gewaehlt("personal") && p) onPersonal(p);
@@ -152,6 +154,7 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, fehlerTasks,
   const klein: React.CSSProperties = { fontSize: 11, padding: "2px 6px" };
   const status = !bereit ? <span style={{ color: orange }}>Es fehlen noch Angaben</span>
     : frueher ? <span style={{ color: gruen, fontWeight: 600 }}>Bis {tage(frueher)} früher möglich</span>
+    : !rechnet && zurWahl.some(e => e.art === "grundlagen") ? <span style={{ color: orange }}>Grundlagen korrigieren</span>
     : <span style={{ color: "var(--tc-text-3)" }}>{rechnet ? "Zeitgewinn wird gerechnet …" : zeit?.angehalten ? "Zeitgewinn noch nicht gerechnet" : aktuell ? "Keine schnellere Reihenfolge gefunden" : ""}</span>;
   if (!offen) return (
     <div style={{ ...rahmen, display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", border: "1px solid var(--tc-border)", background: "#f5f9ff" }}>
@@ -159,7 +162,8 @@ export default function VorschlagLeiste({ sim, modellStand, bereit, fehlerTasks,
         <div style={{ fontSize: 14, fontWeight: 700 }}>Bauende {bauende ? datum(bauende) : "offen"}</div>
         <div role="status">{status}</div>
       </div>
-      <button className="tc-btn-primary" aria-expanded={false} onClick={() => onOffen(true)}>Optimieren</button>
+      <button className={`tc-btn-primary${nichtsOffen ? " grau" : ""}`} aria-expanded={false}
+        title={nichtsOffen ? "Im Moment gibt es nichts zu optimieren. Ein Klick zeigt Hinweise und Einstellungen." : undefined} onClick={() => onOffen(true)}>Optimieren</button>
     </div>
   );
 
