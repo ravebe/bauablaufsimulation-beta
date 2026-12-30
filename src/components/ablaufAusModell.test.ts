@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SimProjekt, Task } from "../types";
 import type { Bauteil } from "./modellErkennung";
 import { artAusText, artVonBauteil, modellErkennen } from "./modellErkennung";
-import { ablaufErstellen, einordnen, etappenJeKran, formelFuer } from "./ablaufAusModell";
+import { ablaufErstellen, anzahlTasks, einordnen, etappenJeKran, formelFuer } from "./ablaufAusModell";
 import type { KranWahl } from "./ablaufAusModell";
 import { rechneLauf } from "./optimierLauf";
 import { bauablaufReihenfolge } from "./gruppenReihenfolge";
@@ -153,6 +153,7 @@ describe("Bauablauf aus Modell", () => {
     expect(wahl).toEqual({ etappe: "", geschoss: "Bauablauf||Geschoss", art: "Mengen||Bauteiltyp", einheit: "Bauablauf||Betonageeinheit" });
     expect(namen(true).map(t => [t.name, t.objektGuids.length])).toEqual([["Wand W2_EG", 2], ["Wand W10_EG", 1], ["Dämmung EG", 2], ["Decke D1_EG", 1]]);
     expect(namen(false).map(t => t.name)).toEqual(["Wände EG", "Dämmung EG", "Decke EG"]);
+    expect([anzahlTasks(e, true), anzahlTasks(e, false)]).toEqual([namen(true).length, namen(false).length]);
     expect(artNamen(namen(true), standardStammdaten()).get("WB")).toBe("Wand");
   });
   it("rechnet auch ohne Kran, ohne Etappen und mit unbekannten Bauteilen", () => {

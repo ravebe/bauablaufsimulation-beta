@@ -216,6 +216,10 @@ const ART_TITEL: Record<string, string> = { ERD: "Aushub", KANAL: "Kanalisation"
 const EINZAHL: Record<string, string> = { FU: "Fundament", WB: "Wand", SB: "Stütze", BR: "Brüstung", UZ: "Unterzug" };
 const rang = (k: string) => { const i = ARTFOLGE.indexOf(k); return i < 0 ? ARTFOLGE.length : i; };
 
+/** Bauteile, die zusammen einen Task bilden */
+const korbKey = (x: Eingeordnet["teile"][number], jeEinheit?: boolean) => JSON.stringify([x.etappe, x.geschoss, x.art, jeEinheit ? x.einheit : ""]);
+export const anzahlTasks = (e: Eingeordnet, jeEinheit: boolean) => new Set(e.teile.map(x => korbKey(x, jeEinheit))).size;
+
 /** Neue Simulation mit Tasks, Mengen, Kränen und Regeln — noch ohne Termine: danach optimieren. Bisherige Tasks werden ersetzt */
 export function ablaufErstellen(sim: SimProjekt, e: Eingeordnet, wahl: AblaufWahl): { sim: SimProjekt; bericht: AblaufBericht } {
   const jahr = Number(wahl.baubeginn.slice(0, 4));
@@ -230,8 +234,8 @@ export function ablaufErstellen(sim: SimProjekt, e: Eingeordnet, wahl: AblaufWah
   const kraeneFuer = (etappe: string) => { const ids = kraene.filter((_, i) => wahl.kraene[i].etappen.includes(etappe)).map(k => k.id); return ids.length ? ids : kraene.map(k => k.id); };
 
   const koerbe = new Map<string, { etappe: string; geschoss: string; art: string; einheit: string; teile: Bauteil[] }>();
-  for (const { t, etappe, geschoss, art, einheit: eigene } of e.teile) {
-    const einheit = wahl.jeEinheit ? eigene : "", key = JSON.stringify([etappe, geschoss, art, einheit]), k = koerbe.get(key);
+  for (const x of e.teile) {
+    const { t, etappe, geschoss, art } = x, einheit = wahl.jeEinheit ? x.einheit : "", key = korbKey(x, wahl.jeEinheit), k = koerbe.get(key);
     if (k) k.teile.push(t); else koerbe.set(key, { etappe, geschoss, art, einheit, teile: [t] });
   }
   let ohneMenge = 0;
