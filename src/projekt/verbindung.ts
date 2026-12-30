@@ -16,7 +16,10 @@ export type HostApi = ApiInstance & {
   ui: { setMenu: (menu: { title: string; icon?: string; command?: string }) => Promise<unknown> };
 };
 export type ViewerApi = Pick<ApiInstance, "viewer" | "project" | "user"> & {
-  ui: { setUI: (element: { name: "SidePanel"; state: "collapsed" | "expanded" }) => Promise<void> };
+  ui: {
+    getUI: () => Promise<{ name: string; state: string }[]>;
+    setUI: (element: { name: "SidePanel"; state: "collapsed" | "expanded" | "hidden" }) => Promise<void>;
+  };
   embed: {
     setTokens: (t: { accessToken: string }) => Promise<boolean>;
     init3DViewer: (c: { projectId: string; modelId?: string }) => Promise<boolean>;
@@ -78,6 +81,17 @@ export async function starteViewer(host: HostApi, viewer: ViewerApi, projectId: 
     console.warn("[Projekt-App] Gepinnte Versionen nicht geladen, öffne die neuesten:", e instanceof Error ? e.message : e);
     await oeffnen({ projectId, modelId: modelle.map(m => m.id).join(",") });
   }
+}
+
+/** Symbolleiste links im Viewer (Modelle, Ansichten, ToDos …) ganz ausblenden: die App wählt die Modelle selbst.
+ *  Kann der Viewer das nicht, wenigstens einklappen. */
+export async function seitenleisteAusblenden(viewer: Pick<ViewerApi, "ui">): Promise<void> {
+  try {
+    await viewer.ui.setUI({ name: "SidePanel", state: "hidden" });
+    const stand = (await viewer.ui.getUI()).find(e => e.name === "SidePanel")?.state;
+    if (stand === undefined || stand === "hidden") return;
+  } catch { /* einklappen */ }
+  await viewer.ui.setUI({ name: "SidePanel", state: "collapsed" });
 }
 
 /** Ereignisse, die die Verbindung selbst betreffen: erneuertes Token von Connect an den Viewer weitergeben */

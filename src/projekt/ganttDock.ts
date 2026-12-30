@@ -7,6 +7,8 @@ export interface GanttDock {
   /** Element unter dem Viewer; null = Gantt ausgeschaltet */
   ziel: HTMLElement | null;
   hoehe: number;
+  /** Leiste zwischen Viewer und Gantt für die Abspielsteuerung; null, solange die Liste links offen ist (dann steht sie im Tab Abspielen) */
+  leiste: HTMLElement | null;
   /** Kopfzeile über die ganze Breite: hierhin kommt der Kopf der App */
   kopf: HTMLElement | null;
 }

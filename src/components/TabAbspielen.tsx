@@ -24,7 +24,9 @@ interface Props { api: ApiInstance | null; projectId?: string | null; aktiveSim:
   /** zum Umschalten Ganzer Tag / genau nach Uhrzeit (SimProjekt.genauNachUhrzeit); fehlt im Nur-Lese-Modus */
   updateSim?: (s: SimProjekt) => void;
   /** Tab ist gerade offen: nur dann werden die Kennzahlen gerechnet; beim Verlassen endet die Markierung */
-  sichtbar?: boolean; }
+  sichtbar?: boolean;
+  /** Abspielleiste (Projekt-App, Liste zu) benutzt: der Gantt dieses Tabs soll erscheinen */
+  onLeisteBenutzt?: () => void; }
 
 const FARBEN = TASK_TYP_FARBE;
 // Typen mit demselben Zeit-Verhalten wie "temporaer" (sichtbar von Start bis Ende, dann ausgeblendet) —
@@ -39,10 +41,14 @@ function tagVonDatum(s: string, min: Date): number {
   return Math.round((d.getTime() - min.getTime()) / 86400000);
 }
 
-export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim, sichtbar = true, ganttHier = true }: Props) {
+export default function TabAbspielen({ api, projectId = null, aktiveSim, aktivesModellId, taskSort = "gantt", sharedNadelTag, onIfcExport, updateSim, sichtbar: tabOffen = true, ganttHier = true, onLeisteBenutzt }: Props) {
+  // Projekt-App: Gantt unter dem 3D-Viewer (Dock), die Liste bleibt stehen
+  const dock = useGanttDock();
+  const leiste = dock?.leiste ?? null;
+  const sichtbar = tabOffen || !!leiste; // die Leiste ist auch bei einem anderen offenen Tab bedienbar
   const [freieTageAus, setFreieTageAus] = useFreieTageAusblenden(projectId);
   const fortschritt = useFortschritt(aktiveSim);
-  const { daten: kennzahlen, menue: kennzahlenMenue } = useKennzahlen(aktiveSim, projectId, sichtbar);
+  const { daten: kennzahlen, menue: kennzahlenMenue } = useKennzahlen(aktiveSim, projectId, tabOffen && !leiste);
   const kennzahlenZeigen = useRef<((position: number) => void) | null>(null);
   const kalender = aktiveSim?.kalender ?? LEERER_KALENDER;
   const [sekProTag, setSekProTag] = useState(0.5);
@@ -63,8 +69,6 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
   const lastTimeRef = useRef(0);
   const currentTagRef = useRef(0);
   const [ganttOffen, setGanttOffen] = useState(false);
-  // Projekt-App: Gantt unter dem 3D-Viewer (Dock), die Liste bleibt stehen
-  const dock = useGanttDock();
   const ganttLokal = !dock && ganttOffen;
   const ganttSichtbar = dock ? !!dock.ziel : ganttOffen;
   ganttOffenRef.current = ganttLokal;
@@ -580,33 +584,50 @@ export default function TabAbspielen({ api, projectId = null, aktiveSim, aktives
     />
   );
 
+  // Steuerung: im Tab über der Liste oder, wenn die Liste zu ist, als Leiste zwischen 3D-Viewer und Gantt (Projekt-App)
+  const knopf = !laeuft
+    ? <button className="tc-btn-green abspiel-knopf" style={leiste ? undefined : { flex: 1 }} disabled={!api || tasks.length === 0} onClick={() => { if (leiste) onLeisteBenutzt?.(); starten(); }}>▶ Starten</button>
+    : <button className="tc-btn-danger abspiel-knopf" style={leiste ? undefined : { flex: 1 }} onClick={stoppen}>■ Stoppen</button>;
+  const tempo = (
+    <input type="number" className="pfeile-immer" min={0.1} max={10} step={0.1} value={sekProTag}
+      onChange={e => setSekProTag(Number(e.target.value))} disabled={laeuft}
+      title="Sekunden pro Tag"
+      style={{ width: 38, height: 28, boxSizing: "border-box", borderRadius: 3, textAlign: "center", border: "1px solid #d4dce4", fontSize: 12, fontFamily: "inherit", padding: 0 }} />
+  );
+  const schieber = (
+    <input ref={sliderRef} type="range" aria-label="Datum" min={0} max={totalTage} step={ganzerTag ? 1 : schrittTage(aktiveSim.zeiteinheit)} value={currentTag}
+      onChange={e => { if (leiste) onLeisteBenutzt?.(); sliderChange(Number(e.target.value)); }} disabled={laeuft} style={leiste ? undefined : { width: "100%", margin: "4px 0 0" }} />
+  );
+  const datum = <span ref={datumRef} className="abspiel-datum" style={leiste ? undefined : { fontSize: 13, fontWeight: 700, color: "var(--tc-text)" }}>{aktuellesDatum}</span>;
+
   return (
     <div className="tc-setup-content">
-      <div style={{ display: "flex", gap: 6 }}>
-        {!laeuft ? (
-          <button className="tc-btn-green" style={{ flex: 1 }} disabled={!api || tasks.length === 0} onClick={starten}>▶ Starten</button>
-        ) : (
-          <button className="tc-btn-danger" style={{ flex: 1 }} onClick={stoppen}>■ Stoppen</button>
-        )}
-        <input type="number" className="pfeile-immer" min={0.1} max={10} step={0.1} value={sekProTag}
-          onChange={e => setSekProTag(Number(e.target.value))} disabled={laeuft}
-          title="Sekunden pro Tag"
-          style={{ width: 38, height: 28, boxSizing: "border-box", borderRadius: 3, textAlign: "center", border: "1px solid #d4dce4", fontSize: 12, fontFamily: "inherit", padding: 0 }} />
-      </div>
-
-      {totalTage > 0 && minDate && maxDate && (
-        <div style={{ marginTop: 4 }}>
-          <input ref={sliderRef} type="range" min={0} max={totalTage} step={ganzerTag ? 1 : schrittTage(aktiveSim.zeiteinheit)} value={currentTag}
-            onChange={e => sliderChange(Number(e.target.value))} disabled={laeuft} style={{ width: "100%", margin: "4px 0 0" }} />
-          {/* Start | aktuelles Datum | Ende — unter dem Slider */}
-          <div style={{ display: "flex", alignItems: "baseline", fontSize: 11, color: "var(--tc-text-3)" }}>
-            <span style={{ flex: 1 }}>{formatDatum(toIso(minDate))}</span>
-            <span ref={datumRef} style={{ fontSize: 13, fontWeight: 700, color: "var(--tc-text)" }}>{aktuellesDatum}</span>
-            <span style={{ flex: 1, textAlign: "right" }}>{formatDatum(toIso(maxDate))}</span>
+      {leiste ? createPortal(
+        <div className="abspiel-leiste">
+          {knopf}
+          {tempo}
+          {totalTage > 0 && minDate && maxDate && (<>
+            {datum}
+            <span>{formatDatum(toIso(minDate))}</span>
+            {schieber}
+            <span>{formatDatum(toIso(maxDate))}</span>
+          </>)}
+          {status?.startsWith("⟳") && <span>{status}</span>}
+        </div>, leiste) : (<>
+        <div style={{ display: "flex", gap: 6 }}>{knopf}{tempo}</div>
+        {totalTage > 0 && minDate && maxDate && (
+          <div style={{ marginTop: 4 }}>
+            {schieber}
+            {/* Start | aktuelles Datum | Ende — unter dem Slider */}
+            <div style={{ display: "flex", alignItems: "baseline", fontSize: 11, color: "var(--tc-text-3)" }}>
+              <span style={{ flex: 1 }}>{formatDatum(toIso(minDate))}</span>
+              {datum}
+              <span style={{ flex: 1, textAlign: "right" }}>{formatDatum(toIso(maxDate))}</span>
+            </div>
+            {kennzahlen && <Kennzahlen daten={kennzahlen} minDate={minDate} tagRef={currentTagRef} zeigeRef={kennzahlenZeigen} />}
           </div>
-          {kennzahlen && <Kennzahlen daten={kennzahlen} minDate={minDate} tagRef={currentTagRef} zeigeRef={kennzahlenZeigen} />}
-        </div>
-      )}
+        )}
+      </>)}
 
       <div style={{ display: "flex", alignItems: "center", marginTop: 8, marginBottom: 4, gap: 4 }}>
         {suchOffen ? (

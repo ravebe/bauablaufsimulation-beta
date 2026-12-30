@@ -77,6 +77,7 @@ const THEMEN: Thema[] = [
       "Kennzahlen unter dem Schieber: Mengen, Personal und Ertrag am angezeigten Tag laut Terminplan, jeweils am Ende des Tages. Sie laufen beim Abspielen mit. ⋮ → Kennzahlen blendet einzelne ein oder aus, z.B. den Ertrag vor Kunden. «Ø» beim Personal ist der Tagesdurchschnitt, Tab AVOR zeigt standardmässig die Spitze. Ohne Mengen (Tab Kalkulation) fehlt die Zeile, ohne Einheitspreise der Ertrag.",
       "Unter der Liste bzw. dem Gantt erscheinen nur Ablauf-Meldungen (Bereit machen / Bereit / abgeschlossen).",
       "Liste und Gantt laufen beim Abspielen und beim Ziehen des Sliders mit, sodass immer ein laufender Task zu sehen ist. Beim Verlassen des Tabs wird die Markierung der laufenden Bauteile aufgehoben.",
+      "Als Seite im Projekt: Ist die Liste mit «☰ Liste» zugeklappt, stehen Starten, Sekunden pro Tag und der Schieber als Leiste zwischen Modell und Gantt, egal welcher Tab zuletzt offen war. Der Gantt zeigt dann den Ablauf. Zum Bearbeiten im Gantt die Liste wieder öffnen.",
       "Ein im Modell markiertes Bauteil holt den verknüpften Task in Liste und Gantt in die Mitte.",
       "Gantt-⋮ → Optionen: Wochenende, Ferien und Feiertage aus- bzw. wieder einblenden (wie in Tab Taskmanager).",
     ],

@@ -10,6 +10,12 @@ body:has(.projekt-app) { margin: 0; }
 .projekt-liste { flex-shrink: 0; min-height: 0; overflow: hidden auto; padding: 0 8px; box-sizing: border-box; }
 .projekt-rechts { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .projekt-rechts iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #ededed; }
+.projekt-abspielen { flex-shrink: 0; border-top: 1px solid var(--tc-border); background: #fff; }
+.projekt-abspielen:empty { display: none; }
+.abspiel-leiste { display: flex; align-items: center; gap: 10px; padding: 6px 12px; font-size: 11px; color: var(--tc-text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.abspiel-leiste .abspiel-knopf { width: 104px; flex-shrink: 0; }
+.abspiel-leiste input[type="range"] { flex: 1; min-width: 60px; margin: 0; }
+.abspiel-leiste .abspiel-datum { font-size: 13px; font-weight: 700; color: var(--tc-text); }
 .projekt-griff { flex-shrink: 0; background: var(--tc-border-light); touch-action: none; }
 .projekt-griff:hover, .projekt-griff:active { background: var(--tc-blue); }
 .projekt-griff.spalte { width: 6px; cursor: col-resize; }
