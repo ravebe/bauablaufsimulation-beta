@@ -39,6 +39,8 @@ import GanttChart from "./GanttChart";
 import { useGanttDock } from "../projekt/ganttDock";
 import { useSelektionFokus } from "./listenScroll";
 import Schwebend from "./Schwebend";
+import EntwurfInput from "./EntwurfInput";
+import { MAX_UEBERSTUNDEN_MIN } from "./ablaufKern";
 import Hinweis from "./Hinweis";
 import { autoVorgaengerSetzen } from "./autoVorgaenger";
 import { regelWirkt, regelnStempeln, ohneVerbindungDarunter } from "./ablaufRegeln";
@@ -113,13 +115,13 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // je Zeiteinheit (aktuelle + feinere) ein Ergebnis — feinere erlauben Nachfolger am selben Tag, siehe auslastungVorschauOeffnen
   // modus "dauern" = nur berechnete Dauer übernehmen (früher eigener Menüpunkt "Berechnete Dauer übernehmen"): Reihenfolge und
   // Vorgänger bleiben, keine Personalplanung — siehe berechneZeitplanUebernahme
-  const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[];
+  const [auslastungVorschau, setAuslastungVorschau] = useState<{ modus: "optimieren" | "dauern"; reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; maxUeberstundenMin: number; gruppen: GruppenReihenfolge; gelockert?: string[]; abgebrochen?: boolean; ergebnisse: { einheit: Zeiteinheit; tasks: Task[] }[];
     /** Simulation, mit der gerechnet wurde: samt Vorgängern aus der Tragfolge (null = Lage der Bauteile nicht lesbar) */ basis?: SimProjekt; tragfolge?: Tragfolge | null; /** Option «nach ihrer Lage im Modell» */ tragen?: boolean;
     /** gewählte Variante aus «Kräne vorschlagen» — wird mit den Terminen übernommen */ variante?: KranVariante } | null>(null);
   // Hinweis vor dem Optimieren, wenn schon Fertigmeldungen da sind (Tab Baufortschritt)
   const [istWarnung, setIstWarnung] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; bauteile: number; tasks: number; danach?: () => void } | null>(null);
   // Vorschau wird im Hintergrund gerechnet (optimierLauf.ts): die gewählten Einstellungen; das bisherige Ergebnis bleibt bis dahin stehen
-  const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; tragen: boolean } | null>(null);
+  const [vorschauRechnet, setVorschauRechnet] = useState<{ reihenfolge: OptimierReihenfolge; luecken: boolean; abBeginn: boolean; tragen: boolean; maxUeberstundenMin: number } | null>(null);
   const vorschauAbbruch = useRef<AbortController | null>(null);
   useEffect(() => () => vorschauAbbruch.current?.abort(), []);
   // «Kräne vorschlagen» (kranVorschlag.ts): läuft (Zahl gerechneter Varianten) oder fertig; eine neue Vorschau verwirft beides
@@ -353,7 +355,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
   // luecken: Tasks ohne Vorgänger dürfen früher beginnen, wenn Personal unter dem Kran sonst untätig wäre (nur mit Kranpersonal)
   // gruppen: Reihenfolge «Nach Gruppen» (gruppenReihenfolge.ts) — aus Tab Bauablauf, mit dem aktuellen Gantt abgeglichen
   // abBeginn: Tasks ohne Vorgänger ab Projektbeginn statt frühestens am bisherigen Start (Standard ein; fehlt = wie bisher im Dialog)
-  async function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean, tragen = vorschauRechnet?.tragen ?? auslastungVorschau?.tragen ?? true) {
+  async function auslastungVorschauOeffnen(reihenfolge: OptimierReihenfolge = "gruppen", luecken = true, modus: "optimieren" | "dauern" = "optimieren", abBeginn?: boolean, tragen = vorschauRechnet?.tragen ?? auslastungVorschau?.tragen ?? true,
+    maxUeberstundenMin = vorschauRechnet?.maxUeberstundenMin ?? auslastungVorschau?.maxUeberstundenMin ?? aktiveSim?.maxUeberstundenMin ?? MAX_UEBERSTUNDEN_MIN) {
     if (!aktiveSim || !zeitplanStatus?.bereit) { setOptimierenOffen(true); return; }
     kranSucheVerwerfen();
     vorschauAbbruch.current?.abort();
@@ -363,21 +366,21 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     abBeginn ??= vorschauRechnet?.abBeginn ?? auslastungVorschau?.abBeginn ?? aktiveSim.autoNachfuehren?.abBeginn !== false;
     const aktuell: Zeiteinheit = aktiveSim.zeiteinheit ?? "tage";
     if (modus === "dauern") {
-      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, tragen, ergebnisse: [{ einheit: aktuell,
+      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, maxUeberstundenMin, gruppen, tragen, ergebnisse: [{ einheit: aktuell,
         tasks: berechneZeitplanUebernahme(aktiveSim.tasks, aktiveSim.stammdaten ?? LEERE_STAMMDATEN, aktiveSim.kalender ?? LEERER_KALENDER, aktiveSim.zeiteinheit) }] });
       return;
     }
     const einheiten = [aktuell, ...(["halbtage", "stunden"] as const).filter(e => feinerAls(e, aktuell))];
     const abbruch = vorschauAbbruch.current = new AbortController();
-    setVorschauRechnet({ reihenfolge, luecken, abBeginn, tragen });
+    setVorschauRechnet({ reihenfolge, luecken, abBeginn, tragen, maxUeberstundenMin });
     try {
       const { basis, tragfolge } = tragen ? await mitTragfolge(aktiveSim) : { basis: aktiveSim, tragfolge: undefined };
       if (abbruch.signal.aborted) return;
       const laeufe = await Promise.all(einheiten.map(einheit => optimiereImHintergrund({ tasks: basis.tasks, stammdaten: aktiveSim.stammdaten ?? LEERE_STAMMDATEN,
         kalender: aktiveSim.kalender ?? LEERER_KALENDER, einheit, simEinheit: aktiveSim.zeiteinheit, kraene: aktiveSim.kraene ?? [], reihenfolge, luecken,
-        optionen: { gruppen, abBeginn, baubeginn: aktiveSim.baubeginn, unternehmer: aktiveSim.unternehmerPersonal, kranfundament: begriffeVon(aktiveSim).kranfundament } }, abbruch.signal)));
+        optionen: { gruppen, abBeginn, baubeginn: aktiveSim.baubeginn, maxUeberstundenMin, unternehmer: aktiveSim.unternehmerPersonal, kranfundament: begriffeVon(aktiveSim).kranfundament } }, abbruch.signal)));
       if (abbruch.signal.aborted) return;
-      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, gruppen, basis, tragfolge, tragen, ergebnisse: einheiten.map((einheit, i) => ({ einheit, tasks: laeufe[i]!.tasks })),
+      setAuslastungVorschau({ modus, reihenfolge, luecken, abBeginn, maxUeberstundenMin, gruppen, basis, tragfolge, tragen, ergebnisse: einheiten.map((einheit, i) => ({ einheit, tasks: laeufe[i]!.tasks })),
         gelockert: laeufe[0]!.gelockert, // nur für die aktuelle Zeiteinheit gemeldet (die feineren gleich)
         abgebrochen: laeufe.some(l => l!.abgebrochen) }); // Zeitlimit überschritten (in irgendeiner Zeiteinheit) → unverändert
     } finally {
@@ -396,7 +399,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     const n = anzahlGemeldet(aktiveSim.tasks);
     if (!gewarnt && n.bauteile + n.tasks > 0) { setIstWarnung({ reihenfolge: "gruppen", luecken: true, ...n, danach: () => optimierenMitBester(true, mitPersonal) }); return; }
     const abbruch = vorschauAbbruch.current = new AbortController();
-    setVorschauRechnet({ reihenfolge: "gruppen", luecken: true, abBeginn: aktiveSim.autoNachfuehren?.abBeginn !== false, tragen: true });
+    setVorschauRechnet({ reihenfolge: "gruppen", luecken: true, abBeginn: aktiveSim.autoNachfuehren?.abBeginn !== false, tragen: true, maxUeberstundenMin: aktiveSim.maxUeberstundenMin ?? MAX_UEBERSTUNDEN_MIN });
     let beste: OptimierReihenfolge | null = null;
     if (mitPersonal) {
       try {
@@ -419,16 +422,16 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     const { basis, tragfolge } = await mitTragfolge(sim);
     setAutoNachfuehren(!!sim.autoNachfuehren);
     setKranSuche({ varianten: [p.heute, p.variante] });
-    setAuslastungVorschau({ modus: "optimieren", reihenfolge: p.reihenfolge, luecken, abBeginn: sim.autoNachfuehren?.abBeginn !== false, gruppen: bauablaufReihenfolge(sim), basis, tragfolge, tragen: true,
+    setAuslastungVorschau({ modus: "optimieren", reihenfolge: p.reihenfolge, luecken, abBeginn: sim.autoNachfuehren?.abBeginn !== false, maxUeberstundenMin: sim.maxUeberstundenMin ?? MAX_UEBERSTUNDEN_MIN, gruppen: bauablaufReihenfolge(sim), basis, tragfolge, tragen: true,
       ergebnisse: [{ einheit: sim.zeiteinheit ?? "tage", tasks: p.variante.tasks }], variante: p.variante });
   }
   const vorschauSchliessen = () => { setPersonalEntfallen(false); kranSucheVerwerfen(); vorschauAbbruch.current?.abort(); setVorschauRechnet(null); setAuslastungVorschau(null); };
   const kranSucheVerwerfen = () => { if (kranSuche && "laeuft" in kranSuche) kranSuche.abbruch.abort(); setKranSuche(null); };
   async function kranVorschlagStarten() {
     if (!aktiveSim || !auslastungVorschau) return;
-    const abbruch = new AbortController(), { reihenfolge, luecken, gruppen, abBeginn } = auslastungVorschau;
+    const abbruch = new AbortController(), { reihenfolge, luecken, gruppen, abBeginn, maxUeberstundenMin } = auslastungVorschau;
     setKranSuche({ laeuft: 0, abbruch });
-    const varianten = await kraeneVorschlagen(auslastungVorschau.basis ?? aktiveSim, { reihenfolge, luecken, gruppen, abBeginn }, n => {
+    const varianten = await kraeneVorschlagen({ ...(auslastungVorschau.basis ?? aktiveSim), maxUeberstundenMin }, { reihenfolge, luecken, gruppen, abBeginn }, n => {
       if (!abbruch.signal.aborted) setKranSuche({ laeuft: n + 1, abbruch });
       return !abbruch.signal.aborted;
     }, abbruch.signal);
@@ -443,7 +446,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
     const auto = optimiert && autoNachfuehren ? gewaehlt : undefined;
     const v = auslastungVorschau.variante;
     updateSim({ ...aktiveSim, ...(v ? { kraene: v.kraene, unternehmerPersonal: v.unternehmer } : {}), tasks, zeiteinheit: einheit === "tage" ? undefined : einheit, optimiertStand: optimiert ? terminSignatur(tasks) : undefined,
-      autoNachfuehren: auto, ...(optimiert ? { optimiertMit: gewaehlt } : {}) });
+      autoNachfuehren: auto, ...(optimiert ? { optimiertMit: gewaehlt, maxUeberstundenMin: auslastungVorschau.maxUeberstundenMin } : {}) });
     vorschauSchliessen(); setOptimierenOffen(false);
   }
 
@@ -688,7 +691,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         const datum = (iso: string) => iso ? iso.split("-").reverse().join(".") : "–";
         // Vorschlag: gröbste Zeiteinheit mit dem frühesten Bauende (aktuelle Einheit, solange sie gleich früh fertig wird)
         const { ergebnisse, modus } = auslastungVorschau;
-        const { reihenfolge, luecken, abBeginn, tragen = true } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
+        const { reihenfolge, luecken, abBeginn, maxUeberstundenMin, tragen = true } = vorschauRechnet ?? auslastungVorschau; // schon gewählt, Ergebnis folgt
         const rechnet = !!vorschauRechnet;
         const nurDauern = modus === "dauern";
         const wartende = new Set(auslastungVorschau.tragfolge?.stehtAuf.map(s => s.task)).size; // Tasks, die neu auf die Decke unter ihnen warten
@@ -708,7 +711,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
         // Ablauf je Tag (Task.tagesArbeit) neu, ohne dass sich Termine ändern — z.B. erstes Optimieren mit dem Rechenkern
         const ablaufNeu = nurDauern ? [] : nachher.filter((t, i) => !geaendert.includes(t) && JSON.stringify(t.tagesArbeit) !== JSON.stringify(vorher[i].tagesArbeit));
         const autoGeaendert = !nurDauern && autoNachfuehren !== !!aktiveSim.autoNachfuehren;
-        const nichtsZuTun = geaendert.length === 0 && ablaufNeu.length === 0 && !autoGeaendert && !auslastungVorschau.variante;
+        const ueberstundenGeaendert = !nurDauern && maxUeberstundenMin !== (aktiveSim.maxUeberstundenMin ?? MAX_UEBERSTUNDEN_MIN);
+        const nichtsZuTun = !ueberstundenGeaendert && geaendert.length === 0 && ablaufNeu.length === 0 && !autoGeaendert && !auslastungVorschau.variante;
         const endeVorher = ende(vorher), endeNachher = ende(nachher);
         const tageDiff = endeVorher && endeNachher ? Math.round((new Date(endeNachher).getTime() - new Date(endeVorher).getTime()) / 86400000) : 0;
         const sd = aktiveSim.stammdaten ?? LEERE_STAMMDATEN, kal = aktiveSim.kalender ?? LEERER_KALENDER, kr = aktiveSim.kraene ?? [];
@@ -754,7 +758,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     Leute wie sein Personal, 1–2 mehr nur, wenn sonst Leute untätig wären. Arbeiten ohne Personal unter dem Kran (nicht
                     kranpflichtig, kein Unternehmer) macht je Gewerk + Unternehmer eine Kolonne mit den Min. Personen der jeweiligen Arbeit —
                     immer nur eine Arbeit gleichzeitig, am selben Tag weiter zur nächsten. Jeder Tag leistet Std./Tag; was keinen Platz hat,
-                    geht am nächsten Tag weiter, höchstens 5 % der Arbeit eines Tasks werden am selben Tag in Überstunden fertig.
+                    geht am nächsten Tag weiter, ausser ein Task wird innerhalb der erlaubten Überstunden (Optionen) noch fertig.
                     Ein neuer Task beginnt erst, wenn auch die Leute seiner späteren Schritte rechtzeitig frei werden — so läuft er in
                     einem Zug, statt angefangen liegen zu bleiben. Arbeitsablauf je Leistungsposition, Vorgänger und Wartetage bleiben massgebend. Tasks ohne Mengen, Gruppen und
                     Meilensteine bleiben unverändert. Erneutes Optimieren ergibt dasselbe Ergebnis (früher ergänzte Vorgänger werden neu bestimmt).
@@ -762,8 +766,8 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     Je Gewerk + Unternehmer arbeitet eine Kolonne mit den Min. Personen der jeweiligen Arbeit (Tab Ressourcen) — immer nur an
                     einer Arbeit gleichzeitig und am selben Tag weiter zur nächsten (z.B. Bewehrung Wand → Bewehrung Stütze, sobald diese
                     geschalt ist). Die Schritte innerhalb eines Tasks laufen nach dem Arbeitsablauf je Leistungsposition. Jeder Tag leistet
-                    Std./Tag; was keinen Platz hat, geht am nächsten Tag weiter, höchstens 5 % der Arbeit eines Tasks werden am selben Tag in
-                    Überstunden fertig. Vorgänger und Wartetage bleiben massgebend; Tasks ohne Vorgänger beginnen frühestens an ihrem bisherigen
+                    Std./Tag; was keinen Platz hat, geht am nächsten Tag weiter, ausser ein Task wird innerhalb der erlaubten Überstunden
+                    (Optionen) noch fertig. Vorgänger und Wartetage bleiben massgebend; Tasks ohne Vorgänger beginnen frühestens an ihrem bisherigen
                     Start. Tasks ohne Mengen, Gruppen und Meilensteine bleiben unverändert. Mit Personal unter den Kränen (Tab Ressourcen →
                     Kräne & Personal) arbeiten die Leute eines Unternehmers unter dem Kran zusätzlich als Allrounder.
                   </>}
@@ -786,7 +790,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                   Die Termine stammen aus «Optimieren» — Übernehmen ersetzt die Optimierung.</div>
               ) : (<>
                 <div style={abschnitt}>REIHENFOLGE</div>
-                <ReihenfolgeWahl sim={auslastungVorschau.basis ?? aktiveSim} gruppen={auslastungVorschau.gruppen} luecken={luecken} abBeginn={abBeginn} reihenfolge={reihenfolge} stil={wahl}
+                <ReihenfolgeWahl sim={auslastungVorschau.basis ?? aktiveSim} gruppen={auslastungVorschau.gruppen} luecken={luecken} abBeginn={abBeginn} maxUeberstundenMin={maxUeberstundenMin} reihenfolge={reihenfolge} stil={wahl}
                   onWahl={r => auslastungVorschauOeffnen(r, luecken)} />
                 {reihenfolge === "gruppen" && (
                   // bearbeitet wird die Reihenfolge an einem Ort: Tab Bauablauf → Einstellungen (gilt auch für «Gruppe darunter» der Ablaufregeln)
@@ -845,6 +849,18 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                     </Hinweis>
                   </div>
                 )}
+                <div style={optionZeile}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, color: "var(--tc-text)" }}>
+                    Überstunden pro Tag höchstens
+                    <EntwurfInput type="number" min={0} max={240} step={5} wert={String(maxUeberstundenMin)} style={{ width: 60, fontSize: 12, padding: "3px 6px", border: "1px solid var(--tc-border)" }}
+                      onCommit={v => { const n = Math.round(Number(v)); if (v.trim() && Number.isFinite(n)) auslastungVorschauOeffnen(reihenfolge, luecken, "optimieren", abBeginn, tragen, Math.min(240, Math.max(0, n))); }} />
+                    min
+                  </label>
+                  <Hinweis inZeile>
+                    Wird ein Task höchstens so viele Minuten nach Arbeitsende fertig, arbeiten seine Leute am selben Tag weiter. Dauert es
+                    länger, geht der Rest am nächsten Arbeitstag weiter. 0 = keine Überstunden. Standard {MAX_UEBERSTUNDEN_MIN} min.
+                  </Hinweis>
+                </div>
                 <div style={optionZeile}>
                   <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600, color: "var(--tc-text)" }}>
                     <input type="checkbox" checked={autoNachfuehren} onChange={e => setAutoNachfuehren(e.target.checked)} />
@@ -944,6 +960,7 @@ export default function TabBauteile({ onTaskSort, api, modellStand, projectId = 
                   {nurDauern ? "Der Bauablauf entspricht bereits der berechneten Dauer — nichts zu übernehmen." : <>Die Termine sind bereits optimal ausgelastet.
                     {ablaufNeu.length > 0 && <> Der Ablauf je Tag wird für <strong>{ablaufNeu.length}</strong> Task{ablaufNeu.length === 1 ? "" : "s"} neu gespeichert — Tab AVOR zeigt ihn dann genau so.</>}
                     {autoGeaendert && <> «Automatisch nachführen» wird {autoNachfuehren ? "eingeschaltet" : "ausgeschaltet"}.</>}
+                    {ueberstundenGeaendert && <> Überstunden pro Tag: neu höchstens {maxUeberstundenMin} min.</>}
 </>}
                 </div>
               ) : (<>

@@ -78,7 +78,7 @@ function rechner(sim: SimProjekt, basis: SimProjekt, signal: AbortSignal) {
   const gruppen = bauablaufReihenfolge(sim), luecken = sim.autoNachfuehren?.luecken ?? true, abBeginn = sim.autoNachfuehren?.abBeginn !== false;
   return async (reihenfolge: OptimierReihenfolge, kraene: Kran[], unternehmer: UnternehmerPersonal[] | undefined): Promise<Task[] | null> => {
     const e = await optimiereImHintergrund({ tasks: basis.tasks, stammdaten: sim.stammdaten ?? LEERE_STAMMDATEN, kalender: sim.kalender ?? LEERER_KALENDER, einheit: sim.zeiteinheit ?? "tage",
-      simEinheit: sim.zeiteinheit, kraene, reihenfolge, luecken, optionen: { gruppen, abBeginn, baubeginn: sim.baubeginn, unternehmer, kranfundament: begriffeVon(sim).kranfundament } }, signal);
+      simEinheit: sim.zeiteinheit, kraene, reihenfolge, luecken, optionen: { gruppen, abBeginn, baubeginn: sim.baubeginn, maxUeberstundenMin: sim.maxUeberstundenMin, unternehmer, kranfundament: begriffeVon(sim).kranfundament } }, signal);
     return e && !e.abgebrochen ? e.tasks : null;
   };
 }

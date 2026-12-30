@@ -50,7 +50,7 @@ export function simNachfuehren(sim: SimProjekt): SimProjekt {
   // kürzeres Zeitlimit: Nachführen läuft bei jeder Änderung im selben Schritt — dauert es zu lange, bleibt die Simulation unverändert
   const status: { abgebrochen?: boolean } = {};
   const ergebnis = optimiereAuslastung(sim.tasks, stammdaten, kalender, sim.zeiteinheit ?? "tage", kraene, e.reihenfolge, e.luecken,
-    { nur, untergrenze, gruppen: bauablaufReihenfolge(sim), abBeginn: e.abBeginn !== false, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament,
+    { nur, untergrenze, gruppen: bauablaufReihenfolge(sim), abBeginn: e.abBeginn !== false, baubeginn: sim.baubeginn, maxUeberstundenMin: sim.maxUeberstundenMin, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament,
       zeitLimitMs: 3000, status });
   if (status.abgebrochen) return sim;
   const tasks = optimierungUebernehmen(sim.tasks, ergebnis);

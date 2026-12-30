@@ -84,7 +84,7 @@ export async function kraeneVorschlagen(sim: SimProjekt, o: KranVorschlagOptione
     if (abgebrochen) return null;
     const unternehmer = kraene === heute ? sim.unternehmerPersonal : unternehmerNachziehen(sim.unternehmerPersonal, heute, kraene);
     const e = await optimiereImHintergrund({ tasks: sim.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene,
-      reihenfolge: o.reihenfolge, luecken: o.luecken, optionen: { gruppen: o.gruppen, abBeginn: o.abBeginn, baubeginn: sim.baubeginn, unternehmer, kranfundament: begriffe.kranfundament } }, signal);
+      reihenfolge: o.reihenfolge, luecken: o.luecken, optionen: { gruppen: o.gruppen, abBeginn: o.abBeginn, baubeginn: sim.baubeginn, maxUeberstundenMin: sim.maxUeberstundenMin, unternehmer, kranfundament: begriffe.kranfundament } }, signal);
     if (!e) abgebrochen = true;
     if (!e || e.abgebrochen) return null;
     const tasks = e.tasks;

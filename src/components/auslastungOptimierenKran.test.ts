@@ -226,16 +226,23 @@ describe("Auslastung optimieren mit Kranpersonal", () => {
     expect(termine(optimiereAuslastung(ts, stammdaten, KAL, "tage", k))).toEqual(["A 2026-11-09–2026-11-09", "B 2026-11-09–2026-11-09"]); // 25 %: parallel
   });
 
-  it("Überstunden bis 5 %: bleibt am Tagesende höchstens 5 % der Arbeit, wird der Task am selben Tag fertig", () => {
+  it("Überstunden: wird der Task höchstens 15 min (Standard) nach Arbeitsende fertig, bleibt er am selben Tag — Grenze einstellbar", () => {
     const k = kran([{ unternehmer: "Bau AG", personen: 4 }]); // 4 Leute = 32 h je Tag
-    // 33 h: 1 h Rest = 3 % → heute fertig
+    // 33 h: 1 h Rest mit 4 Leuten = 15 min → heute fertig
     expect(termine(optimiereAuslastung([task("A", { mengen: { sch: 33 } })], stammdaten, KAL, "tage", k))).toEqual(["A 2026-11-09–2026-11-09"]);
-    // 36 h: 4 h Rest = 11 % → am nächsten Tag weiter
+    // 36 h: 4 h Rest = 60 min → am nächsten Tag weiter
     expect(termine(optimiereAuslastung([task("A", { mengen: { sch: 36 } })], stammdaten, KAL, "tage", k))).toEqual(["A 2026-11-09–2026-11-10"]);
+    const mit = (sch: number, maxUeberstundenMin: number) => optimiereAuslastung([task("A", { mengen: { sch } })], stammdaten, KAL, "tage", k, "kritischerPfad", false, { maxUeberstundenMin });
+    expect(termine(mit(33, 0))).toEqual(["A 2026-11-09–2026-11-10"]); // 0 = keine Überstunden
+    expect(termine(mit(36, 60))).toEqual(["A 2026-11-09–2026-11-09"]);
+    // grosser Task: auch ein kleiner Anteil (2 von 162 h = 30 min) geht am nächsten Tag weiter
+    expect(termine(mit(162, 15))).toEqual(["A 2026-11-09–2026-11-16"]);
+    expect(termine(mit(162, 30))).toEqual(["A 2026-11-09–2026-11-13"]);
+    expect(tagesplan("2026-11-13", mit(162, 15), stammdaten, KAL, k).dauer).toBeCloseTo(8);
   });
 
   it("keine neue Leistungsposition nach Arbeitsende: bleibt nur eine noch nicht begonnene Arbeit, geht sie auf den nächsten Tag", () => {
-    // Schalung 32 h füllt den Tag, danach 1 h Bewehrung (3 % der Arbeit) — beginnt nicht in Überstunden, sondern am 10.11.
+    // Schalung 32 h füllt den Tag, danach 1 h Bewehrung — beginnt nicht in Überstunden, sondern am 10.11.
     const k = kran([{ unternehmer: "Bau AG", personen: 4 }]);
     const [a] = optimiereAuslastung([task("A", { mengen: { sch: 32, bew: 1 } })], stammdaten, KAL, "tage", k);
     expect(termine([a])).toEqual(["A 2026-11-09–2026-11-10"]);
@@ -289,7 +296,7 @@ describe("Auslastung optimieren mit Kranpersonal", () => {
     const tag = neu.map(t => t.tagesArbeit?.tage["2026-11-09"]);
     expect(tag[0]).toEqual([{ pos: "sch::W", von: 0, bis: 2, leute: 4, ph: 8 }, { pos: "bew::W", von: 2, bis: 4, leute: 2, ph: 4 }]);
     expect(tag[1]).toEqual([{ pos: "sch::S", von: 2, bis: 4, leute: 4, ph: 8 }, { pos: "bew::S", von: 4, bis: 6, leute: 2, ph: 4 }]);
-    // 5 % Überstunden gelten auch ohne Kran: 33 h mit Min. 4 = 8.25 h → heute fertig
+    // 15 min Überstunden gelten auch ohne Kran: 33 h mit Min. 4 = 8.25 h → heute fertig
     expect(termine(optimiereAuslastung([task("A", { mengen: { sch: 33 }, kraene: [] })], sd, KAL, "tage", []))).toEqual(["A 2026-11-09–2026-11-09"]);
   });
 

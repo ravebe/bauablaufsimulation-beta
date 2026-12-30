@@ -195,6 +195,9 @@ export interface SimProjekt {
   /** Baubeginn (YYYY-MM-DD, Tab Bauablauf): Projektbeginn fürs Optimieren — kein geplanter Task beginnt davor, Tasks
    *  ohne Vorgänger (mit «ab Projektbeginn») und Tasks ohne Termine beginnen hier. Fehlt = frühester Start aller Tasks. */
   baubeginn?: string;
+  /** "Auslastung optimieren": so viele Minuten nach Arbeitsende darf ein angefangener Task höchstens noch fertig werden, sonst geht er am
+   *  nächsten Tag weiter (0 = keine Überstunden). Fehlt = MAX_UEBERSTUNDEN_MIN (ablaufKern.ts). */
+  maxUeberstundenMin?: number;
   /** Ablaufregeln (Tab Bauablauf, ablaufRegeln.ts): «erst A fertig, dann B» — ergeben automatische Vorgänger (Task.regelVorgaenger). */
   ablaufRegeln?: AblaufRegel[];
   /** Wie Etappen, Geschosse, Platten usw. in diesem Modell heissen (begriffe.ts) — fehlt = Standard */

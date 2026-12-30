@@ -19,25 +19,25 @@ const WAHL: [OptimierReihenfolge, string, string][] = [
 ];
 
 interface Props {
-  sim: SimProjekt; gruppen: GruppenReihenfolge; luecken: boolean; abBeginn: boolean;
+  sim: SimProjekt; gruppen: GruppenReihenfolge; luecken: boolean; abBeginn: boolean; maxUeberstundenMin: number;
   reihenfolge: OptimierReihenfolge; onWahl: (r: OptimierReihenfolge) => void; stil: (aktiv: boolean) => React.CSSProperties;
 }
 interface Ergebnis { ende: string; auslastung: number | null }
 
-export default function ReihenfolgeWahl({ sim, gruppen, luecken, abBeginn, reihenfolge, onWahl, stil }: Props) {
+export default function ReihenfolgeWahl({ sim, gruppen, luecken, abBeginn, maxUeberstundenMin, reihenfolge, onWahl, stil }: Props) {
   // gilt nur für genau diese Eingaben — nach einer Änderung wird neu gerechnet
   const [stand, setStand] = useState<{ sim: SimProjekt; schluessel: string; werte: Partial<Record<OptimierReihenfolge, Ergebnis>> } | null>(null);
-  const schluessel = JSON.stringify([gruppen, luecken, abBeginn]);
+  const schluessel = JSON.stringify([gruppen, luecken, abBeginn, maxUeberstundenMin]);
   const werte = stand && stand.sim === sim && stand.schluessel === schluessel ? stand.werte : {};
 
   useEffect(() => {
     const abbruch = new AbortController();
-    const [g, l, ab] = JSON.parse(schluessel) as [GruppenReihenfolge, boolean, boolean];
+    const [g, l, ab, max] = JSON.parse(schluessel) as [GruppenReihenfolge, boolean, boolean, number];
     const stammdaten = sim.stammdaten ?? LEERE_STAMMDATEN, kalender = sim.kalender ?? LEERER_KALENDER, kraene = sim.kraene ?? [];
     const fertig: Partial<Record<OptimierReihenfolge, Ergebnis>> = {};
     for (const [r] of WAHL) void (async () => {
       const e = await optimiereImHintergrund({ tasks: sim.tasks, stammdaten, kalender, einheit: sim.zeiteinheit ?? "tage", simEinheit: sim.zeiteinheit, kraene,
-        reihenfolge: r, luecken: l, optionen: { gruppen: g, abBeginn: ab, baubeginn: sim.baubeginn, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament } }, abbruch.signal);
+        reihenfolge: r, luecken: l, optionen: { gruppen: g, abBeginn: ab, baubeginn: sim.baubeginn, maxUeberstundenMin: max, unternehmer: sim.unternehmerPersonal, kranfundament: begriffeVon(sim).kranfundament } }, abbruch.signal);
       if (!e || abbruch.signal.aborted || e.abgebrochen) return;
       fertig[r] = { ende: e.tasks.reduce((m, t) => !t.isGroup && t.end > m ? t.end : m, ""),
         auslastung: durchschnittlicheAuslastung(e.tasks, kraene, stammdaten, kalender, sim.unternehmerPersonal) };
